@@ -358,12 +358,20 @@ export class KaijuController {
 
     const alignedBox = new THREE.Box3().setFromObject(model)
     let measuredFrontZ = alignedBox.max.z
-    for (const b of [this.rig.head, this.rig.handL, this.rig.handR, this.rig.clawL, this.rig.clawR]) {
+    for (const b of [
+      this.rig.head,
+      this.rig.handL,
+      this.rig.handR,
+      this.rig.clawL,
+      this.rig.clawR,
+      ...this.rig.tentacles,
+    ]) {
       if (!b) continue
-      const wz = b.getWorldPosition(new THREE.Vector3()).z + 1.4
+      const wz = b.getWorldPosition(new THREE.Vector3()).z + 1.2
       if (wz > measuredFrontZ) measuredFrontZ = wz
     }
-    this.frontExtentZ = THREE.MathUtils.clamp(measuredFrontZ, 2.8, 7.6)
+    // 完整保留加坦杰厄等巨型纵深怪兽（实测前探可达 22m）的真实物理前探厚度，彻底杜绝穿模吞人
+    this.frontExtentZ = THREE.MathUtils.clamp(measuredFrontZ, 2.8, 24.5)
 
     // 为巴尔坦星人预构建 2 个半透明青色幻影分身网格（仅在 illusion 状态显示）
     if (spec.id === 'baltan') {
@@ -493,6 +501,11 @@ export class KaijuController {
     this.root.updateMatrixWorld(true)
   }
 
+  /** 根据英雄站位与当前怪兽真实前探深度，计算零穿模的推荐怪兽基础站位 Z */
+  public getRecommendedSafeZ(heroZ: number, gap = 3.2): number {
+    return Math.min(-1.8, heroZ - (this.frontExtentZ + gap))
+  }
+
   public getFrontSurfaceZ(): number {
     const pitchForward =
       this.root.rotation.x > 0
@@ -501,27 +514,29 @@ export class KaijuController {
     return this.root.position.z + this.frontExtentZ + pitchForward
   }
 
-  /** 按打击高度返回胸口/头面/下盘受击靶点世界坐标 */
+  /** 按打击高度返回胸口/头面/下盘受击靶点世界坐标（紧贴怪兽前端外甲表面，不再陷进巨型怪兽腹腔） */
   public getTargetCenter(height: StrikeHeight = 'mid'): THREE.Vector3 {
-    const ratio = height === 'high' ? 0.78 : height === 'low' ? 0.34 : 0.56
+    const ratio = height === 'high' ? 0.76 : height === 'low' ? 0.34 : 0.56
+    const surfaceOffset = Math.max(2.2, this.frontExtentZ * 0.84)
     return new THREE.Vector3(
       this.root.position.x,
       this.root.position.y + this.modelHeight * ratio,
-      this.root.position.z + Math.min(3.4, this.frontExtentZ * 0.65),
+      this.root.position.z + surfaceOffset,
     )
   }
 
   public getAttackEmitOrigin(): THREE.Vector3 {
+    const frontSurface = this.getFrontSurfaceZ()
     if (this.rig?.head) {
       this.rig.head.updateWorldMatrix(true, false)
       const p = this.rig.head.getWorldPosition(new THREE.Vector3())
-      p.z += 2.0
+      p.z = Math.max(p.z + 2.0, frontSurface + 0.4)
       return p
     }
     return new THREE.Vector3(
       this.root.position.x,
       this.root.position.y + this.modelHeight * 0.68,
-      this.root.position.z + 2.6,
+      Math.max(this.root.position.z + 2.6, frontSurface + 0.4),
     )
   }
 
@@ -726,19 +741,21 @@ export class KaijuController {
       } else if (this.state === 'attack') {
         const p = Math.sin(Math.min(1, this.stateTime / 0.66) * Math.PI)
         if (this.encounter.isMeleeLike(this.currentAttack)) {
-          const maxSafeZ = this.heroAnchorZ - (this.frontExtentZ + 3.2)
-          const meleeReach = Math.max(1.4, Math.min(this.currentAttack === 'charge' ? 6.2 : 4.8, maxSafeZ - baseZ))
+          const maxSafeZ = this.heroAnchorZ - (this.frontExtentZ + 2.75)
+          const meleeReach = Math.max(0.6, Math.min(this.currentAttack === 'charge' ? 5.6 : 4.2, maxSafeZ - baseZ))
           this.lungeOffsetZ = p * meleeReach
           pitchX = this.currentAttack === 'melee-low' ? 0.36 * p : p * 0.22
           if (this.currentAttack === 'melee-low') posY -= 1.0 * p
         } else {
-          this.lungeOffsetZ = p * 1.5
+          this.lungeOffsetZ = p * 1.2
           pitchX = p * 0.12
         }
       } else {
         this.lungeOffsetZ += (0 - this.lungeOffsetZ) * Math.min(1, dt * 6.5)
       }
-      this.currentZ = baseZ + this.lungeOffsetZ
+      // 物理硬防穿模安全锁：无论怪兽如何冲刺/前探，实体前表面永不越过英雄安全面
+      const hardMaxZ = this.heroAnchorZ - (this.frontExtentZ + 2.55)
+      this.currentZ = Math.min(baseZ + this.lungeOffsetZ, hardMaxZ)
     }
 
     // 叠加局部受击微抖（不破坏真实 currentX/currentZ）

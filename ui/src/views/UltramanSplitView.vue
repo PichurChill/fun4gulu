@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
 import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
+import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import {
   UltramanSplitPvpEngine,
@@ -12,9 +13,11 @@ import {
   type PvpSlot,
 } from '@/games/ultraman/pvpEngine'
 import type {
+  CombatStyle,
   ConcreteSceneTheme,
   ControlMode,
   FloatingDamageEvent,
+  SplitMatchMode,
 } from '@/games/ultraman/types'
 
 const router = useRouter()
@@ -28,6 +31,9 @@ const radarCanvasRef = ref<HTMLCanvasElement | null>(null)
 let radarCtx: CanvasRenderingContext2D | null = null
 
 const mode = ref<ControlMode>('camera')
+const splitMode = ref<SplitMatchMode>('pvp')
+const combatStyle = ref<CombatStyle>('full')
+const coopWave = ref(0)
 const heroes = ref<[HeroId, HeroId]>(['tiga', 'zero'])
 const selectedTheme = ref<ConcreteSceneTheme>('city')
 const ARENA_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volcano']
@@ -52,10 +58,10 @@ const makeDefaultFighter = (heroId: HeroId): PvpFighterHud => ({
   heroId,
   heroForm: heroId === 'tiga' ? 'multi' : 'base',
   hasForms: heroId === 'tiga' || heroId === 'dyna',
-  hp: 150,
-  maxHp: 150,
+  hp: 300,
+  maxHp: 300,
   guardStamina: 100,
-  energy: 45,
+  energy: 100,
   combo: 0,
   maxCombo: 0,
   perfectGuards: 0,
@@ -76,10 +82,14 @@ const makeDefaultFighter = (heroId: HeroId): PvpFighterHud => ({
   mirroredCenterX: 0.5,
   poseHintKey: 'hintStandCenter',
   timerDanger: false,
+  isGuarding: false,
+  reviveCountdown: 0,
 })
 
 const hud = reactive<PvpHudState>({
   phase: 'menu',
+  splitMode: 'pvp',
+  combatStyle: 'full',
   controlMode: 'camera',
   loadingProgress: 0,
   activeTheme: 'city',
@@ -93,6 +103,16 @@ const hud = reactive<PvpHudState>({
   centerBannerKey: null,
   beamClashActive: false,
   beamClashBalance: 0.5,
+  coopWaveIndex: 0,
+  coopTotalWaves: MONSTER_WAVES.length,
+  coopMonsterId: MONSTER_WAVES[0]!.id,
+  coopMonsterHp: Math.round(MONSTER_WAVES[0]!.maxHp * 1.45),
+  coopMonsterMaxHp: Math.round(MONSTER_WAVES[0]!.maxHp * 1.45),
+  coopMonsterState: 'idle',
+  coopMonsterSpecialHintKey: null,
+  coopWarningSlots: [null, null],
+  coopResult: 'none',
+  coopTeamBeamActive: false,
   fighters: [makeDefaultFighter('tiga'), makeDefaultFighter('zero')],
 })
 
@@ -231,6 +251,23 @@ function selectMode(nextMode: ControlMode) {
   engine?.setControlMode(nextMode)
 }
 
+function selectSplitMode(next: SplitMatchMode) {
+  splitMode.value = next
+  engine?.audio.unlock()
+  void engine?.setSplitMode(next)
+}
+
+function selectCombatStyle(next: CombatStyle) {
+  combatStyle.value = next
+  engine?.setCombatStyle(next)
+}
+
+function selectCoopWave(waveIdx: number) {
+  coopWave.value = waveIdx
+  engine?.audio.unlock()
+  void engine?.selectCoopWave(waveIdx)
+}
+
 function previewForm(slot: PvpSlot) {
   engine?.audio.unlock()
   engine?.previewNextForm(slot)
@@ -260,7 +297,13 @@ async function handleStartDuel(overrideMode?: ControlMode) {
     startingCamera.value = false
   }
 
-  await engine.startMatch(mode.value, selectedTheme.value)
+  await engine.startMatch(
+    mode.value,
+    selectedTheme.value,
+    splitMode.value,
+    combatStyle.value,
+    coopWave.value,
+  )
 }
 
 function handleExitToMenu() {
@@ -354,6 +397,9 @@ onMounted(() => {
         if (key === 'wins' && Array.isArray(val)) {
           if (hud.wins[0] !== val[0]) hud.wins[0] = val[0] as number
           if (hud.wins[1] !== val[1]) hud.wins[1] = val[1] as number
+        } else if (key === 'coopWarningSlots' && Array.isArray(val)) {
+          if (hud.coopWarningSlots[0] !== val[0]) hud.coopWarningSlots[0] = val[0] as string | null
+          if (hud.coopWarningSlots[1] !== val[1]) hud.coopWarningSlots[1] = val[1] as string | null
         } else if (target[key] !== val) {
           target[key] = val
         }
@@ -495,10 +541,66 @@ onBeforeUnmount(() => {
           </div>
         </aside>
 
-        <!-- 中央下沉控制台（不挡上方双雄对峙画面） -->
+        <!-- 中央下沉控制台（不挡上方双雄对峙/合战画面） -->
         <section class="center-console">
-          <div class="vs-crest">P1 <span>VS</span> P2</div>
-          <p class="pvp-sub">{{ msg('splitHelp') }}</p>
+          <div class="vs-crest">
+            <template v-if="splitMode === 'coop'">P1 + P2 <span>VS</span> KAIJU</template>
+            <template v-else>P1 <span>VS</span> P2</template>
+          </div>
+          <p class="pvp-sub">
+            {{ splitMode === 'coop' ? msg('splitCoopHelp') : msg('splitHelp') }}
+          </p>
+
+          <!-- 玩法切换（双人对决 / 双人打怪兽）与战斗规则切换（全招式 / 纯格斗） -->
+          <div class="mode-switch-row">
+            <button
+              type="button"
+              class="mode-pill"
+              :class="{ active: splitMode === 'pvp' }"
+              @click="selectSplitMode('pvp')"
+            >
+              {{ msg('splitModePvp') }}
+            </button>
+            <button
+              type="button"
+              class="mode-pill coop-pill"
+              :class="{ active: splitMode === 'coop' }"
+              @click="selectSplitMode('coop')"
+            >
+              {{ msg('splitModeCoop') }}
+            </button>
+            <span class="pill-divider" aria-hidden="true" />
+            <button
+              type="button"
+              class="mode-pill"
+              :class="{ active: combatStyle === 'full' }"
+              @click="selectCombatStyle('full')"
+            >
+              {{ msg('combatFull') }}
+            </button>
+            <button
+              type="button"
+              class="mode-pill melee-pill"
+              :class="{ active: combatStyle === 'melee-only' }"
+              @click="selectCombatStyle('melee-only')"
+            >
+              {{ msg('combatMeleeOnly') }}
+            </button>
+          </div>
+
+          <!-- 双人打怪兽模式：5 关巨兽快速选择 -->
+          <div v-if="splitMode === 'coop'" class="arena-bar coop-wave-bar">
+            <button
+              v-for="(m, idx) in MONSTER_WAVES"
+              :key="m.id"
+              type="button"
+              class="arena-chip"
+              :class="{ active: coopWave === idx }"
+              @click="selectCoopWave(idx)"
+            >
+              0{{ idx + 1 }} {{ msg('monsters.' + m.id) }}
+            </button>
+          </div>
 
           <!-- 战场选择 -->
           <div class="arena-bar">
@@ -514,7 +616,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- 模式切换 -->
+          <!-- 控制方式切换 -->
           <div class="mode-switch-row">
             <button
               type="button"
@@ -534,7 +636,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <pre v-if="mode === 'keyboard'" class="keys-card">{{ msg('splitKeys') }}</pre>
+          <pre v-if="mode === 'keyboard'" class="keys-card">{{
+            combatStyle === 'melee-only' ? msg('splitKeysMelee') : msg('splitKeys')
+          }}</pre>
 
           <div v-if="cameraError" class="cam-error-box" role="alert">
             <span>{{ msg('cameraError') }} {{ cameraError }}</span>
@@ -549,7 +653,13 @@ onBeforeUnmount(() => {
             :disabled="startingCamera"
             @click="handleStartDuel()"
           >
-            {{ startingCamera ? msg('loadingModel') : msg('pvpStartMatch') }}
+            {{
+              startingCamera
+                ? msg('loadingModel')
+                : splitMode === 'coop'
+                  ? msg('coopStartMatch')
+                  : msg('pvpStartMatch')
+            }}
           </button>
         </section>
 
@@ -615,8 +725,36 @@ onBeforeUnmount(() => {
       <!-- 分屏激光分割线 -->
       <div class="split-divider-line" />
 
-      <!-- 顶部中央：三局两胜回合与倒计时记分牌 -->
-      <div class="round-scoreboard">
+      <!-- 顶部中央：PvP 三局两胜记分牌 / Co-op 共享巨兽 BOSS 血条 -->
+      <div v-if="hud.splitMode === 'coop'" class="coop-boss-scoreboard">
+        <div class="coop-boss-meta">
+          <span class="coop-wave-pill">
+            {{ msg('wave', { current: hud.coopWaveIndex + 1, total: hud.coopTotalWaves }) }}
+          </span>
+          <strong class="coop-boss-name">{{ msg('monsters.' + hud.coopMonsterId) }}</strong>
+          <span v-if="hud.combatStyle === 'melee-only'" class="melee-mini-pill">
+            {{ msg('meleeOnlyBadge') }}
+          </span>
+          <span class="coop-boss-hp">
+            {{ hud.coopMonsterHp }} / {{ hud.coopMonsterMaxHp }}
+          </span>
+        </div>
+        <div class="armor-track enemy coop-track">
+          <div
+            class="armor-trail"
+            :style="{ width: hpPercent(hud.coopMonsterHp, hud.coopMonsterMaxHp) + '%' }"
+          />
+          <div
+            class="armor-fill enemy"
+            :style="{ width: hpPercent(hud.coopMonsterHp, hud.coopMonsterMaxHp) + '%' }"
+          />
+        </div>
+        <div v-if="hud.coopMonsterSpecialHintKey" class="coop-tactic-tip">
+          {{ msg('specialHints.' + hud.coopMonsterSpecialHintKey) }}
+        </div>
+      </div>
+
+      <div v-else class="round-scoreboard">
         <div class="win-stars p1">
           <span
             v-for="n in 2"
@@ -626,7 +764,10 @@ onBeforeUnmount(() => {
           />
         </div>
         <div class="clock-core">
-          <span class="round-tag">{{ msg('pvpRoundLabel', { round: hud.round }) }}</span>
+          <span class="round-tag">
+            {{ msg('pvpRoundLabel', { round: hud.round }) }}
+            <template v-if="hud.combatStyle === 'melee-only'"> · {{ msg('meleeOnlyBadge') }}</template>
+          </span>
           <strong class="clock-digits" :class="{ urgent: hud.roundTimeLeft <= 15 }">
             {{ hud.roundTimeLeft }}
           </strong>
@@ -641,12 +782,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 横跨双屏中央：回合开场/胜负大字横幅 -->
-      <div v-if="hud.centerBannerKey" :key="hud.centerBannerKey" class="global-cutin">
+      <!-- 横跨双屏顶部：回合开场/胜负播报（对波期间自动隐藏，绝不与对波条叠加挡画面） -->
+      <div
+        v-if="hud.centerBannerKey && !hud.beamClashActive"
+        :key="hud.centerBannerKey"
+        class="global-cutin"
+      >
         {{ msg('banners.' + hud.centerBannerKey) }}
       </div>
 
-      <!-- 横跨双屏中央：P1 VS P2 宿命双光线对波拔河仪 -->
+      <!-- 横跨双屏贴顶紧凑对波拔河仪：紧贴顶栏收薄半透明，让画面中央双色对波光束 100% 畅通 -->
       <div v-if="hud.beamClashActive" class="pvp-clash-meter">
         <div class="clash-title">
           {{ mode === 'keyboard' ? msg('pvpClashKey') : msg('pvpClashCam') }}
@@ -699,8 +844,8 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
-          <!-- 视口顶部：锁定对面敌方玩家的装甲血条 -->
-          <div class="enemy-target-bar">
+          <!-- 视口顶部：PvP 模式显示锁定对手血条；Co-op 模式顶中已有共享 BOSS 血条，此处留空防拥挤 -->
+          <div v-if="hud.splitMode === 'pvp'" class="enemy-target-bar">
             <div class="enemy-meta">
               <span class="target-tag">
                 ⊕ {{ msg('pvpTargetEnemy') }} · P{{ slot === 0 ? 2 : 1 }}
@@ -727,21 +872,28 @@ onBeforeUnmount(() => {
               />
             </div>
           </div>
+          <div v-else class="coop-top-spacer" />
 
-          <!-- 对手发射必杀光线反制预警 / 单侧招式播报 -->
+          <!-- 绝对定位贴顶窄条：对手光线预警 / 怪兽预警 / 招式播报（彻底脱离屏幕中央，绝不糊脸） -->
           <div v-if="hud.fighters[slot].incomingBeamAlert" class="incoming-ray-alert">
             {{ mode === 'keyboard' ? msg('pvpIncomingBeamKey') : msg('pvpIncomingBeamCam') }}
           </div>
           <div
-            v-else-if="hud.fighters[slot].activeBannerKey"
+            v-else-if="hud.splitMode === 'coop' && hud.coopWarningSlots[slot]"
+            class="incoming-ray-alert coop-warn"
+          >
+            {{ msg('coopWarnings.' + hud.coopWarningSlots[slot]) }}
+          </div>
+          <div
+            v-else-if="hud.fighters[slot].activeBannerKey && !hud.beamClashActive && !hud.centerBannerKey"
             :key="hud.fighters[slot].activeBannerKey!"
             class="vp-skill-banner"
           >
             {{ msg('banners.' + hud.fighters[slot].activeBannerKey) }}
           </div>
 
-          <!-- 视口左下：本侧玩家自身彩色计时器 + 装甲血条 + 光之能量刻度条 -->
-          <div class="self-status-panel">
+          <!-- 视口左下/右下：本侧玩家自身彩色计时器 + 装甲血条 + 能量与护盾 -->
+          <div class="self-status-panel" :class="{ downed: hud.fighters[slot].reviveCountdown > 0 }">
             <div
               class="self-color-timer"
               :class="[
@@ -765,7 +917,10 @@ onBeforeUnmount(() => {
                     {{ msg('forms.' + hud.fighters[slot].heroForm) }}
                   </em>
                 </span>
-                <span class="self-hp-val">
+                <span v-if="hud.fighters[slot].reviveCountdown > 0" class="revive-pill">
+                  {{ msg('coopReviveIn', { sec: hud.fighters[slot].reviveCountdown }) }}
+                </span>
+                <span v-else class="self-hp-val">
                   {{ hud.fighters[slot].hp }} / {{ hud.fighters[slot].maxHp }}
                 </span>
               </div>
@@ -795,7 +950,7 @@ onBeforeUnmount(() => {
                 />
               </div>
 
-              <div class="energy-track-pvp">
+              <div v-if="hud.combatStyle === 'full'" class="energy-track-pvp">
                 <div class="energy-mark" style="left: 35%" />
                 <div
                   class="energy-fill-pvp"
@@ -807,12 +962,15 @@ onBeforeUnmount(() => {
                 />
               </div>
 
-              <div class="pvp-shield-row">
+              <div class="pvp-shield-row" :class="{ active: hud.fighters[slot].isGuarding }">
                 <span class="pvp-shield-lbl">{{ msg('guardStamina') }}</span>
                 <div class="pvp-shield-track">
                   <div
                     class="pvp-shield-fill"
-                    :class="{ low: hud.fighters[slot].guardStamina < 28 }"
+                    :class="{
+                      low: hud.fighters[slot].guardStamina < 28,
+                      guarding: hud.fighters[slot].isGuarding,
+                    }"
                     :style="{ width: hud.fighters[slot].guardStamina + '%' }"
                   />
                 </div>
@@ -827,34 +985,61 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ================= 三局两胜终局结算面板 ================= -->
+    <!-- ================= 终局结算面板（支持 PvP 决斗 & Co-op 双人合战） ================= -->
     <div v-if="hud.phase === 'match-over'" class="overlay-mask match-result-mask">
       <div class="match-result-card">
-        <div class="result-kicker">GUTS VERSUS CHAMPIONSHIP</div>
+        <div class="result-kicker">
+          {{ hud.splitMode === 'coop' ? 'GUTS CO-OP OPERATION REPORT' : 'GUTS VERSUS CHAMPIONSHIP' }}
+        </div>
         <h2 class="result-winner-title">
-          {{
-            msg(
-              hud.matchWinner === 0
-                ? 'banners.bannerPvpMatchWinP1'
-                : 'banners.bannerPvpMatchWinP2',
-            )
-          }}
+          <template v-if="hud.splitMode === 'coop'">
+            {{
+              hud.coopResult === 'victory'
+                ? msg('coopVictoryTitle')
+                : msg('coopDefeatTitle')
+            }}
+          </template>
+          <template v-else>
+            {{
+              msg(
+                hud.matchWinner === 0
+                  ? 'banners.bannerPvpMatchWinP1'
+                  : 'banners.bannerPvpMatchWinP2',
+              )
+            }}
+          </template>
         </h2>
 
         <div class="versus-score-summary">
-          <div class="summary-col p1" :class="{ champ: hud.matchWinner === 0 }">
+          <div
+            class="summary-col p1"
+            :class="{
+              champ:
+                hud.splitMode === 'coop' ? hud.coopResult === 'victory' : hud.matchWinner === 0,
+            }"
+          >
             <div class="col-tag">P1 · {{ msg('heroNames.' + hud.fighters[0].heroId) }}</div>
-            <div class="col-wins">{{ hud.wins[0] }}</div>
+            <div class="col-wins">
+              {{ hud.splitMode === 'coop' ? hud.fighters[0].maxCombo + '×' : hud.wins[0] }}
+            </div>
             <div class="col-meta">
               {{ msg('result.maxCombo') }} {{ hud.fighters[0].maxCombo }} ·
               {{ msg('result.perfectGuards') }} {{ hud.fighters[0].perfectGuards }} ·
               {{ msg('result.perfectDodges') }} {{ hud.fighters[0].perfectDodges }}
             </div>
           </div>
-          <div class="summary-sep">:</div>
-          <div class="summary-col p2" :class="{ champ: hud.matchWinner === 1 }">
+          <div class="summary-sep">{{ hud.splitMode === 'coop' ? '+' : ':' }}</div>
+          <div
+            class="summary-col p2"
+            :class="{
+              champ:
+                hud.splitMode === 'coop' ? hud.coopResult === 'victory' : hud.matchWinner === 1,
+            }"
+          >
             <div class="col-tag">P2 · {{ msg('heroNames.' + hud.fighters[1].heroId) }}</div>
-            <div class="col-wins">{{ hud.wins[1] }}</div>
+            <div class="col-wins">
+              {{ hud.splitMode === 'coop' ? hud.fighters[1].maxCombo + '×' : hud.wins[1] }}
+            </div>
             <div class="col-meta">
               {{ msg('result.maxCombo') }} {{ hud.fighters[1].maxCombo }} ·
               {{ msg('result.perfectGuards') }} {{ hud.fighters[1].perfectGuards }} ·
@@ -1469,50 +1654,52 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 横跨双屏全局大字播报与对波条 */
+/* 横跨双屏顶部全局播报与贴顶窄薄对波条（彻底释放画面中央双色对波视野） */
 .global-cutin {
   position: absolute;
-  top: 76px;
+  top: 58px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 28;
-  padding: 7px 28px;
-  background: linear-gradient(95deg, rgba(8, 47, 73, 0.95), rgba(30, 64, 175, 0.95));
-  border-top: 2px solid #fef08a;
-  border-bottom: 2px solid #38e8ff;
-  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
-  font-size: clamp(18px, 2.4vw, 26px);
+  padding: 4px 20px;
+  background: linear-gradient(95deg, rgba(8, 47, 73, 0.78), rgba(30, 64, 175, 0.76));
+  backdrop-filter: blur(4px);
+  border-top: 1.5px solid #fef08a;
+  border-bottom: 1.5px solid #38e8ff;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  font-size: clamp(14px, 1.7vw, 19px);
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   color: #fef9c3;
   white-space: nowrap;
 }
 
 .pvp-clash-meter {
   position: absolute;
-  top: 126px;
+  top: 60px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 29;
-  width: min(560px, 90vw);
-  padding: 9px 16px 12px;
-  background: rgba(8, 15, 28, 0.94);
-  border: 2px solid #facc15;
-  box-shadow: 0 0 32px rgba(250, 204, 21, 0.7);
+  width: min(390px, 82vw);
+  padding: 5px 12px 7px;
+  background: rgba(8, 15, 28, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(250, 204, 21, 0.88);
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.45);
   text-align: center;
 }
 
 .clash-title {
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 900;
   color: #fef08a;
-  margin-bottom: 7px;
+  margin-bottom: 5px;
 }
 
 .clash-bar-wrap {
   position: relative;
-  height: 14px;
+  height: 10px;
   background: linear-gradient(90deg, #ea580c, #fbbf24);
   border: 1px solid #ffffff;
 }
@@ -1526,12 +1713,70 @@ onBeforeUnmount(() => {
 .clash-knot {
   position: absolute;
   top: 50%;
-  width: 20px;
-  height: 20px;
+  width: 15px;
+  height: 15px;
   transform: translate(-50%, -50%) rotate(45deg);
   background: #ffffff;
   border: 2px solid #facc15;
-  box-shadow: 0 0 18px #ffffff;
+  box-shadow: 0 0 14px #ffffff;
+}
+
+/* 顶部中央共享巨兽 BOSS 血条（双人 Co-op 模式） */
+.coop-boss-scoreboard {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(440px, 86vw);
+  padding: 5px 14px 7px;
+  background: rgba(6, 14, 26, 0.82);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 100%, 0 100%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.coop-boss-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  margin-bottom: 4px;
+}
+.coop-wave-pill {
+  padding: 1px 7px;
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+  font-size: 10px;
+}
+.coop-boss-name {
+  color: #ffffff;
+  font-size: 13px;
+  letter-spacing: 0.6px;
+}
+.melee-mini-pill {
+  padding: 1px 6px;
+  background: rgba(251, 146, 60, 0.25);
+  border: 1px solid #fb923c;
+  color: #fed7aa;
+  font-size: 9px;
+}
+.coop-boss-hp {
+  color: #fca5a5;
+  font-size: 11px;
+}
+.coop-tactic-tip {
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fef08a;
+  text-align: center;
+}
+.coop-top-spacer {
+  height: 1px;
 }
 
 /* 双视口网格 */
@@ -1656,12 +1901,19 @@ onBeforeUnmount(() => {
   background: linear-gradient(90deg, #dc2626, #f97316);
 }
 
+/* 单侧预警与招式横幅：绝对定位贴顶窄条，彻底离开垂直正中央视野 */
 .incoming-ray-alert {
-  align-self: center;
-  padding: 6px 14px;
-  background: rgba(185, 28, 28, 0.92);
-  border: 1.5px solid #fde047;
-  font-size: 12px;
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  max-width: calc(100% - 28px);
+  padding: 4px 12px;
+  background: rgba(185, 28, 28, 0.78);
+  backdrop-filter: blur(4px);
+  border: 1px solid #fde047;
+  font-size: 11px;
   font-weight: 900;
   color: #ffffff;
   text-align: center;
@@ -1669,15 +1921,58 @@ onBeforeUnmount(() => {
 }
 
 .vp-skill-banner {
-  align-self: center;
-  padding: 5px 18px;
-  background: rgba(12, 34, 62, 0.9);
-  border: 1px solid #38e8ff;
-  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
-  font-size: 15px;
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  padding: 3px 14px;
+  background: rgba(12, 34, 62, 0.74);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(56, 232, 255, 0.82);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  font-size: 13px;
   font-weight: 900;
   font-style: italic;
   color: #fef08a;
+  white-space: nowrap;
+}
+
+.mode-pill.coop-pill.active {
+  background: linear-gradient(90deg, #22c55e, #38e8ff);
+  border-color: #4ade80;
+  color: #050d1a;
+}
+.mode-pill.melee-pill.active {
+  background: linear-gradient(90deg, #f97316, #facc15);
+  border-color: #fde047;
+  color: #050d1a;
+}
+.pill-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.35);
+  align-self: center;
+  margin: 0 2px;
+}
+.self-status-panel.downed {
+  opacity: 0.72;
+  border-color: #f87171;
+}
+.revive-pill {
+  padding: 1px 6px;
+  background: rgba(234, 179, 8, 0.25);
+  border: 1px solid #facc15;
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 900;
+}
+.pvp-shield-row.active .pvp-shield-lbl {
+  color: #38e8ff;
+}
+.pvp-shield-fill.guarding {
+  background: linear-gradient(90deg, #38e8ff, #ffffff);
+  box-shadow: 0 0 10px #38e8ff;
 }
 
 /* 视口左下玩家自身装甲与光能舱 */

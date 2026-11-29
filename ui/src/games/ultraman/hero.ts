@@ -15,6 +15,7 @@ const tmpV8 = new THREE.Vector3()
 const tmpV9 = new THREE.Vector3()
 const tmpV10 = new THREE.Vector3()
 const tmpElbowOut = new THREE.Vector3()
+const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const tmpQ1 = new THREE.Quaternion()
 const tmpQ2 = new THREE.Quaternion()
 const tmpQ3 = new THREE.Quaternion()
@@ -169,11 +170,14 @@ export interface StrikeContactInfo {
  */
 export class HeroController {
   public readonly root = new THREE.Group()
-  public readonly sideSign: 1 | -1
+  public sideSign: 1 | -1
   public baseZ: number
   private targetBaseZ: number
+  private homeX = 0
   private leanRange = 5.5
-  private readonly baseYaw: number
+  private baseYaw: number
+  /** 结算转身等整体旋转期间的临时朝向偏移，让所有局部肢体向量自动跟随身体朝向零反关节扭曲 */
+  private arenaYawOffset = 0
 
   private model: THREE.Object3D | null = null
   private modelBaseY = 0
@@ -916,6 +920,25 @@ export class HeroController {
     if (instant) this.baseZ = z
   }
 
+  /** 动态调整阵营朝向与横向站位中心（供双人 PvP 对打与 Co-op 并肩打怪无缝切换） */
+  public setSideConfig(sideSign: 1 | -1, homeX = 0, baseZ?: number) {
+    const changed = this.sideSign !== sideSign
+    this.sideSign = sideSign
+    this.baseYaw = sideSign === 1 ? Math.PI : 0
+    this.homeX = homeX
+    if (typeof baseZ === 'number') {
+      this.baseZ = baseZ
+      this.targetBaseZ = baseZ
+    }
+    this.currentX = homeX
+    this.targetX = homeX
+    if (changed) {
+      this.resetSmoothLimbs()
+    }
+    this.root.position.set(this.currentX, 0, this.sideSign * this.baseZ)
+    this.root.rotation.set(0, this.baseYaw + (this.profile?.facingYaw ?? 0), 0)
+  }
+
   public setLeanRange(range: number) {
     this.leanRange = range
   }
@@ -926,8 +949,8 @@ export class HeroController {
 
   public setLean(lean: number) {
     const moveMul = (this.profile?.baseMoveMul ?? 1) * (this.currentForm?.moveMul ?? 1)
-    const rawX = this.sideSign * THREE.MathUtils.clamp(lean, -1, 1) * this.leanRange * moveMul
-    this.targetX = THREE.MathUtils.clamp(rawX, -9.6, 9.6)
+    const rawX = this.homeX + this.sideSign * THREE.MathUtils.clamp(lean, -1, 1) * this.leanRange * moveMul
+    this.targetX = THREE.MathUtils.clamp(rawX, -10.4, 10.4)
   }
 
   public setForm(form: HeroFormSpec | null) {
@@ -999,8 +1022,9 @@ export class HeroController {
     this.action = 'idle'
     this.actionTime = 0
     this.actionInstant = false
-    this.currentX = 0
-    this.targetX = 0
+    this.arenaYawOffset = 0
+    this.currentX = this.homeX
+    this.targetX = this.homeX
     this.lateralSpeed = 0
     this.strideCycle = 0
     this.combatLungeZ = 0
@@ -1027,7 +1051,7 @@ export class HeroController {
     if (this.model) {
       this.model.position.y = this.modelBaseY
     }
-    this.root.position.set(0, 0, this.sideSign * this.baseZ)
+    this.root.position.set(this.homeX, 0, this.sideSign * this.baseZ)
     this.root.rotation.set(0, this.baseYaw + (this.profile?.facingYaw ?? 0), 0)
   }
 
@@ -1099,8 +1123,14 @@ export class HeroController {
   ) {
     const s = this.sideSign
     tmpV6.set(arenaDir.x * s, arenaDir.y, arenaDir.z * s)
+    if (Math.abs(this.arenaYawOffset) > 1e-4) {
+      tmpV6.applyAxisAngle(WORLD_UP, this.arenaYawOffset)
+    }
     if (arenaNormal) {
       tmpV7.set(arenaNormal.x * s, arenaNormal.y, arenaNormal.z * s)
+      if (Math.abs(this.arenaYawOffset) > 1e-4) {
+        tmpV7.applyAxisAngle(WORLD_UP, this.arenaYawOffset)
+      }
       this.aimBoneWorld(boneName, tmpV6, weight, tmpV7)
     } else {
       this.aimBoneWorld(boneName, tmpV6, weight)
@@ -1165,9 +1195,15 @@ export class HeroController {
     bone.updateWorldMatrix(true, false)
 
     const s = this.sideSign
+    tmpV2.set(s, 0, 0)
+    tmpV3.set(0, 0, s)
+    if (Math.abs(this.arenaYawOffset) > 1e-4) {
+      tmpV2.applyAxisAngle(WORLD_UP, this.arenaYawOffset)
+      tmpV3.applyAxisAngle(WORLD_UP, this.arenaYawOffset)
+    }
     tmpQ4.setFromAxisAngle(tmpV1.set(0, 1, 0), yaw)
-    tmpQ5.setFromAxisAngle(tmpV2.set(s, 0, 0), -pitch)
-    tmpQ6.setFromAxisAngle(tmpV3.set(0, 0, s), roll)
+    tmpQ5.setFromAxisAngle(tmpV2, -pitch)
+    tmpQ6.setFromAxisAngle(tmpV3, roll)
     tmpQ4.multiply(tmpQ5).multiply(tmpQ6)
 
     const curWorldQ = bone.getWorldQuaternion(tmpQ1)
@@ -1673,23 +1709,22 @@ export class HeroController {
     const t = Math.min(1, this.victoryAscent / 0.85)
     const ease = 1 - Math.pow(1 - t, 3)
     const breath = Math.sin(this.victoryAscent * 2.4)
+    const extraYaw = Math.PI * ease + 0.16 * ease
     this.model.position.y = this.modelBaseY
     this.root.position.set(
-      THREE.MathUtils.lerp(this.currentX, -3.4 * this.sideSign, ease),
+      THREE.MathUtils.lerp(this.currentX, this.homeX - 2.4 * this.sideSign, ease),
       0,
       this.sideSign * THREE.MathUtils.lerp(this.baseZ, 12.2, ease),
     )
-    this.root.rotation.set(
-      0,
-      this.baseYaw + this.profile.facingYaw + Math.PI * ease + 0.18 * ease,
-      0,
-    )
+    this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw + extraYaw, 0)
     this.root.updateMatrixWorld(true)
 
+    // 关键修复：将 arenaYawOffset 与身体转身角度同步，确保转身全程四肢与膝盖顺向跟随身体、零反关节扭曲！
+    this.arenaYawOffset = extraYaw
     this.applyAthleticStanceLegs(0.06, 0, 0)
     this.alignStandingFeetAndGround(0)
 
-    this.driveSpineChain(0.12, -0.05 + breath * 0.015, 0)
+    this.driveSpineChain(0.1, -0.05 + breath * 0.015, 0)
     this.driveArenaArmChain(
       'R',
       new THREE.Vector3(0.42, 0.74 + breath * 0.03, -0.52),
@@ -1704,6 +1739,7 @@ export class HeroController {
       new THREE.Vector3(0.7, -0.55, 0.45),
       0.9,
     )
+    this.arenaYawOffset = 0
     this.root.updateMatrixWorld(true)
   }
 

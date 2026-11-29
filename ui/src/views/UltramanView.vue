@@ -9,6 +9,7 @@ import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import type {
   BattleHudState,
+  CombatStyle,
   ConcreteSceneTheme,
   ControlMode,
   FloatingDamageEvent,
@@ -27,9 +28,11 @@ const poseCanvasRef = ref<HTMLCanvasElement | null>(null)
 
 // ---- 交互与配置状态 ----
 const selectedMode = ref<ControlMode>('camera')
+const selectedCombatStyle = ref<CombatStyle>('full')
 const selectedHero = ref<HeroId>('tiga')
 const selectedWave = ref(0)
 const selectedTheme = ref<SceneTheme>('auto')
+const pendingGameMode = ref<GameMode>('story')
 const SCENE_THEMES: SceneTheme[] = ['auto', 'city', 'seaside', 'mountain', 'volcano']
 const CONCRETE_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volcano']
 const muted = ref(false)
@@ -52,6 +55,9 @@ let photoCountdownTimer: number | null = null
 const hud = reactive<BattleHudState>({
   phase: 'menu',
   gameMode: 'story',
+  combatStyle: 'full',
+  mocapViewAngle: 'front',
+  isGuarding: false,
   battleStage: 'melee',
   controlMode: 'camera',
   loadingProgress: 0,
@@ -72,7 +78,7 @@ const hud = reactive<BattleHudState>({
   heroHp: 100,
   heroMaxHp: 100,
   guardStamina: 100,
-  energy: 50,
+  energy: 100,
   score: 0,
   punchChain: 0,
   combo: 0,
@@ -169,6 +175,7 @@ const heroHpLabel = computed(
 const isPlaying = computed(
   () => hud.phase === 'intro' || hud.phase === 'fighting' || hud.phase === 'wave-clear',
 )
+const isMocapTest = computed(() => isPlaying.value && hud.gameMode === 'mocap-test')
 const activeHeroHex = computed(() => HERO_PROFILES[hud.heroId]?.uiHex ?? '#38e8ff')
 
 const camFrameMode = computed(() => {
@@ -187,8 +194,14 @@ const hasCenterActionHud = computed(
 )
 
 const stageChipText = computed(() => {
+  if (hud.gameMode === 'mocap-test') {
+    return t('message.ultramanView.mocapTestBadge')
+  }
   if (hud.gameMode === 'practice') {
     return t('message.ultramanView.practiceBadge')
+  }
+  if (hud.combatStyle === 'melee-only') {
+    return t('message.ultramanView.meleeOnlyBadge')
   }
   if (hud.battleStage === 'ranged' || hud.battleStage === 'transition-ranged') {
     return t('message.ultramanView.stages.ranged')
@@ -247,7 +260,10 @@ const energyStatusText = computed(() => {
 
 const moveGuideItems = computed(() => {
   const prefix = selectedMode.value === 'keyboard' ? 'keyMoves' : 'moves'
-  const keys = ['punch', 'jump', 'dodge', 'guard', 'disc', ...(hud.hasForms ? ['form'] : []), 'beam']
+  const keys =
+    selectedCombatStyle.value === 'melee-only'
+      ? ['punch', 'jump', 'dodge', 'guard', ...(hud.hasForms ? ['form'] : [])]
+      : ['punch', 'jump', 'dodge', 'guard', 'disc', ...(hud.hasForms ? ['form'] : []), 'beam']
   return keys.map((k) => ({
     key: k,
     name: t(`message.ultramanView.${prefix}.${k}`),
@@ -484,6 +500,22 @@ function selectControlMode(mode: ControlMode) {
   engine?.setControlMode(mode)
 }
 
+function selectCombatStyle(style: CombatStyle) {
+  selectedCombatStyle.value = style
+  engine?.setCombatStyle(style)
+}
+
+function setMocapAngle(angle: 'front' | 'back') {
+  engine?.setMocapViewAngle(angle)
+}
+
+function switchMocapHero(id: HeroId) {
+  if (selectedHero.value === id) return
+  selectedHero.value = id
+  engine?.audio.unlock()
+  void engine?.switchHeroInMocap(id)
+}
+
 function selectWave(idx: number) {
   selectedWave.value = idx
   void engine?.previewWave(idx)
@@ -509,6 +541,7 @@ function handlePreviewForm() {
 // ---- 游戏流程控制 ----
 async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode = 'story') {
   if (!engine || startingCamera.value) return
+  pendingGameMode.value = gameMode
   if (overrideMode) {
     selectedMode.value = overrideMode
     engine.setControlMode(overrideMode)
@@ -530,10 +563,10 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
       await poseTracker.start(videoRef.value!, 1)
     } catch (err: unknown) {
       if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
-  stopCameraTracking()
+        window.clearTimeout(impactFlashTimer)
+        impactFlashTimer = null
+      }
+      stopCameraTracking()
       startingCamera.value = false
       cameraError.value = err instanceof Error ? err.message : String(err)
       return
@@ -541,7 +574,13 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
     startingCamera.value = false
   }
 
-  await engine.startGame(selectedMode.value, selectedWave.value, selectedTheme.value, gameMode)
+  await engine.startGame(
+    selectedMode.value,
+    selectedWave.value,
+    selectedTheme.value,
+    gameMode,
+    selectedCombatStyle.value,
+  )
 }
 
 function handleSkipCalibration() {
@@ -1045,6 +1084,24 @@ onUnmounted(() => {
                 {{ t('message.ultramanView.keyboardMode') }}
               </button>
             </div>
+            <div class="mode-tabs style-tabs">
+              <button
+                type="button"
+                class="mode-tab"
+                :class="{ active: selectedCombatStyle === 'full' }"
+                @click="selectCombatStyle('full')"
+              >
+                {{ t('message.ultramanView.combatFull') }}
+              </button>
+              <button
+                type="button"
+                class="mode-tab melee-tab"
+                :class="{ active: selectedCombatStyle === 'melee-only' }"
+                @click="selectCombatStyle('melee-only')"
+              >
+                {{ t('message.ultramanView.combatMeleeOnly') }}
+              </button>
+            </div>
           </div>
 
           <div class="deck-block">
@@ -1106,7 +1163,7 @@ onUnmounted(() => {
             <button
               type="button"
               class="tac-btn warn"
-              @click="handleStartBattle('keyboard')"
+              @click="handleStartBattle('keyboard', pendingGameMode)"
             >
               {{ t('message.ultramanView.switchToKeyboard') }}
             </button>
@@ -1128,19 +1185,33 @@ onUnmounted(() => {
                 }}
               </span>
             </button>
-            <button
-              type="button"
-              class="practice-cta"
-              :disabled="startingCamera"
-              @click="handleStartBattle(undefined, 'practice')"
-            >
-              <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke-linecap="round" />
-              </svg>
-              <span>{{ t('message.ultramanView.practiceButton') }}</span>
-            </button>
+            <div class="secondary-cta-row">
+              <button
+                type="button"
+                class="practice-cta"
+                :disabled="startingCamera"
+                @click="handleStartBattle(undefined, 'practice')"
+              >
+                <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke-linecap="round" />
+                </svg>
+                <span>{{ t('message.ultramanView.practiceButton') }}</span>
+              </button>
+              <button
+                type="button"
+                class="practice-cta mocap-cta"
+                :disabled="startingCamera"
+                @click="handleStartBattle('camera', 'mocap-test')"
+              >
+                <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="5" r="2.5" />
+                  <path d="M5 10h14M12 7.5v7M9 21l3-6.5 3 6.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>{{ t('message.ultramanView.mocapTestButton') }}</span>
+              </button>
+            </div>
           </div>
         </aside>
       </div>
@@ -1171,8 +1242,110 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- ================= 体感跟手度实验室（纯体感模式 · 零战斗招式 · 中央全留白） ================= -->
+    <div v-if="isMocapTest" class="mocap-lab-hud">
+      <div class="mocap-top-bar">
+        <div class="mocap-status-cluster">
+          <span class="stage-pill mocap">{{ t('message.ultramanView.mocapTestTitle') }}</span>
+          <span class="mocap-pill" :class="hud.bodyCoverage">
+            {{
+              hud.bodyCoverage === 'full'
+                ? t('message.ultramanView.bodySyncFull')
+                : hud.bodyCoverage === 'upper'
+                  ? t('message.ultramanView.bodySyncUpper')
+                  : t('message.ultramanView.bodySyncNone')
+            }}
+          </span>
+          <span v-if="hud.tracking" class="mocap-pill dist" :class="hud.distanceHint">
+            {{ t(`message.ultramanView.distanceHints.${hud.distanceHint}`) }}
+          </span>
+          <span class="mocap-pill guard-state" :class="{ active: hud.isGuarding }">
+            {{
+              hud.isGuarding
+                ? t('message.ultramanView.mocapGuardActive')
+                : t('message.ultramanView.mocapGuardIdle')
+            }}
+          </span>
+        </div>
+
+        <div class="mocap-action-cluster">
+          <button
+            type="button"
+            class="tac-btn"
+            :class="{ active: hud.mocapViewAngle === 'front' }"
+            @click="setMocapAngle('front')"
+          >
+            {{ t('message.ultramanView.mocapViewFront') }}
+          </button>
+          <button
+            type="button"
+            class="tac-btn"
+            :class="{ active: hud.mocapViewAngle === 'back' }"
+            @click="setMocapAngle('back')"
+          >
+            {{ t('message.ultramanView.mocapViewBack') }}
+          </button>
+          <button
+            v-if="selectedMode === 'camera'"
+            type="button"
+            class="tac-btn"
+            @click="handleRecenter"
+          >
+            {{ t('message.ultramanView.recenter') }}
+          </button>
+          <button
+            v-if="selectedMode === 'camera'"
+            type="button"
+            class="tac-btn"
+            :class="{ active: showSkeleton }"
+            @click="showSkeleton = !showSkeleton"
+          >
+            {{ t('message.ultramanView.skeleton') }}
+          </button>
+          <button type="button" class="tac-btn danger" @click="handleExitToMenu">
+            {{ t('message.ultramanView.stop') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mocap-bottom-dock">
+        <div class="mocap-hint-strip">{{ t('message.ultramanView.mocapTestHint') }}</div>
+        <div class="mocap-switcher-bar">
+          <button
+            v-for="id in HERO_IDS"
+            :key="'mocap-' + id"
+            type="button"
+            class="mocap-hero-chip"
+            :class="{ active: selectedHero === id }"
+            @click="switchMocapHero(id)"
+          >
+            {{ t(`message.ultramanView.heroNames.${id}`) }}
+          </button>
+          <button
+            v-if="hud.hasForms"
+            type="button"
+            class="mocap-hero-chip form"
+            @click="onTouchTypeSwitch"
+          >
+            ↻ {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
+          </button>
+          <button
+            type="button"
+            class="mocap-hero-chip guard-btn"
+            :class="{ active: hud.isGuarding }"
+            @pointerdown.prevent="onTouchGuard(true)"
+            @pointerup="onTouchGuard(false)"
+            @pointerleave="onTouchGuard(false)"
+            @pointercancel="onTouchGuard(false)"
+          >
+            {{ t('message.ultramanView.mocapHoldGuardTest') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ================= 实战悦动元气机大屏极简影视 HUD ================= -->
-    <div v-if="isPlaying" class="battle-hud">
+    <div v-if="isPlaying && !isMocapTest" class="battle-hud">
       <!-- 顶部三栏：左上精简分值与阶段徽章 / 正中细长锐利红色 Boss 血条 / 右上紧凑工具 -->
       <div class="hud-top">
         <div class="hud-top-left">
@@ -1487,30 +1660,32 @@ onUnmounted(() => {
               />
             </div>
 
-            <div class="meter-head energy-head">
-              <span class="meter-title">{{ t('message.ultramanView.energy') }}</span>
-              <span
-                class="energy-status"
-                :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
-              >
-                {{ energyStatusText }}
-              </span>
-            </div>
-            <div class="energy-bar-shell">
-              <div class="energy-threshold-tick" style="left: 35%" />
-              <div
-                class="energy-bar-fill"
-                :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
-                :style="{ width: hud.energy + '%' }"
-              />
-            </div>
+            <template v-if="hud.combatStyle === 'full'">
+              <div class="meter-head energy-head">
+                <span class="meter-title">{{ t('message.ultramanView.energy') }}</span>
+                <span
+                  class="energy-status"
+                  :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
+                >
+                  {{ energyStatusText }}
+                </span>
+              </div>
+              <div class="energy-bar-shell">
+                <div class="energy-threshold-tick" style="left: 35%" />
+                <div
+                  class="energy-bar-fill"
+                  :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
+                  :style="{ width: hud.energy + '%' }"
+                />
+              </div>
+            </template>
 
-            <div class="shield-stamina-row">
+            <div class="shield-stamina-row" :class="{ active: hud.isGuarding }">
               <span class="shield-stamina-label">{{ t('message.ultramanView.guardStamina') }}</span>
               <div class="shield-stamina-track">
                 <div
                   class="shield-stamina-fill"
-                  :class="{ low: hud.guardStamina < 28 }"
+                  :class="{ low: hud.guardStamina < 28, guarding: hud.isGuarding }"
                   :style="{ width: hud.guardStamina + '%' }"
                 />
               </div>
@@ -1638,6 +1813,7 @@ onUnmounted(() => {
                   <span>{{ t('message.ultramanView.controls.kick') }}</span>
                 </button>
                 <button
+                  v-if="hud.combatStyle === 'full'"
                   type="button"
                   class="deck-btn disc"
                   :disabled="hud.discCooldownRatio > 0.02"
@@ -1680,6 +1856,7 @@ onUnmounted(() => {
                   <span>{{ t('message.ultramanView.controls.punchR') }}</span>
                 </button>
                 <button
+                  v-if="hud.combatStyle === 'full'"
                   type="button"
                   class="deck-btn beam"
                   :class="{ ready: hud.energy >= 35 || hud.finisherReady || hud.finisherPhase !== 'none', full: hud.energy >= 100 || hud.finisherReady || hud.finisherPhase !== 'none' }"
@@ -2760,18 +2937,18 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 幕 3 角力 QTE 红蓝进度条（内嵌动作示范小人，横向紧凑不遮主体） */
+/* 幕 3 角力 QTE 红蓝进度条（半透明贴底窄条，确保中央角力特写零遮挡） */
 .grapple-hud {
-  width: min(560px, 92vw);
-  padding: 11px 18px;
-  background: rgba(6, 14, 28, 0.88);
-  backdrop-filter: blur(8px);
-  border: 2px solid #38e8ff;
-  border-radius: 14px;
-  box-shadow: 0 0 32px rgba(56, 232, 255, 0.45);
+  width: min(410px, 84vw);
+  padding: 6px 14px;
+  background: rgba(6, 14, 28, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(56, 232, 255, 0.85);
+  border-radius: 10px;
+  box-shadow: 0 0 20px rgba(56, 232, 255, 0.32);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   text-align: left;
 }
 
@@ -2781,25 +2958,25 @@ onUnmounted(() => {
 }
 
 .coach-icon.inline-icon {
-  width: 56px;
-  height: 56px;
+  width: 34px;
+  height: 34px;
 }
 
 .grapple-title {
-  font-size: 17px;
+  font-size: 13px;
   font-weight: 900;
   font-style: italic;
   color: #fef08a;
-  letter-spacing: 1.2px;
-  margin-bottom: 8px;
+  letter-spacing: 0.8px;
+  margin-bottom: 4px;
 }
 
 .grapple-track {
   position: relative;
-  height: 16px;
+  height: 11px;
   border-radius: 99px;
   background: linear-gradient(90deg, #dc2626, #f97316);
-  border: 2px solid #ffffff;
+  border: 1.5px solid #ffffff;
   overflow: visible;
 }
 
@@ -2807,57 +2984,57 @@ onUnmounted(() => {
   height: 100%;
   border-radius: 99px 0 0 99px;
   background: linear-gradient(90deg, #0284c7, #38e8ff, #e0f7ff);
-  box-shadow: 0 0 18px #38e8ff;
+  box-shadow: 0 0 14px #38e8ff;
   transition: width 0.06s linear;
 }
 
 .grapple-spark {
   position: absolute;
   top: 50%;
-  width: 24px;
-  height: 24px;
+  width: 16px;
+  height: 16px;
   transform: translate(-50%, -50%) rotate(45deg);
   background: #ffffff;
   border: 2px solid #facc15;
-  box-shadow: 0 0 22px #ffffff, 0 0 32px #38e8ff;
+  box-shadow: 0 0 16px #ffffff, 0 0 24px #38e8ff;
 }
 
 .grapple-sub {
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 3px;
+  font-size: 10px;
   font-weight: 800;
   color: #bae6fd;
 }
 
-/* 幕 4 终结必杀光线特写引导条（内嵌展臂/L型动作示范小人，全屏唯一焦点） */
+/* 幕 4 终结必杀光线特写引导条（轻质贴底窄条，让七彩聚能与光线全景无阻） */
 .finisher-bar-hud {
-  width: min(560px, 92vw);
-  padding: 11px 22px;
-  background: linear-gradient(95deg, rgba(127, 29, 29, 0.92), rgba(180, 83, 9, 0.9));
-  backdrop-filter: blur(8px);
-  border-top: 2px solid #fef08a;
-  border-bottom: 2px solid #38e8ff;
-  clip-path: polygon(16px 0, 100% 0, calc(100% - 16px) 100%, 0 100%);
-  box-shadow: 0 0 36px rgba(250, 204, 21, 0.55);
+  width: min(410px, 84vw);
+  padding: 6px 14px;
+  background: linear-gradient(95deg, rgba(127, 29, 29, 0.76), rgba(180, 83, 9, 0.74));
+  backdrop-filter: blur(6px);
+  border-top: 1.5px solid #fef08a;
+  border-bottom: 1.5px solid #38e8ff;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.42);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   text-align: left;
 }
 
 .finisher-headline {
-  font-size: clamp(17px, 2.1vw, 22px);
+  font-size: 13px;
   font-weight: 900;
   font-style: italic;
   color: #ffffff;
-  letter-spacing: 1.2px;
-  text-shadow: 0 2px 0 #020617;
-  margin-bottom: 7px;
+  letter-spacing: 0.8px;
+  text-shadow: 0 1px 0 #020617;
+  margin-bottom: 4px;
 }
 
 .finisher-progress-track {
-  height: 10px;
-  background: rgba(2, 6, 23, 0.72);
+  height: 8px;
+  background: rgba(2, 6, 23, 0.68);
   border: 1px solid rgba(255, 255, 255, 0.45);
   overflow: hidden;
 }
@@ -2869,69 +3046,72 @@ onUnmounted(() => {
 }
 
 .finisher-sub {
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 3px;
+  font-size: 10px;
   font-weight: 800;
   color: #fef3c7;
 }
 
-/* 对波 & 预警 & 播报横幅 */
+/* 对波 & 预警 & 播报横幅（全量贴边收薄，将画面正中 100% 让给 3D 光束与打斗） */
 .clash-hud {
-  width: min(520px, 90vw);
-  padding: 10px 18px 13px;
-  background: rgba(9, 14, 28, 0.92);
-  border: 2px solid #facc15;
-  box-shadow: 0 0 32px rgba(250, 204, 21, 0.65);
+  width: min(390px, 82vw);
+  padding: 5px 12px 7px;
+  background: rgba(9, 14, 28, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(250, 204, 21, 0.88);
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.45);
   text-align: center;
 }
-.clash-prompt { font-size: 14px; font-weight: 900; color: #fef08a; margin-bottom: 8px; }
-.clash-tug-track { position: relative; height: 14px; background: linear-gradient(90deg, #9333ea, #ec4899); border: 1px solid #fff; }
+.clash-prompt { font-size: 11px; font-weight: 900; color: #fef08a; margin-bottom: 5px; }
+.clash-tug-track { position: relative; height: 10px; background: linear-gradient(90deg, #9333ea, #ec4899); border: 1px solid #fff; }
 .clash-hero-side { height: 100%; background: linear-gradient(90deg, #0284c7, #38e8ff, #fef08a); }
-.clash-spark-knot { position: absolute; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%) rotate(45deg); background: #fff; border: 2px solid #facc15; box-shadow: 0 0 18px #fff; }
+.clash-spark-knot { position: absolute; top: 50%; width: 15px; height: 15px; transform: translate(-50%, -50%) rotate(45deg); background: #fff; border: 2px solid #facc15; box-shadow: 0 0 14px #fff; }
 
 .hazard-banner {
   position: fixed;
-  top: 80px;
+  top: 60px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 6px 22px 8px;
-  min-width: min(400px, 88vw);
-  background: rgba(153, 27, 27, 0.88);
-  border: 1.5px solid #fde047;
-  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
-  box-shadow: 0 0 24px rgba(239, 68, 68, 0.72);
+  padding: 4px 16px 5px;
+  min-width: min(300px, 76vw);
+  background: rgba(153, 27, 27, 0.76);
+  backdrop-filter: blur(4px);
+  border: 1px solid #fde047;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.55);
   text-align: center;
   animation: hazardPulse 0.4s ease-in-out infinite alternate;
 }
 @keyframes hazardPulse {
   from { transform: translateX(-50%) scale(1); }
-  to { transform: translateX(-50%) scale(1.03); }
+  to { transform: translateX(-50%) scale(1.02); }
 }
-.hazard-text { font-size: 13px; font-weight: 900; color: #fff; margin-bottom: 5px; }
-.hazard-progress-bg { height: 4px; background: rgba(0, 0, 0, 0.5); overflow: hidden; }
+.hazard-text { font-size: 11px; font-weight: 900; color: #fff; margin-bottom: 3px; }
+.hazard-progress-bg { height: 3px; background: rgba(0, 0, 0, 0.5); overflow: hidden; }
 .hazard-progress-fg { height: 100%; background: #facc15; }
 
 .cutin-banner {
   position: fixed;
-  top: 84px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 7px 28px;
-  background: linear-gradient(95deg, rgba(8, 47, 73, 0.94), rgba(30, 64, 175, 0.92));
-  border-top: 2px solid #fef08a;
-  border-bottom: 2px solid #38e8ff;
-  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
-  font-size: clamp(18px, 2.3vw, 25px);
+  padding: 4px 20px;
+  background: linear-gradient(95deg, rgba(8, 47, 73, 0.76), rgba(30, 64, 175, 0.74));
+  backdrop-filter: blur(4px);
+  border-top: 1.5px solid #fef08a;
+  border-bottom: 1.5px solid #38e8ff;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  font-size: clamp(14px, 1.7vw, 18px);
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   color: #fef9c3;
-  text-shadow: 0 2px 0 #020617;
-  box-shadow: 0 8px 26px rgba(56, 232, 255, 0.55);
+  text-shadow: 0 1px 0 #020617;
+  box-shadow: 0 6px 18px rgba(56, 232, 255, 0.38);
   animation: cutinSlam 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   white-space: nowrap;
 }
-.cutin-banner.shifted { top: 142px; }
+.cutin-banner.shifted { top: 96px; }
 @keyframes cutinSlam {
   from { opacity: 0; transform: translateX(-50%) skewX(-12deg) scale(0.78); }
   to { opacity: 1; transform: translateX(-50%) skewX(0deg) scale(1); }
@@ -2952,19 +3132,19 @@ onUnmounted(() => {
   gap: 10px;
 }
 
-/* 右下角动态动作教学引导卡（复刻视频 1 & 视频 2 招牌互动教学！） */
+/* 右下角动态动作教学引导卡（轻量化收窄，不挤占战斗视野） */
 .action-coach-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  min-width: 248px;
-  max-width: 340px;
-  background: rgba(6, 16, 34, 0.84);
-  backdrop-filter: blur(8px);
-  border: 2px solid rgba(56, 232, 255, 0.72);
-  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 22px rgba(56, 232, 255, 0.25);
+  gap: 9px;
+  padding: 6px 12px;
+  min-width: 196px;
+  max-width: 272px;
+  background: rgba(6, 16, 34, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(56, 232, 255, 0.65);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
 }
 
 .action-coach-card.alert {
@@ -3289,15 +3469,30 @@ onUnmounted(() => {
   .hud-bottom {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: 6px;
   }
   .hero-cockpit-panel {
-    width: 100%;
-    max-width: none;
+    align-self: flex-start;
+    width: min(272px, 66vw);
+    padding: 6px 10px;
+    background: rgba(8, 17, 32, 0.72);
+  }
+  .hero-cockpit-panel .color-timer {
+    width: 32px;
+    height: 32px;
   }
   .bottom-right-cluster {
-    align-items: stretch;
-    gap: 6px;
+    align-items: flex-end;
+    gap: 5px;
+  }
+  .action-coach-card {
+    padding: 4px 10px;
+    min-width: 0;
+    max-width: min(260px, 68vw);
+  }
+  .action-coach-card .coach-icon {
+    width: 28px;
+    height: 28px;
   }
   .arcade-deck {
     justify-content: space-between;
@@ -4185,5 +4380,143 @@ onUnmounted(() => {
 .practice-chip.done .check-dot {
   background: #4ade80;
   box-shadow: 0 0 6px #4ade80;
+}
+
+/* 战斗规则切换与体感测试入口 */
+.style-tabs {
+  margin-top: 6px;
+}
+.mode-tab.melee-tab.active {
+  background: linear-gradient(95deg, #f97316, #facc15);
+  border-color: #fde047;
+  color: #050d1a;
+}
+.secondary-cta-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.practice-cta.mocap-cta {
+  border-color: rgba(56, 232, 255, 0.72);
+  background: rgba(8, 47, 73, 0.78);
+  color: #bae6fd;
+}
+.practice-cta.mocap-cta:hover {
+  background: rgba(14, 78, 118, 0.92);
+  color: #ffffff;
+}
+
+.shield-stamina-row.active .shield-stamina-label {
+  color: #38e8ff;
+  text-shadow: 0 0 8px rgba(56, 232, 255, 0.8);
+}
+.shield-stamina-fill.guarding {
+  background: linear-gradient(90deg, #38e8ff, #ffffff);
+  box-shadow: 0 0 12px #38e8ff;
+}
+
+/* 体感测试模式专属极简边角 HUD */
+.mocap-lab-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px 18px;
+}
+.mocap-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mocap-status-cluster,
+.mocap-action-cluster {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-pill.mocap {
+  background: rgba(14, 116, 144, 0.85);
+  border-color: #38e8ff;
+  color: #e0f7ff;
+}
+.mocap-pill {
+  padding: 4px 10px;
+  background: rgba(8, 17, 32, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.mocap-pill.full {
+  border-color: #4ade80;
+  color: #86efac;
+}
+.mocap-pill.upper {
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+.mocap-pill.guard-state.active {
+  background: rgba(14, 116, 144, 0.88);
+  border-color: #38e8ff;
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(56, 232, 255, 0.75);
+}
+.mocap-bottom-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.mocap-hint-strip {
+  padding: 4px 14px;
+  background: rgba(6, 14, 28, 0.7);
+  border: 1px solid rgba(56, 232, 255, 0.35);
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-align: center;
+}
+.mocap-switcher-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mocap-hero-chip {
+  padding: 6px 14px;
+  background: rgba(8, 18, 34, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.mocap-hero-chip.active {
+  background: linear-gradient(95deg, #0284c7, #38e8ff);
+  border-color: #7dd3fc;
+  color: #050d1a;
+}
+.mocap-hero-chip.form {
+  border-color: #facc15;
+  color: #fef08a;
+}
+.mocap-hero-chip.guard-btn {
+  border-color: #38bdf8;
+  color: #bae6fd;
+  touch-action: none;
+}
+.mocap-hero-chip.guard-btn.active {
+  background: #38e8ff;
+  color: #050d1a;
 }
 </style>

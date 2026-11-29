@@ -21,6 +21,7 @@ import type {
   BattleHudState,
   BattleRank,
   BattleStage,
+  CombatStyle,
   ConcreteSceneTheme,
   ControlMode,
   DistanceHint,
@@ -66,7 +67,7 @@ interface BufferedCombatInput {
 }
 
 const DISC_MAX_COOLDOWN = 1.65
-const BEAM_MAX_COOLDOWN = 2.1
+const BEAM_MAX_COOLDOWN = 1.6
 const MELEE_PUNCH_COOLDOWN = 0.24
 const RANGED_PALM_COOLDOWN = 0.3
 const KICK_MIN_COOLDOWN = 0.44
@@ -110,6 +111,8 @@ export class UltramanGameEngine {
   // 模式与核心战斗状态
   private phase: GamePhase = 'menu'
   private gameMode: GameMode = 'story'
+  private combatStyle: CombatStyle = 'full'
+  private mocapViewAngle: 'front' | 'back' = 'front'
   private battleStage: BattleStage = 'melee'
   private stageTimer = 0
   private calibrationProgress = 0
@@ -128,7 +131,7 @@ export class UltramanGameEngine {
   private readonly heroMaxHp = 100
   private guardStamina = 100
   private guardBrokenCooldown = 0
-  private energy = 50
+  private energy = 100
   private score = 0
   private punchChain = 0
   private manualPunchCycle = 0
@@ -272,20 +275,20 @@ export class UltramanGameEngine {
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.02
+    this.renderer.toneMappingExposure = 0.96
 
     container.appendChild(this.renderer.domElement)
 
-    // 半分辨率选择性 Bloom 后处理管线（GPU 像素填充开销直降 75%，同时保留高能光效辉光）
+    // 半分辨率选择性 Bloom 后处理管线（阈值 1.04 保障黄昏混凝土与海港明昼底图零泛雾，仅高能光线与计时器辉光）
     this.composer = new EffectComposer(this.renderer)
     this.composer.setPixelRatio(dpr)
     this.composer.setSize(w, h)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
-      0.21,
+      0.19,
       0.22,
-      0.98,
+      1.04,
     )
     this.composer.addPass(this.bloomPass)
     this.composer.addPass(new OutputPass())
@@ -407,8 +410,8 @@ export class UltramanGameEngine {
       this.kaiju.spawn(this.loader, spec),
     ])
     if (this.disposed || this.phase !== 'menu') return
-    // 加坦杰厄体宽纵深极大，机库预览退后数米完整展示邪神全貌
-    const previewZ = spec.id === 'gatanothor' ? -9.5 : -3.4
+    // 依据怪兽真实外甲前沿计算安全预览站位，大体型邪神完整展示且零穿模
+    const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
     this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.enter('idle')
     this.audio.playRoar(spec.id)
@@ -539,6 +542,7 @@ export class UltramanGameEngine {
   }
 
   public setManualCrouch(active: boolean) {
+    if (this.gameMode === 'mocap-test') return
     if (active && !this.manualCrouch && this.phase === 'fighting') {
       this.hero.triggerAction('crouch-dodge', 0.42)
       this.audio.playDodge()
@@ -547,7 +551,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualJump() {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.gameMode === 'mocap-test') return
     if (this.manualJumpTimer <= 0) {
       this.manualJumpTimer = 0.56
       this.hero.triggerAction('jump-kick', 0.56)
@@ -569,15 +573,41 @@ export class UltramanGameEngine {
     }
   }
 
+  public setCombatStyle(style: CombatStyle) {
+    this.combatStyle = style
+    this.emitHud()
+  }
+
+  public setMocapViewAngle(angle: 'front' | 'back') {
+    this.mocapViewAngle = angle
+    this.emitHud()
+  }
+
+  public async switchHeroInMocap(heroId: HeroId): Promise<void> {
+    const profile = HERO_PROFILES[heroId]
+    if (!profile) return
+    this.heroProfile = profile
+    this.heroFormIndex = 0
+    await this.hero.load(this.loader, profile)
+    if (this.disposed) return
+    this.applyHeroForm()
+    this.hero.resetPose()
+    this.hero.setStageBaseZ(10.6, true)
+    this.hero.setLeanRange(5.5)
+    this.emitHud()
+  }
+
   public async startGame(
     mode: ControlMode,
     startWaveIndex = 0,
     theme: SceneTheme = this.preferredTheme,
     gameMode: GameMode = 'story',
+    combatStyle: CombatStyle = this.combatStyle,
   ): Promise<void> {
     this.controlMode = mode
     this.preferredTheme = theme
     this.gameMode = gameMode
+    this.combatStyle = combatStyle
     this.audio.unlock()
     this.resetTracking()
     this.effects.clearAllDynamic()
@@ -597,7 +627,8 @@ export class UltramanGameEngine {
     this.heroHp = this.heroMaxHp
     this.guardStamina = 100
     this.guardBrokenCooldown = 0
-    this.energy = gameMode === 'practice' ? 100 : 50
+    // 开局即满能，随时可释放光波；释放完再通过连招/防御与时间缓充重新积攒
+    this.energy = 100
     this.score = 0
     this.combo = 0
     this.maxCombo = 0
@@ -639,6 +670,24 @@ export class UltramanGameEngine {
     this.applyHeroForm()
     this.hero.resetPose()
     this.audio.setDangerAlarm(false)
+
+    // 纯体感测试模式：直入主舞台，隐藏怪兽、跳过变身与校准，1:1 实时验证模型动捕跟随与摆姿势防御
+    if (gameMode === 'mocap-test') {
+      await this.arena.setTheme(this.resolveThemeForWave(this.waveIndex))
+      if (this.disposed) return
+      this.arena.setCosmicMode(false)
+      this.kaiju.root.visible = false
+      this.hero.resetPose()
+      this.hero.setLookTarget(null)
+      this.hero.setMinSafeWorldZ(-Infinity)
+      this.hero.setStageBaseZ(10.6, true)
+      this.hero.setLeanRange(5.5)
+      this.loadingProgress = 100
+      this.phase = 'fighting'
+      this.battleStage = 'melee'
+      this.emitHud()
+      return
+    }
 
     const spec = MONSTER_WAVES[this.waveIndex]!
     await Promise.all([
@@ -737,8 +786,8 @@ export class UltramanGameEngine {
       if (this.disposed) return
     }
 
-    // 紧贴真实拳脚打击距落位（严格以怪兽前表面 + 安全距离排布，拳到肉且零穿模！）
-    const safeKaijuZ = Math.min(-1.8, -(this.kaiju.frontExtentZ - 0.8))
+    // 严格按怪兽真实前探深度拉开零穿模安全距（含第 5 关巨型邪神加坦杰厄，绝不把奥特曼包进模型内部）
+    const safeKaijuZ = this.kaiju.getRecommendedSafeZ(7.6, 3.3)
     this.hero.resetPose()
     this.hero.setStageBaseZ(7.6, true)
     this.hero.setLeanRange(5.8)
@@ -781,8 +830,8 @@ export class UltramanGameEngine {
     this.hero.setLeanRange(5.5)
     this.hero.triggerAction('pose-intro', 0.8)
     this.kaiju.root.visible = true
-    // 加坦杰厄体宽纵深极大，机库预览退后数米完整展示邪神全貌
-    const previewZ = this.kaiju.getSpec()?.id === 'gatanothor' ? -9.5 : -3.4
+    // 按怪兽真实前探厚度自适应机库预览距离，完整展示加坦杰厄全貌不穿模
+    const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
     this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.directorLocked = false
     this.kaiju.encounter.enter('idle')
@@ -808,8 +857,9 @@ export class UltramanGameEngine {
     }
   }
 
-  /** 是否已达到主动终结技释放条件（怪兽残血 < 26% 或破防眩晕，玩家能量 >= 50） */
+  /** 是否已达到主动终结技释放条件（怪兽残血 < 26% 或破防眩晕，玩家能量 >= 45；纯格斗与体感测试禁用） */
   private isFinisherReady(): boolean {
+    if (this.combatStyle === 'melee-only' || this.gameMode === 'mocap-test') return false
     if (this.phase !== 'fighting' || this.gameMode === 'practice') return false
     if (this.battleStage !== 'melee' && this.battleStage !== 'ranged') return false
     if (this.beamClashActive) return false
@@ -835,15 +885,17 @@ export class UltramanGameEngine {
     hands?: HandLandmarksInput | null,
   ) {
     if (this.controlMode !== 'camera') return
+    const allowSpecials = this.gameMode !== 'mocap-test' && this.combatStyle === 'full'
     const snap = this.gesture.update(
       landmarks,
       now,
       width,
       height,
       worldLandmarks,
-      !!this.heroProfile.forms,
+      !!this.heroProfile.forms && this.gameMode !== 'mocap-test',
       laneCenter,
       hands,
+      allowSpecials,
     )
     this.gestureTracking = snap.tracking
     const fullBody = snap.coverage === 'full' && canTrackFeet(landmarks)
@@ -861,13 +913,13 @@ export class UltramanGameEngine {
     this.gestureCrouching = snap.crouching
     this.gestureJumping = snap.jumping
     if (snap.jumping) this.jumpDodgeGrace = 0.24
-    this.gestureBeamCharge = snap.beamCharge
-    this.gestureBeamHolding = snap.beamHolding
+    this.gestureBeamCharge = allowSpecials ? snap.beamCharge : 0
+    this.gestureBeamHolding = allowSpecials && snap.beamHolding
     this.gestureBeamArmSide = snap.beamArmSide
-    this.gestureDiscCharge = snap.discCharge
-    this.gestureDiscSide = snap.discSide
-    this.gestureTypeCharge = snap.typeCharge
-    this.gestureSpreading = snap.isSpreading
+    this.gestureDiscCharge = allowSpecials ? snap.discCharge : 0
+    this.gestureDiscSide = allowSpecials ? snap.discSide : null
+    this.gestureTypeCharge = this.gameMode === 'mocap-test' ? 0 : snap.typeCharge
+    this.gestureSpreading = allowSpecials && snap.isSpreading
     this.gestureStrugglePower = snap.strugglePower
     this.gestureTransformProgress = snap.transformProgress
     this.gestureHintKey =
@@ -875,6 +927,9 @@ export class UltramanGameEngine {
     if (snap.livePose && !fullBody) snap.livePose.coverage = 'upper'
 
     this.hero.setLiveBodyPose(snap.livePose, now)
+
+    // 纯体感测试模式：只实时驱动全身骨骼跟随与摆姿势防御，完全不触发任何招式、特效或动画覆盖
+    if (this.gameMode === 'mocap-test') return
 
     if (this.phase === 'calibrating') return
 
@@ -1035,6 +1090,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualPunch(side: 'left' | 'right', styleOverride?: PunchStyle) {
+    if (this.gameMode === 'mocap-test') return
     if (this.phase === 'calibrating' || this.phase === 'transform') {
       this.triggerManualTransform()
       return
@@ -1077,7 +1133,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualKick(side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.gameMode === 'mocap-test') return
     if (this.battleStage === 'grapple') {
       this.boostGrapple(0.12)
       return
@@ -1107,7 +1163,13 @@ export class UltramanGameEngine {
   }
 
   public triggerManualDisc(side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting') return
+    if (
+      this.phase !== 'fighting' ||
+      this.gameMode === 'mocap-test' ||
+      this.combatStyle === 'melee-only'
+    ) {
+      return
+    }
     if (this.battleStage === 'grapple') {
       this.boostGrapple(0.11)
       return
@@ -1129,11 +1191,12 @@ export class UltramanGameEngine {
   }
 
   public triggerManualBeam() {
+    if (this.gameMode === 'mocap-test') return
     if (this.phase === 'calibrating' || this.phase === 'transform') {
       this.triggerManualTransform()
       return
     }
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.combatStyle === 'melee-only') return
     if (this.battleStage === 'grapple') {
       this.boostGrapple(0.12)
       return
@@ -1422,6 +1485,7 @@ export class UltramanGameEngine {
   }
 
   private executeDisc(side: 'left' | 'right') {
+    if (this.combatStyle === 'melee-only' || this.gameMode === 'mocap-test') return
     if (this.effects.isHeroBeamActive() || this.discCooldown > 0) return
     const cdMul = this.activeForm?.discCooldownMul ?? 1
     this.discCooldown = DISC_MAX_COOLDOWN * cdMul
@@ -1439,6 +1503,7 @@ export class UltramanGameEngine {
   }
 
   private executeBeam() {
+    if (this.combatStyle === 'melee-only' || this.gameMode === 'mocap-test') return
     if (this.effects.isHeroBeamActive() || this.beamCooldown > 0) return
     if (this.energy < 35 && this.gameMode !== 'practice') {
       this.spawnFloatingAtWorld(
@@ -2184,7 +2249,7 @@ export class UltramanGameEngine {
           this.useBloom = false
           this.renderer.setPixelRatio(1)
           // 关闭 Bloom 直出时微提曝光补偿画面通透感
-          this.renderer.toneMappingExposure = 1.08
+          this.renderer.toneMappingExposure = 1.02
         }
       } else {
         this.slowFrameTime = Math.max(0, this.slowFrameTime - rawDt * 0.5)
@@ -2274,15 +2339,26 @@ export class UltramanGameEngine {
     }
     this.wasGuarding = guarding
 
-    // 护盾耐力动态消耗与恢复
+    // 护盾耐力动态消耗与快速恢复（各模式下随时可流畅摆姿势防御）
     if (guarding) {
-      this.guardStamina = Math.max(0, this.guardStamina - rawDt * 20)
+      this.guardStamina = Math.max(0, this.guardStamina - rawDt * 18)
       if (this.guardStamina <= 0) {
-        this.guardBrokenCooldown = 1.4
+        this.guardBrokenCooldown = 1.0
         this.manualGuard = false
       }
     } else {
-      this.guardStamina = Math.min(100, this.guardStamina + rawDt * 30)
+      this.guardStamina = Math.min(100, this.guardStamina + rawDt * 38)
+    }
+
+    // 常规战斗下能量持续缓慢自然充能，发完光波后边打拳边蓄能可快速再发
+    if (
+      this.phase === 'fighting' &&
+      this.gameMode !== 'mocap-test' &&
+      this.combatStyle === 'full' &&
+      !this.effects.isHeroBeamActive() &&
+      this.energy < 100
+    ) {
+      this.energy = Math.min(100, this.energy + dt * 3.8)
     }
 
     this.hero.setLean(combinedLean)
@@ -2315,15 +2391,16 @@ export class UltramanGameEngine {
 
     const enforceCollision =
       this.phase === 'fighting' &&
+      this.gameMode !== 'mocap-test' &&
       this.kaiju.root.visible &&
       this.kaiju.encounter.state !== 'dying' &&
       this.kaiju.encounter.state !== 'thrown'
     this.hero.setMinSafeWorldZ(
-      enforceCollision ? this.kaiju.getFrontSurfaceZ() + 2.45 : -Infinity,
+      enforceCollision ? this.kaiju.getFrontSurfaceZ() + 2.55 : -Infinity,
     )
 
     // 奥特曼头部实时死锁怪兽头部视线，彻底告别僵直目视空气！
-    if (this.phase === 'fighting' && this.kaiju.root.visible) {
+    if (this.phase === 'fighting' && this.gameMode !== 'mocap-test' && this.kaiju.root.visible) {
       this.hero.setLookTarget(this.kaiju.getTargetCenter('high'))
     } else {
       this.hero.setLookTarget(null)
@@ -2386,7 +2463,7 @@ export class UltramanGameEngine {
         }
         void this.loadWave(this.waveIndex + 1, false)
       }
-    } else if (this.phase === 'fighting') {
+    } else if (this.phase === 'fighting' && this.gameMode !== 'mocap-test') {
       this.stepCombat(dt, rawDt)
     }
 
@@ -2736,15 +2813,21 @@ export class UltramanGameEngine {
   }
 
   private advanceEncounter(dt: number, fighting: boolean) {
+    if (this.gameMode === 'mocap-test') return
     const fight = this.kaiju.encounter
     const spec = MONSTER_WAVES[this.waveIndex]!
+    // 纯格斗模式下禁用怪兽暗黑光线，让玩家用拳脚、破招、护盾与闪避完整通关
+    const allowedAttacks =
+      this.combatStyle === 'melee-only'
+        ? spec.attacks.filter((a) => a !== 'dark-beam')
+        : undefined
     const event: EncounterEvent | undefined = fight.advance(
       dt,
       fighting,
       this.monsterHp / this.monsterMaxHp,
       this.hero.currentX,
       spec,
-      undefined,
+      allowedAttacks,
       1.0,
       this.gameMode === 'practice',
     )
@@ -2902,21 +2985,33 @@ export class UltramanGameEngine {
       )
       targetLook.set(this.kaiju.currentX * 0.45, 9.2, this.kaiju.currentZ + 2.5)
       desiredBaseFov = 48
+    } else if (this.phase === 'fighting' && this.gameMode === 'mocap-test') {
+      // 纯体感测试专属视角：支持一键切换正面检视（直观看手脚/手指/护盾跟手度）与背面实战视角
+      const hx = this.hero.currentX * 0.42
+      if (this.mocapViewAngle === 'front') {
+        targetCam.set(hx, THREE.MathUtils.lerp(8.2, 8.8, portraitFactor), this.hero.baseZ - THREE.MathUtils.lerp(13.8, 17.5, portraitFactor))
+        targetLook.set(hx, THREE.MathUtils.lerp(7.5, 6.8, portraitFactor), this.hero.baseZ)
+      } else {
+        targetCam.set(hx, THREE.MathUtils.lerp(9.2, 9.8, portraitFactor), this.hero.baseZ + THREE.MathUtils.lerp(14.0, 18.2, portraitFactor))
+        targetLook.set(hx, THREE.MathUtils.lerp(7.8, 7.0, portraitFactor), this.hero.baseZ - 1.5)
+      }
+      desiredBaseFov = 45
     } else {
-      // 贴身自由激斗低机位斜后特摄仰拍（子弹时间微推微旋增强慢镜电影感）
+      // 贴身自由激斗低机位斜后特摄仰拍（面对加坦杰厄等巨型怪兽自动后移微扩纵深，完整容纳巨兽与英雄零穿模）
       const btZoom = this.bulletTimeLeft > 0 ? -1.8 : 0
+      const giantPad = Math.min(7.2, Math.max(0, this.kaiju.frontExtentZ - 8.5) * 0.45)
       const sideOffset = THREE.MathUtils.lerp(1.8, 5.6, wideFactor)
       targetCam.set(
         this.hero.currentX * 0.48 + sideOffset,
-        THREE.MathUtils.lerp(9.6, 10.6, portraitFactor),
-        THREE.MathUtils.lerp(20.6, 26.2, portraitFactor) + btZoom,
+        THREE.MathUtils.lerp(9.6, 10.6, portraitFactor) + giantPad * 0.22,
+        THREE.MathUtils.lerp(20.6, 26.2, portraitFactor) + giantPad + btZoom,
       )
       targetLook.set(
         this.hero.currentX * 0.28 + this.kaiju.currentX * 0.16 - THREE.MathUtils.lerp(0.4, 0.1, portraitFactor),
         THREE.MathUtils.lerp(8.8, 7.4, portraitFactor),
-        0.5,
+        0.5 - giantPad * 0.55,
       )
-      desiredBaseFov = 46
+      desiredBaseFov = 46 + giantPad * 0.45
     }
 
     const camRate =
@@ -3033,6 +3128,9 @@ export class UltramanGameEngine {
     return {
       phase: this.phase,
       gameMode: this.gameMode,
+      combatStyle: this.combatStyle,
+      mocapViewAngle: this.mocapViewAngle,
+      isGuarding: this.isHeroGuarding(),
       battleStage: this.battleStage,
       controlMode: this.controlMode,
       loadingProgress: this.loadingProgress,

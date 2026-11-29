@@ -6,6 +6,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
+import { WINDUP_TIME } from './encounter'
+import type { EncounterEvent, Impact } from './encounter'
 import { ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
 import type { HandLandmarksInput } from './gesture'
@@ -13,15 +15,19 @@ import { HERO_PROFILES } from './heroes'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { HeroController } from './hero'
 import { canTrackFeet, JumpKickRecognizer } from './jump'
+import { KaijuController, MONSTER_WAVES } from './monsters'
 import type {
+  CombatStyle,
   ConcreteSceneTheme,
   ControlMode,
   DistanceHint,
   FloatingDamageEvent,
   GestureActiveCue,
   HeroAction,
+  MonsterAttackKind,
   PoseLandmark,
   PunchStyle,
+  SplitMatchMode,
 } from './types'
 
 export type PvpPhase = 'menu' | 'loading' | 'round-intro' | 'fighting' | 'round-ko' | 'match-over'
@@ -55,10 +61,14 @@ export interface PvpFighterHud {
   mirroredCenterX: number
   poseHintKey: string
   timerDanger: boolean
+  isGuarding: boolean
+  reviveCountdown: number
 }
 
 export interface PvpHudState {
   phase: PvpPhase
+  splitMode: SplitMatchMode
+  combatStyle: CombatStyle
   controlMode: ControlMode
   loadingProgress: number
   activeTheme: ConcreteSceneTheme
@@ -72,6 +82,16 @@ export interface PvpHudState {
   centerBannerKey: string | null
   beamClashActive: boolean
   beamClashBalance: number
+  coopWaveIndex: number
+  coopTotalWaves: number
+  coopMonsterId: string
+  coopMonsterHp: number
+  coopMonsterMaxHp: number
+  coopMonsterState: string
+  coopMonsterSpecialHintKey: string | null
+  coopWarningSlots: [string | null, string | null]
+  coopResult: 'none' | 'victory' | 'defeat'
+  coopTeamBeamActive: boolean
   fighters: [PvpFighterHud, PvpFighterHud]
 }
 
@@ -137,11 +157,13 @@ interface FighterRuntime {
   lookAnchor: THREE.Vector3
 }
 
-const PVP_MAX_HP = 150
+const PVP_MAX_HP = 300
+const COOP_HERO_MAX_HP = 220
 const PVP_ROUND_SECONDS = 90
 const DISC_BASE_CD = 1.45
-const BEAM_BASE_CD = 2.0
+const BEAM_BASE_CD = 1.6
 const WINS_NEEDED = 2
+const COOP_REVIVE_DELAY = 6.0
 
 /**
  * 第三人称 3D 同场双人分屏对战主引擎（并入电影级双视口 Bloom 后处理 + 1:1 真实格斗体感）：
@@ -170,6 +192,7 @@ export class UltramanSplitPvpEngine {
   public readonly audio = new UltraAudio()
   private readonly arena: ArenaManager
   private readonly fighters: [FighterRuntime, FighterRuntime]
+  private readonly kaiju: KaijuController
 
   private rafId = 0
   private lastTimestamp = 0
@@ -180,6 +203,8 @@ export class UltramanSplitPvpEngine {
   private assetsReady = false
 
   private phase: PvpPhase = 'menu'
+  private splitMode: SplitMatchMode = 'pvp'
+  private combatStyle: CombatStyle = 'full'
   private controlMode: ControlMode = 'camera'
   private activeTheme: ConcreteSceneTheme = 'city'
   private loadingProgress = 0
@@ -191,6 +216,18 @@ export class UltramanSplitPvpEngine {
   private phaseTimer = 0
   private centerBannerKey: string | null = null
   private centerBannerTimer = 0
+
+  // 双人合作打怪兽（Co-op）专属运行时状态
+  private coopWaveIndex = 0
+  private coopMonsterHp = MONSTER_WAVES[0]!.maxHp
+  private coopMonsterMaxHp = MONSTER_WAVES[0]!.maxHp
+  private coopTargetSlot: PvpSlot = 0
+  private coopReviveTimers: [number, number] = [0, 0]
+  private coopWarningSlots: [string | null, string | null] = [null, null]
+  private coopResult: 'none' | 'victory' | 'defeat' = 'none'
+  private coopTeamBeamActive = false
+  private coopTeamBeamNotified = false
+  private coopWaveAdvancePending = false
 
   private beamClashActive = false
   private beamClashTimer = 0
@@ -248,7 +285,7 @@ export class UltramanSplitPvpEngine {
     this.renderer.shadowMap.autoUpdate = false
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.03
+    this.renderer.toneMappingExposure = 0.96
 
     container.appendChild(this.renderer.domElement)
 
@@ -262,9 +299,9 @@ export class UltramanSplitPvpEngine {
         Math.max(1, Math.floor(this.fullWidth * 0.5)),
         Math.max(1, Math.floor(this.fullHeight * 0.5)),
       ),
+      0.18,
       0.2,
-      0.2,
-      0.98,
+      1.04,
     )
     this.menuComposer.addPass(this.menuBloom)
     this.menuComposer.addPass(new OutputPass())
@@ -282,7 +319,7 @@ export class UltramanSplitPvpEngine {
         new THREE.Vector2(Math.max(1, Math.floor(sw * 0.5)), Math.max(1, Math.floor(sh * 0.5))),
         0.18,
         0.2,
-        1.02,
+        1.04,
       )
       comp.addPass(bloom)
       comp.addPass(new OutputPass())
@@ -320,6 +357,8 @@ export class UltramanSplitPvpEngine {
     this.blitScene.add(this.blitQuad)
 
     this.arena = new ArenaManager(this.scene, this.renderer)
+    this.kaiju = new KaijuController(this.scene)
+    this.kaiju.root.visible = false
     this.fighters = [
       this.createFighterRuntime(0, 1, HERO_PROFILES.tiga),
       this.createFighterRuntime(1, -1, HERO_PROFILES.zero),
@@ -351,7 +390,7 @@ export class UltramanSplitPvpEngine {
       hp: PVP_MAX_HP,
       guardStamina: 100,
       guardBrokenCd: 0,
-      energy: 45,
+      energy: 100,
       combo: 0,
       maxCombo: 0,
       comboTimer: 0,
@@ -498,6 +537,84 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  public setCombatStyle(style: CombatStyle) {
+    this.combatStyle = style
+    this.emitHud()
+  }
+
+  public async setSplitMode(mode: SplitMatchMode): Promise<void> {
+    if (this.splitMode === mode && (mode === 'pvp' || this.kaiju.getSpec())) {
+      this.emitHud()
+      return
+    }
+    this.splitMode = mode
+    this.applyFormationForSplitMode()
+    if (mode === 'coop') {
+      await this.previewCoopMonster(this.coopWaveIndex)
+    } else {
+      this.kaiju.root.visible = false
+    }
+    this.emitHud()
+  }
+
+  public async selectCoopWave(waveIdx: number): Promise<void> {
+    const clamped = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
+    this.coopWaveIndex = clamped
+    const spec = MONSTER_WAVES[clamped]!
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterHp = this.coopMonsterMaxHp
+    if (this.splitMode === 'coop' && this.phase === 'menu' && this.assetsReady) {
+      await this.previewCoopMonster(clamped)
+    }
+    this.emitHud()
+  }
+
+  private applyFormationForSplitMode() {
+    if (this.splitMode === 'coop') {
+      this.fighters[0].sideSign = 1
+      this.fighters[1].sideSign = 1
+      this.fighters[0].hero.setSideConfig(1, -4.2, 8.6)
+      this.fighters[1].hero.setSideConfig(1, 4.2, 8.6)
+      this.fighters[0].hero.setLeanRange(3.4)
+      this.fighters[1].hero.setLeanRange(3.4)
+    } else {
+      this.fighters[0].sideSign = 1
+      this.fighters[1].sideSign = -1
+      this.fighters[0].hero.setSideConfig(1, 0, 8.4)
+      this.fighters[1].hero.setSideConfig(-1, 0, 8.4)
+      this.fighters[0].hero.setLeanRange(6.0)
+      this.fighters[1].hero.setLeanRange(6.0)
+      this.fighters[0].hero.setMinSafeWorldZ(-Infinity)
+      this.fighters[1].hero.setMinSafeWorldZ(-Infinity)
+    }
+  }
+
+  private async previewCoopMonster(waveIdx: number): Promise<void> {
+    if (!this.assetsReady) return
+    const spec = MONSTER_WAVES[THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)]!
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterHp = this.coopMonsterMaxHp
+    this.audio.setMonster(spec.id)
+    await this.kaiju.spawn(this.loader, spec)
+    if (this.disposed || this.splitMode !== 'coop') {
+      this.kaiju.root.visible = false
+      return
+    }
+    const previewZ = this.kaiju.getRecommendedSafeZ(8.6, 4.2)
+    this.kaiju.setStageAnchor(previewZ, 8.6, 0)
+    this.kaiju.snapToPosition(0, previewZ)
+    this.kaiju.encounter.enter('idle')
+    this.kaiju.root.visible = true
+    this.fighters[0].hero.setMinSafeWorldZ(this.kaiju.getFrontSurfaceZ() + 2.55)
+    this.fighters[1].hero.setMinSafeWorldZ(this.kaiju.getFrontSurfaceZ() + 2.55)
+    this.audio.playRoar(spec.id)
+    this.emitHud()
+  }
+
+  private getCurrentHeroMaxHp(): number {
+    return this.splitMode === 'coop' ? COOP_HERO_MAX_HP : PVP_MAX_HP
+  }
+
   public setMuted(muted: boolean) {
     this.audio.muted = muted
     if (muted) {
@@ -572,9 +689,18 @@ export class UltramanSplitPvpEngine {
     )
   }
 
-  public async startMatch(mode: ControlMode, theme = this.activeTheme): Promise<void> {
+  public async startMatch(
+    mode: ControlMode,
+    theme = this.activeTheme,
+    splitMode: SplitMatchMode = this.splitMode,
+    combatStyle: CombatStyle = this.combatStyle,
+    coopWaveIndex = this.coopWaveIndex,
+  ): Promise<void> {
     this.controlMode = mode
     this.activeTheme = theme
+    this.splitMode = splitMode
+    this.combatStyle = combatStyle
+    this.coopWaveIndex = THREE.MathUtils.clamp(coopWaveIndex, 0, MONSTER_WAVES.length - 1)
     this.audio.unlock()
     this.resetTracking()
 
@@ -594,10 +720,17 @@ export class UltramanSplitPvpEngine {
     ])
     if (this.disposed) return
 
+    this.applyFormationForSplitMode()
     this.wins = [0, 0]
     this.round = 1
     this.matchWinner = null
     this.roundWinner = null
+    this.coopResult = 'none'
+    this.coopReviveTimers = [0, 0]
+    this.coopWarningSlots = [null, null]
+    this.coopTeamBeamActive = false
+    this.coopTeamBeamNotified = false
+    this.coopWaveAdvancePending = false
     for (const slot of [0, 1] as const) {
       this.fighters[slot].maxCombo = 0
       this.fighters[slot].perfectGuards = 0
@@ -605,7 +738,50 @@ export class UltramanSplitPvpEngine {
     }
     this.audio.playTransform('rise')
     this.audio.setAmbience(theme, true)
-    this.beginRound(1)
+    if (this.splitMode === 'coop') {
+      await this.beginCoopWave(this.coopWaveIndex, true)
+    } else {
+      this.kaiju.root.visible = false
+      this.beginRound(1)
+    }
+  }
+
+  private resetFighterForStage(slot: PvpSlot, fullResetHp: boolean) {
+    const f = this.fighters[slot]
+    const maxHp = this.getCurrentHeroMaxHp()
+    f.effects.clearAllDynamic()
+    if (fullResetHp) {
+      f.hp = maxHp
+    } else {
+      f.hp = Math.min(maxHp, Math.max(Math.round(maxHp * 0.55), f.hp + Math.round(maxHp * 0.45)))
+    }
+    f.guardStamina = 100
+    f.guardBrokenCd = 0
+    // 开局即满能随时可发，发完再通过连招/防御与自然回能积攒
+    f.energy = 100
+    f.combo = 0
+    f.comboTimer = 0
+    f.punchChain = 0
+    f.manualCycle = 0
+    f.chainTimeLeft = 0
+    f.discCooldown = 0
+    f.beamCooldown = 0
+    f.beamTicksRemaining = 0
+    f.manualLean = 0
+    f.manualGuard = false
+    f.wasGuarding = false
+    f.guardStartedAt = -Infinity
+    f.gestureLean = 0
+    f.gestureGuard = false
+    f.gestureBeamCharge = 0
+    f.gestureBeamHolding = false
+    f.gestureDiscCharge = 0
+    f.gestureTypeCharge = 0
+    f.bannerKey = null
+    f.bannerTimer = 0
+    this.applyFighterForm(slot)
+    f.hero.resetPose()
+    f.hero.triggerAction('pose-intro', 1.0)
   }
 
   private beginRound(roundNum: number) {
@@ -617,35 +793,7 @@ export class UltramanSplitPvpEngine {
     this.beamClashBalance = 0.5
 
     for (const slot of [0, 1] as const) {
-      const f = this.fighters[slot]
-      f.effects.clearAllDynamic()
-      f.hp = PVP_MAX_HP
-      f.guardStamina = 100
-      f.guardBrokenCd = 0
-      f.energy = 45
-      f.combo = 0
-      f.comboTimer = 0
-      f.punchChain = 0
-      f.manualCycle = 0
-      f.chainTimeLeft = 0
-      f.discCooldown = 0
-      f.beamCooldown = 0
-      f.beamTicksRemaining = 0
-      f.manualLean = 0
-      f.manualGuard = false
-      f.wasGuarding = false
-      f.guardStartedAt = -Infinity
-      f.gestureLean = 0
-      f.gestureGuard = false
-      f.gestureBeamCharge = 0
-      f.gestureBeamHolding = false
-      f.gestureDiscCharge = 0
-      f.gestureTypeCharge = 0
-      f.bannerKey = null
-      f.bannerTimer = 0
-      this.applyFighterForm(slot)
-      f.hero.resetPose()
-      f.hero.triggerAction('pose-intro', 1.0)
+      this.resetFighterForStage(slot, true)
     }
 
     this.phase = 'round-intro'
@@ -655,18 +803,64 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  private async beginCoopWave(waveIdx: number, resetHeroHp: boolean): Promise<void> {
+    this.coopWaveIndex = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
+    const spec = MONSTER_WAVES[this.coopWaveIndex]!
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterHp = this.coopMonsterMaxHp
+    this.coopTargetSlot = 0
+    this.coopReviveTimers = [0, 0]
+    this.coopWarningSlots = [null, null]
+    this.coopTeamBeamActive = false
+    this.coopTeamBeamNotified = false
+    this.coopWaveAdvancePending = false
+    this.round = this.coopWaveIndex + 1
+    this.roundTimeLeft = 180
+    this.beamClashActive = false
+
+    this.audio.setMonster(spec.id)
+    await this.kaiju.spawn(this.loader, spec)
+    if (this.disposed) return
+
+    const safeZ = this.kaiju.getRecommendedSafeZ(8.6, 3.6)
+    this.kaiju.setStageAnchor(safeZ, 8.6, null)
+    this.kaiju.root.visible = true
+
+    for (const slot of [0, 1] as const) {
+      this.resetFighterForStage(slot, resetHeroHp)
+      this.fighters[slot].hero.setMinSafeWorldZ(this.kaiju.getFrontSurfaceZ() + 2.55)
+    }
+
+    this.phase = 'round-intro'
+    this.phaseTimer = 1.35
+    this.audio.playRoar(spec.id)
+    this.showCenterBanner('bannerCoopStart', 1.35)
+    this.syncDangerAlarm()
+    this.emitHud()
+  }
+
   public stopToMenu() {
     this.phase = 'menu'
     this.beamClashActive = false
     this.beamClashTimer = 0
+    this.coopTeamBeamActive = false
+    this.coopWarningSlots = [null, null]
+    this.coopReviveTimers = [0, 0]
+    this.coopWaveAdvancePending = false
     this.audio.setDangerAlarm(false)
     this.audio.setAmbience(this.activeTheme, false)
+    this.applyFormationForSplitMode()
     for (const slot of [0, 1] as const) {
       const f = this.fighters[slot]
       f.effects.clearAllDynamic()
       f.hero.resetPose()
       f.hero.setLookTarget(null)
       f.hero.triggerAction('pose-intro', 0.85)
+    }
+    if (this.splitMode === 'coop' && this.assetsReady) {
+      void this.previewCoopMonster(this.coopWaveIndex)
+    } else {
+      this.kaiju.root.visible = false
     }
     this.emitHud()
   }
@@ -683,6 +877,7 @@ export class UltramanSplitPvpEngine {
   ) {
     if (this.controlMode !== 'camera') return
     const f = this.fighters[slot]
+    const allowSpecials = this.combatStyle === 'full'
     const snap = f.gesture.update(
       landmarks,
       now,
@@ -692,6 +887,7 @@ export class UltramanSplitPvpEngine {
       !!f.profile.forms,
       laneCenter,
       hands,
+      allowSpecials,
     )
     f.gestureTracking = snap.tracking
     const fullBody = snap.coverage === 'full' && canTrackFeet(landmarks)
@@ -706,11 +902,11 @@ export class UltramanSplitPvpEngine {
     if (snap.guardJustStarted && f.guardBrokenCd <= 0) {
       f.guardStartedAt = this.elapsedTime
     }
-    f.gestureBeamCharge = snap.beamCharge
-    f.gestureBeamHolding = snap.beamHolding
+    f.gestureBeamCharge = allowSpecials ? snap.beamCharge : 0
+    f.gestureBeamHolding = allowSpecials && snap.beamHolding
     f.gestureBeamArmSide = snap.beamArmSide
-    f.gestureDiscCharge = snap.discCharge
-    f.gestureDiscSide = snap.discSide
+    f.gestureDiscCharge = allowSpecials ? snap.discCharge : 0
+    f.gestureDiscSide = allowSpecials ? snap.discSide : null
     f.gestureTypeCharge = snap.typeCharge
     f.gestureHintKey =
       !physicalKick && snap.hintKey === 'hintKick' ? 'hintReady' : snap.hintKey
@@ -718,7 +914,7 @@ export class UltramanSplitPvpEngine {
 
     f.hero.setLiveBodyPose(snap.livePose, now)
 
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || f.hp <= 0) return
 
     if (this.beamClashActive) {
       if (snap.punch || physicalKick) {
@@ -736,9 +932,9 @@ export class UltramanSplitPvpEngine {
       this.executeKick(slot, 'right', true, true)
     } else if (snap.typeTrigger) {
       this.switchFormInBattle(slot)
-    } else if (snap.beamTrigger) {
+    } else if (allowSpecials && snap.beamTrigger) {
       this.executeBeam(slot)
-    } else if (snap.discTrigger) {
+    } else if (allowSpecials && snap.discTrigger) {
       this.executeDisc(slot, snap.discTrigger)
     } else if (physicalKick) {
       this.executeKick(slot, physicalKick, false, true)
@@ -753,7 +949,7 @@ export class UltramanSplitPvpEngine {
 
   public setManualGuard(slot: PvpSlot, active: boolean) {
     const f = this.fighters[slot]
-    if (active && f.guardBrokenCd > 0) return
+    if (active && (f.guardBrokenCd > 0 || f.hp <= 0)) return
     if (active && !f.manualGuard) {
       f.guardStartedAt = this.elapsedTime
     }
@@ -761,7 +957,7 @@ export class UltramanSplitPvpEngine {
   }
 
   public triggerManualPunch(slot: PvpSlot, side: 'left' | 'right') {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.fighters[slot].hp <= 0) return
     if (this.beamClashActive) {
       this.pushBeamClash(slot, 0.095)
       return
@@ -773,7 +969,7 @@ export class UltramanSplitPvpEngine {
   }
 
   public triggerManualKick(slot: PvpSlot, side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.fighters[slot].hp <= 0) return
     if (this.beamClashActive) {
       this.pushBeamClash(slot, 0.105)
       return
@@ -782,7 +978,8 @@ export class UltramanSplitPvpEngine {
   }
 
   public triggerManualDisc(slot: PvpSlot, side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.fighters[slot].hp <= 0) return
+    if (this.combatStyle === 'melee-only') return
     if (this.beamClashActive) {
       this.pushBeamClash(slot, 0.105)
       return
@@ -791,7 +988,8 @@ export class UltramanSplitPvpEngine {
   }
 
   public triggerManualBeam(slot: PvpSlot) {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.fighters[slot].hp <= 0) return
+    if (this.combatStyle === 'melee-only') return
     if (this.beamClashActive) {
       this.pushBeamClash(slot, 0.115)
       return
@@ -836,7 +1034,7 @@ export class UltramanSplitPvpEngine {
   ) {
     const f = this.fighters[slot]
     const opp = this.fighters[(1 - slot) as PvpSlot]
-    if (f.effects.isHeroBeamActive()) return
+    if (f.effects.isHeroBeamActive() || f.hp <= 0) return
 
     f.punchChain = f.chainTimeLeft > 0 && f.lastPunchSide !== side ? f.punchChain + 1 : 1
     const finisher = f.punchChain >= 3 || style === 'uppercut'
@@ -867,10 +1065,30 @@ export class UltramanSplitPvpEngine {
     if (finisher) f.fovKick = -2.4
 
     const origin = f.hero.getFistOrigin(side)
-    const target = opp.hero.getTargetCenter()
-    const baseDmg = style === 'uppercut' ? 24 : style === 'hook' || style === 'chop' ? 18 : finisher ? 25 : 13
+    const target =
+      this.splitMode === 'coop'
+        ? this.kaiju.getTargetCenter(style === 'uppercut' || style === 'chop' ? 'high' : 'mid')
+        : opp.hero.getTargetCenter()
+    const baseDmg =
+      style === 'uppercut' ? 26 : style === 'hook' || style === 'chop' ? 19 : finisher ? 26 : 14
     const damage = Math.round(baseDmg * (0.85 + power * 0.25) * this.getDamageMul(slot))
-    f.effects.spawnPalmBolt(origin, target, damage, side)
+
+    if (this.splitMode === 'coop') {
+      // 双人打怪兽近身拳风直接打击怪兽外甲并触发破招/护甲交互
+      const hitKind: Impact = finisher ? 'heavy' : 'light'
+      this.applyCoopDamageToKaiju(
+        slot,
+        damage,
+        hitKind,
+        style,
+        side,
+        finisher ? '#fef08a' : '#fde047',
+      )
+    } else if (this.combatStyle === 'melee-only') {
+      f.effects.spawnPunchWave(origin, target, damage, side, finisher)
+    } else {
+      f.effects.spawnPalmBolt(origin, target, damage, side)
+    }
     f.effects.spawnMeleeSlash(
       origin,
       finisher ? 0xfacc15 : f.profile.burstColor,
@@ -887,7 +1105,7 @@ export class UltramanSplitPvpEngine {
   private executeKick(slot: PvpSlot, side: 'left' | 'right', jumping: boolean, instant = false) {
     const f = this.fighters[slot]
     const opp = this.fighters[(1 - slot) as PvpSlot]
-    if (f.effects.isHeroBeamActive()) return
+    if (f.effects.isHeroBeamActive() || f.hp <= 0) return
 
     const dur = jumping ? (instant ? 0.38 : 0.48) : instant ? 0.3 : 0.38
     f.hero.triggerAction(
@@ -897,36 +1115,44 @@ export class UltramanSplitPvpEngine {
     )
     f.fovKick = jumping ? -3.2 : -2.2
     const origin = f.hero.getFootOrigin(side)
-    const target = opp.hero.getTargetCenter()
-    const damage = Math.round((jumping ? 28 : 22) * this.getDamageMul(slot))
-    f.effects.spawnKickWave(origin, target, damage)
+    const target =
+      this.splitMode === 'coop' ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
+    const damage = Math.round((jumping ? 32 : 24) * this.getDamageMul(slot))
+    if (this.splitMode === 'coop') {
+      this.applyCoopDamageToKaiju(slot, damage, 'heavy', 'uppercut', side, '#fb923c')
+    } else {
+      f.effects.spawnKickWave(origin, target, damage)
+    }
     f.effects.spawnBurst(origin, 0xf97316, 12, 18, 0.85)
     this.audio.playSwing(side, true)
     this.showFighterBanner(slot, jumping ? 'bannerJumpKick' : 'bannerKick', 0.85)
   }
 
   private executeDisc(slot: PvpSlot, side: 'left' | 'right') {
+    if (this.combatStyle === 'melee-only') return
     const f = this.fighters[slot]
     const opp = this.fighters[(1 - slot) as PvpSlot]
-    if (f.effects.isHeroBeamActive() || f.discCooldown > 0) return
+    if (f.effects.isHeroBeamActive() || f.discCooldown > 0 || f.hp <= 0) return
 
     const cdMul = this.getActiveForm(slot)?.discCooldownMul ?? 1
     f.discCooldown = DISC_BASE_CD * cdMul
     f.hero.setDiscCharge(0, side)
     f.hero.triggerAction('disc', 0.42)
     const origin = f.hero.getDiscOrigin(side)
-    const target = opp.hero.getTargetCenter()
-    f.effects.spawnUltraDisc(origin, target, Math.round(28 * this.getDamageMul(slot)))
+    const target =
+      this.splitMode === 'coop' ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
+    f.effects.spawnUltraDisc(origin, target, Math.round(32 * this.getDamageMul(slot)))
     this.audio.playDisc()
     this.showFighterBanner(slot, `bannerDisc${f.profile.bannerKey}`, 0.95)
     this.emitHud()
   }
 
   private executeBeam(slot: PvpSlot) {
+    if (this.combatStyle === 'melee-only') return
     const f = this.fighters[slot]
     const oppSlot = (1 - slot) as PvpSlot
     const opp = this.fighters[oppSlot]
-    if (f.effects.isHeroBeamActive() || f.beamCooldown > 0) return
+    if (f.effects.isHeroBeamActive() || f.beamCooldown > 0 || f.hp <= 0) return
     if (f.energy < 35) {
       this.spawnFloating(
         slot,
@@ -943,7 +1169,8 @@ export class UltramanSplitPvpEngine {
     f.beamCooldown = BEAM_BASE_CD
     f.beamIsSuper = isSuper
 
-    if (opp.effects.isHeroBeamActive()) {
+    // PvP 模式对手也在发光线则进入光线对波；Co-op 模式两人同时发光线则触发「双奥合体齐射」
+    if (this.splitMode === 'pvp' && opp.effects.isHeroBeamActive()) {
       this.startPvpBeamClash(slot, isSuper)
       return
     }
@@ -962,15 +1189,25 @@ export class UltramanSplitPvpEngine {
     this.addTrauma(oppSlot, 0.25)
     f.fovKick = isSuper ? -4.0 : -2.8
 
-    f.beamTicksRemaining = isSuper ? 4 : 3
-    f.beamDamagePerTick = Math.round((isSuper ? 16 : 13) * this.getDamageMul(slot))
-    f.beamTickTimer = 0.38
-
-    this.showFighterBanner(
-      slot,
-      isSuper ? `bannerSuperBeam${f.profile.bannerKey}` : `bannerBeam${f.profile.bannerKey}`,
-      dur,
+    f.beamTicksRemaining = isSuper ? 5 : 3
+    f.beamDamagePerTick = Math.round(
+      (this.splitMode === 'coop' ? (isSuper ? 26 : 18) : isSuper ? 16 : 13) *
+        this.getDamageMul(slot),
     )
+    f.beamTickTimer = 0.34
+
+    if (this.splitMode === 'coop' && opp.effects.isHeroBeamActive()) {
+      this.coopTeamBeamActive = true
+      this.showCenterBanner('bannerCoopTeamBeam', 1.6)
+      this.addTrauma(0, 0.4)
+      this.addTrauma(1, 0.4)
+    } else {
+      this.showFighterBanner(
+        slot,
+        isSuper ? `bannerSuperBeam${f.profile.bannerKey}` : `bannerBeam${f.profile.bannerKey}`,
+        dur,
+      )
+    }
     this.emitHud()
   }
 
@@ -1194,6 +1431,471 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  /** 双人合作：将 P1 / P2 的拳脚、光轮或光线结算到共享怪兽身上 */
+  private applyCoopDamageToKaiju(
+    slot: PvpSlot,
+    rawDamage: number,
+    kind: Impact,
+    punchStyle?: PunchStyle,
+    side?: 'left' | 'right',
+    color = '#fde047',
+  ) {
+    if (this.phase !== 'fighting' || this.splitMode !== 'coop') return
+    const spec = this.kaiju.getSpec()
+    if (!spec || this.coopMonsterHp <= 0) return
+    const f = this.fighters[slot]
+
+    const teamBeamMul = kind === 'beam' && this.coopTeamBeamActive ? 1.35 : 1.0
+    const res = this.kaiju.encounter.receiveHit(
+      Math.round(rawDamage * teamBeamMul),
+      kind,
+      spec,
+      punchStyle,
+    )
+    const hitPos = this.kaiju.getTargetCenter(
+      punchStyle === 'uppercut' || punchStyle === 'chop' ? 'high' : 'mid',
+    )
+
+    if (res.absorbed) {
+      f.effects.spawnImpactRing(hitPos, 0xc084fc, 6.2)
+      this.audio.playGuardBlock()
+      this.spawnFloating(slot, hitPos, 'ABSORBED!', '#c084fc', 1.12, 'guard')
+      if (res.reflectedByShield) {
+        this.fighters[0].effects.spawnKaijuFireball(
+          this.kaiju.getAttackEmitOrigin(),
+          f.hero.getTargetCenter(),
+          0xff6b2b,
+          24,
+          28,
+        )
+      }
+      this.emitHud()
+      return
+    }
+
+    const dmg = Math.max(1, res.damage)
+    this.coopMonsterHp = Math.max(0, this.coopMonsterHp - dmg)
+    f.combo += 1
+    f.maxCombo = Math.max(f.maxCombo, f.combo)
+    f.comboTimer = 3.2
+    if (kind !== 'beam' && this.combatStyle === 'full') {
+      this.gainEnergy(slot, kind === 'disc' ? 14 : kind === 'heavy' ? 13 : 9)
+    }
+
+    const isHeavy = kind === 'heavy' || kind === 'beam' || kind === 'disc' || res.counterInterrupted
+    this.kaiju.triggerHitReaction(isHeavy ? 1.0 : 0.65, side, 'mid')
+    this.audio.playImpact(spec.armorMaterial, isHeavy, f.combo)
+
+    f.effects.spawnBurst(
+      hitPos,
+      res.counterInterrupted || isHeavy ? 0xfacc15 : f.profile.beamColor,
+      isHeavy ? 22 : 12,
+      isHeavy ? 26 : 18,
+      isHeavy ? 1.2 : 0.9,
+    )
+    f.effects.spawnImpactRing(hitPos, isHeavy ? 0xfef08a : f.profile.burstColor, isHeavy ? 6.8 : 4.2)
+    f.effects.spawnHitFlash(hitPos, 0xffffff, isHeavy ? 1.3 : 0.9)
+    if (isHeavy) {
+      f.effects.spawnDebris(hitPos, 8, 16)
+      this.addHitStop(0.055)
+      this.addTrauma(slot, 0.34)
+      this.triggerSlotFlash(slot, 'heavy')
+    } else {
+      this.addTrauma(slot, 0.14)
+    }
+
+    if (res.counterInterrupted) {
+      this.coopWarningSlots = [null, null]
+      this.showCenterBanner('bannerCounterBreak', 1.05)
+      this.spawnFloating(0, hitPos, 'COUNTER BREAK!', '#facc15', 1.25, 'crit')
+      this.spawnFloating(1, hitPos, 'COUNTER BREAK!', '#facc15', 1.25, 'crit')
+    } else if (res.illusionBroken || res.guardBroken) {
+      this.showCenterBanner('bannerGuardBreak', 1.0)
+      this.spawnFloating(slot, hitPos, `BREAK -${dmg}!`, '#fb923c', 1.24, 'crit')
+    } else {
+      const label = kind === 'beam' && this.coopTeamBeamActive ? `SYNC -${dmg}!` : `-${dmg}${isHeavy ? '!' : ''}`
+      this.spawnFloating(slot, hitPos, label, color, isHeavy ? 1.22 : 1.02, isHeavy ? 'crit' : 'normal')
+    }
+
+    if (this.coopMonsterHp <= 0) {
+      this.onCoopMonsterDefeated()
+    }
+    this.emitHud()
+  }
+
+  private onCoopMonsterDefeated() {
+    this.coopWarningSlots = [null, null]
+    this.coopTeamBeamActive = false
+    this.fighters[0].effects.stopKaijuBeam()
+    this.fighters[0].effects.updateKaijuChargeOrb(false, this.tmpZeroVec, 0, 0xffffff, this.elapsedTime)
+    for (const s of [0, 1] as const) {
+      this.fighters[s].beamTicksRemaining = 0
+      this.fighters[s].effects.stopHeroBeam()
+    }
+    this.kaiju.encounter.enter('dying')
+    const center = this.kaiju.getTargetCenter('mid')
+    this.fighters[0].effects.spawnBurst(center, 0xff6b2b, 38, 32, 1.65)
+    this.fighters[0].effects.spawnDebris(center, 18, 24)
+    this.fighters[0].effects.spawnImpactRing(center, 0xffd28a, 12)
+    this.fighters[0].effects.flashDynamicLight(center, 0xff6b2b, 54, 0.5)
+    this.audio.playExplosion()
+    this.addHitStop(0.11)
+    this.addTrauma(0, 0.65)
+    this.addTrauma(1, 0.65)
+
+    if (this.coopWaveIndex + 1 < MONSTER_WAVES.length) {
+      this.phase = 'round-ko'
+      this.phaseTimer = 2.6
+      this.coopWaveAdvancePending = true
+      this.showCenterBanner('bannerCoopWaveClear', 2.4)
+    } else {
+      this.coopResult = 'victory'
+      this.phase = 'match-over'
+      this.audio.setDangerAlarm(false)
+      this.audio.setAmbience(this.activeTheme, false)
+      for (const s of [0, 1] as const) {
+        if (this.fighters[s].hp <= 0) {
+          this.fighters[s].hp = Math.round(COOP_HERO_MAX_HP * 0.5)
+        }
+        this.fighters[s].hero.triggerAction('victory', 6)
+      }
+      this.audio.playVictory()
+      this.showCenterBanner('bannerCoopVictory', 4.0)
+    }
+    this.emitHud()
+  }
+
+  private pickCoopAliveSlot(): PvpSlot {
+    const alive0 = this.fighters[0].hp > 0
+    const alive1 = this.fighters[1].hp > 0
+    if (alive0 && alive1) {
+      // 轮换攻击或优先盯住输出更高的一侧
+      this.coopTargetSlot = this.coopTargetSlot === 0 ? 1 : 0
+      return this.coopTargetSlot
+    }
+    this.coopTargetSlot = alive0 ? 0 : 1
+    return this.coopTargetSlot
+  }
+
+  private stepCoopCombat(dt: number) {
+    const spec = this.kaiju.getSpec()
+    if (!spec) return
+
+    // 队友倒地救援倒计时：只要有一位队友存活，6 秒后光之复苏重返战局
+    for (const slot of [0, 1] as const) {
+      const f = this.fighters[slot]
+      const mate = this.fighters[(1 - slot) as PvpSlot]
+      if (f.hp <= 0 && mate.hp > 0) {
+        this.coopReviveTimers[slot] = Math.max(0, this.coopReviveTimers[slot] - dt)
+        if (this.coopReviveTimers[slot] <= 0) {
+          f.hp = Math.round(COOP_HERO_MAX_HP * 0.45)
+          f.guardStamina = 100
+          f.guardBrokenCd = 0
+          f.hero.resetPose()
+          f.hero.triggerAction('pose-intro', 0.7)
+          const p = f.hero.getTargetCenter()
+          f.effects.spawnBurst(p, f.profile.accentColor, 26, 22, 1.3)
+          f.effects.spawnImpactRing(p, 0x38e8ff, 7.2)
+          this.audio.playTransform('type')
+          this.showFighterBanner(slot, 'bannerCoopRevived', 1.2)
+          this.spawnFloating(slot, p, 'REVIVED!', '#4ade80', 1.25, 'dodge')
+        }
+      }
+    }
+
+    // 监测合体光线齐射态
+    const bothBeams =
+      this.fighters[0].effects.isHeroBeamActive() && this.fighters[1].effects.isHeroBeamActive()
+    this.coopTeamBeamActive = bothBeams
+    if (!bothBeams) this.coopTeamBeamNotified = false
+    else if (!this.coopTeamBeamNotified) {
+      this.coopTeamBeamNotified = true
+      this.showCenterBanner('bannerCoopTeamBeam', 1.45)
+    }
+
+    // 两位奥特曼的光线持续伤害结算
+    for (const slot of [0, 1] as const) {
+      const f = this.fighters[slot]
+      if (f.beamTicksRemaining > 0 && f.hp > 0) {
+        f.beamTickTimer -= dt
+        if (f.beamTickTimer <= 0) {
+          f.beamTickTimer = 0.24
+          f.beamTicksRemaining -= 1
+          this.applyCoopDamageToKaiju(slot, f.beamDamagePerTick, 'beam', undefined, undefined, '#38e8ff')
+          if (this.phase !== 'fighting') return
+        }
+      }
+    }
+
+    // 两位奥特曼投出的光轮命中怪兽外甲结算
+    const frontZ = this.kaiju.getFrontSurfaceZ()
+    for (const slot of [0, 1] as const) {
+      const f = this.fighters[slot]
+      for (const proj of f.effects.projectiles) {
+        if (this.phase !== 'fighting') return
+        if (proj.hitTriggered || !proj.fromHero) continue
+        if (proj.pos.z <= frontZ + 1.8) {
+          proj.hitTriggered = true
+          const impact: Impact = proj.kind === 'ultra-disc' ? 'disc' : proj.kind === 'kick-wave' ? 'heavy' : 'light'
+          this.applyCoopDamageToKaiju(
+            slot,
+            proj.damage,
+            impact,
+            undefined,
+            proj.punchSide,
+            proj.kind === 'ultra-disc' ? '#67e8f9' : '#fde047',
+          )
+        }
+      }
+    }
+
+    // 怪兽火球飞抵英雄防线判定（自动匹配最近存活的奥特曼，支持防御/弹反/侧闪）
+    for (const proj of this.fighters[0].effects.projectiles) {
+      if (this.phase !== 'fighting') return
+      if (proj.hitTriggered || proj.fromHero) continue
+      if (proj.pos.z >= 7.2) {
+        proj.hitTriggered = true
+        const candidates = ([0, 1] as const).filter((s) => this.fighters[s].hp > 0)
+        if (candidates.length === 0) continue
+        let targetSlot = candidates[0]!
+        let bestDx = Math.abs(proj.pos.x - this.fighters[targetSlot].hero.currentX)
+        for (const s of candidates) {
+          const dx = Math.abs(proj.pos.x - this.fighters[s].hero.currentX)
+          if (dx < bestDx) {
+            bestDx = dx
+            targetSlot = s
+          }
+        }
+        if (bestDx > 3.25) {
+          const def = this.fighters[targetSlot]
+          def.perfectDodges++
+          if (this.combatStyle === 'full') this.gainEnergy(targetSlot, 18)
+          this.audio.playBulletTime()
+          this.triggerSlotFlash(targetSlot, 'dodge')
+          this.spawnFloating(
+            targetSlot,
+            def.hero.getTargetCenter().add(new THREE.Vector3(0, 4.0, 0)),
+            'PERFECT DODGE!',
+            '#4ade80',
+            1.2,
+            'dodge',
+          )
+        } else {
+          this.inflictCoopHeroDamage(targetSlot, proj.damage, false, true)
+        }
+      }
+    }
+
+    // 驱动怪兽 AI 状态机（纯格斗模式下过滤掉暗黑光线）
+    const allowed: MonsterAttackKind[] =
+      this.combatStyle === 'melee-only'
+        ? spec.attacks.filter((a) => a !== 'dark-beam')
+        : spec.attacks
+    const activeTarget = this.fighters[this.coopTargetSlot].hp > 0
+      ? this.coopTargetSlot
+      : this.pickCoopAliveSlot()
+    const targetHeroX = this.fighters[activeTarget].hero.currentX
+    const hpRatio = this.coopMonsterMaxHp > 0 ? this.coopMonsterHp / this.coopMonsterMaxHp : 0
+
+    const evt = this.kaiju.encounter.advance(
+      dt,
+      this.phase === 'fighting',
+      hpRatio,
+      targetHeroX,
+      spec,
+      allowed.length > 0 ? allowed : ['melee-high', 'melee-low'],
+      0.92,
+      false,
+    )
+    if (evt) {
+      this.handleCoopEncounterEvent(evt, spec)
+    }
+
+    // 蓄力预警球体可视化
+    const inWindup = this.kaiju.encounter.state === 'windup'
+    const windupProg = inWindup ? THREE.MathUtils.clamp(this.kaiju.encounter.time / WINDUP_TIME, 0, 1) : 0
+    this.fighters[0].effects.updateKaijuChargeOrb(
+      inWindup,
+      this.kaiju.getAttackEmitOrigin(),
+      windupProg,
+      spec.accentColor,
+      this.elapsedTime,
+    )
+  }
+
+  private handleCoopEncounterEvent(evt: EncounterEvent, spec: (typeof MONSTER_WAVES)[number]) {
+    if (evt === 'warn') {
+      const slot = this.pickCoopAliveSlot()
+      const atk = this.kaiju.encounter.attack
+      const warnKey =
+        atk === 'dark-beam'
+          ? 'warnCoopBeam'
+          : atk === 'fireball'
+            ? 'warnCoopFireball'
+            : atk === 'charge'
+              ? 'warnCoopCharge'
+              : 'warnCoopStrike'
+      if (atk === 'melee-high' || atk === 'melee-low' || atk === 'charge') {
+        // 范围横扫/冲锋对两侧同时告警
+        this.coopWarningSlots = [
+          this.fighters[0].hp > 0 ? warnKey : null,
+          this.fighters[1].hp > 0 ? warnKey : null,
+        ]
+      } else {
+        this.coopWarningSlots = [slot === 0 ? warnKey : null, slot === 1 ? warnKey : null]
+      }
+      this.audio.playRoar(spec.id)
+      this.emitHud()
+    } else if (evt === 'strike') {
+      this.coopWarningSlots = [null, null]
+      this.resolveCoopMonsterStrike(spec)
+    } else if (evt === 'roar') {
+      this.audio.playRoar(spec.id)
+      this.addTrauma(0, 0.25)
+      this.addTrauma(1, 0.25)
+    } else if (evt === 'absorb-release') {
+      const slot = this.pickCoopAliveSlot()
+      this.fighters[0].effects.spawnKaijuFireball(
+        this.kaiju.getAttackEmitOrigin(),
+        this.fighters[slot].hero.getTargetCenter(),
+        0xc084fc,
+        30,
+        25,
+      )
+      this.audio.playPalmShot()
+    }
+  }
+
+  private resolveCoopMonsterStrike(spec: (typeof MONSTER_WAVES)[number]) {
+    const atk = this.kaiju.encounter.attack
+    const emit = this.kaiju.getAttackEmitOrigin()
+    const targetSlot = this.fighters[this.coopTargetSlot].hp > 0 ? this.coopTargetSlot : this.pickCoopAliveSlot()
+
+    if (atk === 'fireball') {
+      this.fighters[0].effects.spawnKaijuFireball(
+        emit,
+        this.fighters[targetSlot].hero.getTargetCenter(),
+        spec.accentColor,
+        28,
+        24,
+      )
+      this.audio.playPalmShot()
+      return
+    }
+
+    if (atk === 'dark-beam') {
+      this.fighters[0].effects.startKaijuBeam(spec.accentColor, 0.85)
+      this.audio.playBeam(false)
+      this.inflictCoopHeroDamage(targetSlot, 38, true, false)
+      return
+    }
+
+    // 近身挥爪/横扫/冲锋：范围技命中存活双方，单体爪击命中锁定目标
+    const targets: PvpSlot[] =
+      atk === 'melee-high' || atk === 'melee-low' || atk === 'charge'
+        ? ([0, 1] as const).filter((s) => this.fighters[s].hp > 0)
+        : this.fighters[targetSlot].hp > 0
+          ? [targetSlot]
+          : []
+    const dmg = atk === 'charge' ? 36 : 26
+    for (const s of targets) {
+      this.inflictCoopHeroDamage(s, dmg, atk === 'charge', false)
+    }
+  }
+
+  private inflictCoopHeroDamage(
+    slot: PvpSlot,
+    rawDamage: number,
+    isHeavy: boolean,
+    fromFireball: boolean,
+  ) {
+    if (this.phase !== 'fighting') return
+    const def = this.fighters[slot]
+    if (def.hp <= 0) return
+    const hitPos = def.hero.getTargetCenter()
+
+    if (this.isFighterGuarding(slot)) {
+      const isJustGuard = this.elapsedTime - def.guardStartedAt <= 0.56
+      if (isJustGuard) {
+        def.perfectGuards += 1
+        def.guardStamina = 100
+        if (this.combatStyle === 'full') this.gainEnergy(slot, 30)
+        def.hero.triggerAction('guard-parry', 0.42)
+        this.audio.playParry()
+        def.effects.triggerShieldBlockFlash()
+        def.effects.spawnBurst(hitPos, 0xfef08a, 24, 24, 1.15)
+        def.effects.spawnImpactRing(hitPos, 0xfef08a, 7.2)
+        def.effects.flashDynamicLight(hitPos, 0xfef08a, 34, 0.28)
+        if (!fromFireball) {
+          this.kaiju.encounter.enter('staggered')
+        }
+        this.addHitStop(0.065)
+        this.addTrauma(slot, 0.28)
+        this.triggerSlotFlash(slot, 'parry')
+        this.spawnFloating(slot, hitPos, 'PARRY!', '#38bdf8', 1.3, 'guard')
+        this.showFighterBanner(slot, 'bannerPerfectGuard', 0.9)
+        this.emitHud()
+        return
+      }
+
+      def.guardStamina = Math.max(0, def.guardStamina - (isHeavy ? 28 : 18))
+      const chip = Math.max(2, Math.round(rawDamage * 0.18))
+      def.hp = Math.max(1, def.hp - chip)
+      if (this.combatStyle === 'full') this.gainEnergy(slot, 10)
+      this.audio.playGuardBlock()
+      def.effects.triggerShieldBlockFlash()
+      def.effects.spawnBurst(hitPos, 0x7dd3fc, 12, 18, 0.9)
+      if (def.guardStamina <= 0) {
+        def.guardBrokenCd = 1.0
+        def.manualGuard = false
+      }
+      this.spawnFloating(slot, hitPos, `GUARD -${chip}`, '#93c5fd', 0.98, 'guard')
+      this.emitHud()
+      return
+    }
+
+    def.hp = Math.max(0, def.hp - rawDamage)
+    def.combo = 0
+    def.punchChain = 0
+    def.chainTimeLeft = 0
+    def.hero.triggerAction(isHeavy ? 'hit-heavy' : 'hit', isHeavy ? 0.48 : 0.36)
+    def.hero.triggerHurtFlash(isHeavy ? 1 : 0.78)
+    this.triggerSlotFlash(slot, 'hurt')
+    def.effects.spawnBurst(hitPos, 0xff5a36, isHeavy ? 22 : 14, 22, isHeavy ? 1.2 : 0.92)
+    def.effects.spawnImpactRing(hitPos, 0xff8a65, isHeavy ? 6.8 : 4.6)
+    this.addHitStop(isHeavy ? 0.07 : 0.04)
+    this.addTrauma(slot, isHeavy ? 0.48 : 0.28)
+    this.spawnFloating(
+      slot,
+      hitPos,
+      `-${rawDamage}${isHeavy ? '!' : ''}`,
+      '#ff4d4f',
+      isHeavy ? 1.24 : 1.05,
+      isHeavy ? 'crit' : 'normal',
+    )
+
+    if (def.hp <= 0) {
+      def.hero.triggerAction('defeat', 99)
+      def.effects.stopHeroBeam()
+      def.beamTicksRemaining = 0
+      const mate = this.fighters[(1 - slot) as PvpSlot]
+      if (mate.hp > 0) {
+        this.coopReviveTimers[slot] = COOP_REVIVE_DELAY
+        this.showFighterBanner(slot, 'bannerCoopDown', 1.6)
+      } else {
+        // 双奥皆倒地，战败结算
+        this.coopResult = 'defeat'
+        this.phase = 'match-over'
+        this.audio.setDangerAlarm(false)
+        this.audio.setAmbience(this.activeTheme, false)
+        this.showCenterBanner('bannerCoopDefeat', 4.0)
+      }
+    } else {
+      this.syncDangerAlarm()
+    }
+    this.emitHud()
+  }
+
   private onRoundFinished(winner: PvpSlot | 'draw') {
     this.roundWinner = winner
     this.beamClashActive = false
@@ -1254,10 +1956,12 @@ export class UltramanSplitPvpEngine {
   }
 
   private syncDangerAlarm() {
+    const dangerHp = this.getCurrentHeroMaxHp() * 0.3
     const anyDanger =
       !this.paused &&
       this.phase === 'fighting' &&
-      (this.fighters[0].hp <= PVP_MAX_HP * 0.3 || this.fighters[1].hp <= PVP_MAX_HP * 0.3)
+      ((this.fighters[0].hp > 0 && this.fighters[0].hp <= dangerHp) ||
+        (this.fighters[1].hp > 0 && this.fighters[1].hp <= dangerHp))
     this.audio.setDangerAlarm(anyDanger)
   }
 
@@ -1323,7 +2027,7 @@ export class UltramanSplitPvpEngine {
         if (this.slowFrameTime > 1.4) {
           this.useBloom = false
           this.renderer.setPixelRatio(1)
-          this.renderer.toneMappingExposure = 1.08
+          this.renderer.toneMappingExposure = 1.02
         }
       } else {
         this.slowFrameTime = Math.max(0, this.slowFrameTime - rawDt * 0.5)
@@ -1372,35 +2076,45 @@ export class UltramanSplitPvpEngine {
       f.wasGuarding = guarding
 
       if (guarding) {
-        f.guardStamina = Math.max(0, f.guardStamina - rawDt * 22)
+        f.guardStamina = Math.max(0, f.guardStamina - rawDt * 20)
         if (f.guardStamina <= 0) {
-          f.guardBrokenCd = 1.4
+          f.guardBrokenCd = 1.0
           f.manualGuard = false
         }
       } else {
-        f.guardStamina = Math.min(100, f.guardStamina + rawDt * 30)
+        f.guardStamina = Math.min(100, f.guardStamina + rawDt * 38)
+      }
+
+      // 常规模式（非纯格斗）温和自然充能，发完大招后可持续积攒
+      if (this.phase === 'fighting' && this.combatStyle === 'full' && f.hp > 0 && !f.effects.isHeroBeamActive()) {
+        this.gainEnergy(slot, rawDt * 3.8)
       }
 
       f.hero.setLean(lean)
       f.hero.setGuard(guarding)
       f.hero.setBeamCharge(
-        this.controlMode === 'camera' ? f.gestureBeamCharge : 0,
+        this.controlMode === 'camera' && this.combatStyle === 'full' ? f.gestureBeamCharge : 0,
         f.gestureBeamArmSide,
       )
       f.hero.setDiscCharge(
-        this.controlMode === 'camera' ? f.gestureDiscCharge : 0,
+        this.controlMode === 'camera' && this.combatStyle === 'full' ? f.gestureDiscCharge : 0,
         f.gestureDiscSide,
       )
-      // 双雄战斗时头眼死锁对手面部（复用临时向量零 GC）
-      if (this.phase === 'fighting') {
-        this.tmpLookOffset.copy(opp.hero.getTargetCenter())
-        this.tmpLookOffset.y += 2.2
+      // 战斗时头眼锁视：PvP 死锁对手，Co-op 死锁巨兽头胸
+      if (this.phase === 'fighting' && f.hp > 0) {
+        if (this.splitMode === 'coop') {
+          this.tmpLookOffset.copy(this.kaiju.getTargetCenter('high'))
+        } else {
+          this.tmpLookOffset.copy(opp.hero.getTargetCenter())
+          this.tmpLookOffset.y += 2.2
+        }
         f.hero.setLookTarget(this.tmpLookOffset)
       } else {
         f.hero.setLookTarget(null)
       }
 
-      const danger = this.phase === 'fighting' && f.hp > 0 && f.hp <= PVP_MAX_HP * 0.3
+      const danger =
+        this.phase === 'fighting' && f.hp > 0 && f.hp <= this.getCurrentHeroMaxHp() * 0.3
       f.hero.update(dt, this.elapsedTime, danger, nowMs, rawDt)
 
       // 拳脚动态拖尾丝带
@@ -1435,10 +2149,22 @@ export class UltramanSplitPvpEngine {
       )
     }
 
+    if (this.splitMode === 'coop' && this.kaiju.root.visible) {
+      const focusHero = this.fighters[this.coopTargetSlot].hp > 0
+        ? this.fighters[this.coopTargetSlot].hero
+        : this.fighters[(1 - this.coopTargetSlot) as PvpSlot].hero
+      this.kaiju.update(dt, this.elapsedTime, focusHero.currentX)
+      const safeFront = this.kaiju.getFrontSurfaceZ() + 2.55
+      this.fighters[0].hero.setMinSafeWorldZ(safeFront)
+      this.fighters[1].hero.setMinSafeWorldZ(safeFront)
+    }
+
     this.arena.update(
       this.elapsedTime,
       this.fighters[0].hero.root.position,
-      this.fighters[1].hero.root.position,
+      this.splitMode === 'coop' && this.kaiju.root.visible
+        ? this.kaiju.root.position
+        : this.fighters[1].hero.root.position,
       true,
       this.cameras[0].position,
       rawDt,
@@ -1448,16 +2174,25 @@ export class UltramanSplitPvpEngine {
       this.phaseTimer -= dt
       if (this.phaseTimer <= 0) {
         this.phase = 'fighting'
-        this.showCenterBanner('bannerPvpFight', 0.85)
+        this.showCenterBanner(this.splitMode === 'coop' ? 'bannerCoopFight' : 'bannerPvpFight', 0.85)
         this.emitHud()
       }
     } else if (this.phase === 'round-ko') {
       this.phaseTimer -= dt
       if (this.phaseTimer <= 0) {
-        this.beginRound(this.round + 1)
+        if (this.splitMode === 'coop' && this.coopWaveAdvancePending) {
+          this.coopWaveAdvancePending = false
+          void this.beginCoopWave(this.coopWaveIndex + 1, false)
+        } else {
+          this.beginRound(this.round + 1)
+        }
       }
     } else if (this.phase === 'fighting') {
-      this.stepPvpCombat(dt)
+      if (this.splitMode === 'coop') {
+        this.stepCoopCombat(dt)
+      } else {
+        this.stepPvpCombat(dt)
+      }
     }
 
     for (const slot of [0, 1] as const) {
@@ -1466,15 +2201,26 @@ export class UltramanSplitPvpEngine {
       const beamSeg = f.hero.getBeamOriginSegment()
       const oppSeg = opp.hero.getBeamOriginSegment()
       const oppEmit = this.tmpOppEmit.copy(oppSeg[0]).lerp(oppSeg[1], 0.58)
-      const oppCenter = opp.hero.getTargetCenter()
+      const isCoop = this.splitMode === 'coop'
+      const beamTarget = isCoop ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
+      const kaijuEmit = isCoop
+        ? slot === 0
+          ? this.kaiju.getAttackEmitOrigin()
+          : this.tmpZeroVec
+        : this.beamClashActive
+          ? oppEmit
+          : this.tmpZeroVec
+      const heroReceiver = isCoop
+        ? this.fighters[this.coopTargetSlot].hero.getTargetCenter()
+        : f.hero.getTargetCenter()
 
       f.effects.update(
         dt,
         this.elapsedTime,
         beamSeg,
-        oppCenter,
-        this.beamClashActive ? oppEmit : this.tmpZeroVec,
-        f.hero.getTargetCenter(),
+        beamTarget,
+        kaijuEmit,
+        heroReceiver,
         this.cameras[slot].quaternion,
         this.cameras[slot].position,
       )
@@ -1487,9 +2233,9 @@ export class UltramanSplitPvpEngine {
         f.sideSign,
       )
       f.effects.updateChargePreview(
-        this.controlMode === 'camera' ? f.gestureBeamCharge : 0,
+        this.controlMode === 'camera' && this.combatStyle === 'full' ? f.gestureBeamCharge : 0,
         this.tmpBeamMid.copy(beamSeg[0]).lerp(beamSeg[1], 0.55),
-        this.controlMode === 'camera' ? f.gestureDiscCharge : 0,
+        this.controlMode === 'camera' && this.combatStyle === 'full' ? f.gestureDiscCharge : 0,
         f.hero.getDiscOrigin(f.gestureDiscSide ?? 'right'),
         this.elapsedTime,
       )
@@ -1645,11 +2391,23 @@ export class UltramanSplitPvpEngine {
       const cam = this.cameras[0]
       const sway = Math.sin(this.elapsedTime * 0.55) * 0.65
       const menuWide = THREE.MathUtils.clamp((aspect - 1.1) / 0.68, 0, 1)
-      const menuDistX = THREE.MathUtils.lerp(28.5, 22.8, menuWide)
-      const targetPos = this.tmpCamTarget.set(menuDistX, 9.8, sway * 1.1)
-      const targetLook = this.tmpLookTarget.set(0, 7.5, 0)
-      this.fighters[0].camAnchor.lerp(targetPos, 1 - Math.exp(-dt * 5))
-      this.fighters[0].lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 6))
+      if (this.splitMode === 'coop') {
+        const giantPad = Math.max(0, this.kaiju.frontExtentZ - 7.0) * 0.55
+        const targetPos = this.tmpCamTarget.set(
+          THREE.MathUtils.lerp(18.5, 14.5, menuWide) + sway * 1.4,
+          10.8 + giantPad * 0.25,
+          24.2 + giantPad * 0.45,
+        )
+        const targetLook = this.tmpLookTarget.set(0, 8.2, -2.2 - giantPad * 0.4)
+        this.fighters[0].camAnchor.lerp(targetPos, 1 - Math.exp(-dt * 5))
+        this.fighters[0].lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 6))
+      } else {
+        const menuDistX = THREE.MathUtils.lerp(28.5, 22.8, menuWide)
+        const targetPos = this.tmpCamTarget.set(menuDistX, 9.8, sway * 1.1)
+        const targetLook = this.tmpLookTarget.set(0, 7.5, 0)
+        this.fighters[0].camAnchor.lerp(targetPos, 1 - Math.exp(-dt * 5))
+        this.fighters[0].lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 6))
+      }
       cam.aspect = aspect
       cam.fov = 45
       cam.position.copy(this.fighters[0].camAnchor)
@@ -1667,7 +2425,26 @@ export class UltramanSplitPvpEngine {
       const targetCam = this.tmpCamTarget.set(0, 0, 0)
       const targetLook = this.tmpLookTarget.set(0, 0, 0)
 
-      if (this.phase === 'match-over' && this.matchWinner === slot) {
+      if (this.splitMode === 'coop') {
+        const giantPad = Math.max(0, this.kaiju.frontExtentZ - 6.5) * 0.38
+        const sideLane = slot === 0 ? -1 : 1
+        if (this.phase === 'match-over' && this.coopResult === 'victory') {
+          targetCam.set(f.hero.currentX + sideLane * 2.2, 9.4, 21.8)
+          targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7.4, 0))
+        } else if (f.effects.isHeroBeamActive()) {
+          targetCam.set(f.hero.currentX + sideLane * THREE.MathUtils.lerp(4.4, 6.2, wideFactor), 10.6, 18.6 + giantPad)
+          targetLook.set(this.kaiju.currentX * 0.5, 9.2, this.kaiju.getFrontSurfaceZ() * 0.4)
+        } else {
+          const shoulderX = sideLane * THREE.MathUtils.lerp(3.2, 4.8, wideFactor)
+          const camDistZ = THREE.MathUtils.lerp(22.4, 20.6, wideFactor) + giantPad
+          targetCam.set(f.hero.currentX * 0.72 + shoulderX, 11.6 + giantPad * 0.2, camDistZ)
+          targetLook.set(
+            this.kaiju.currentX * 0.55 + f.hero.currentX * 0.2,
+            8.9,
+            this.kaiju.getFrontSurfaceZ() - 3.0,
+          )
+        }
+      } else if (this.phase === 'match-over' && this.matchWinner === slot) {
         targetCam.set(s * 3.2, 9.2, s * 22.5)
         targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7, 0))
       } else if (this.beamClashActive) {
@@ -1822,13 +2599,14 @@ export class UltramanSplitPvpEngine {
       chargeProgress = f.gestureTypeCharge
     }
     const discMax = DISC_BASE_CD * (this.getActiveForm(slot)?.discCooldownMul ?? 1)
+    const maxHp = this.getCurrentHeroMaxHp()
 
     return {
       heroId: f.profile.id,
       heroForm: this.getActiveForm(slot)?.id ?? 'base',
       hasForms: !!f.profile.forms,
       hp: Math.round(f.hp),
-      maxHp: PVP_MAX_HP,
+      maxHp,
       guardStamina: Math.round(f.guardStamina),
       energy: Math.round(f.energy),
       combo: f.combo,
@@ -1841,6 +2619,8 @@ export class UltramanSplitPvpEngine {
       chargeKind,
       chargeProgress,
       incomingBeamAlert:
+        this.splitMode === 'pvp' &&
+        this.combatStyle === 'full' &&
         this.phase === 'fighting' &&
         !this.beamClashActive &&
         opp.effects.isHeroBeamActive() &&
@@ -1854,19 +2634,25 @@ export class UltramanSplitPvpEngine {
       activeGestureCue: f.gestureActiveCue,
       mirroredCenterX: f.gestureMirroredX,
       poseHintKey: f.gestureHintKey,
-      timerDanger: this.phase === 'fighting' && f.hp > 0 && f.hp <= PVP_MAX_HP * 0.3,
+      timerDanger: this.phase === 'fighting' && f.hp > 0 && f.hp <= maxHp * 0.3,
+      isGuarding: this.isFighterGuarding(slot),
+      reviveCountdown:
+        this.splitMode === 'coop' && f.hp <= 0 ? Math.ceil(this.coopReviveTimers[slot]) : 0,
     }
   }
 
   public getHudSnapshot(): PvpHudState {
+    const waveSpec = MONSTER_WAVES[this.coopWaveIndex] ?? MONSTER_WAVES[0]!
     return {
       phase: this.phase,
+      splitMode: this.splitMode,
+      combatStyle: this.combatStyle,
       controlMode: this.controlMode,
       loadingProgress: this.loadingProgress,
       activeTheme: this.arena.getTheme(),
       portraitSplit: this.portraitSplit,
       round: this.round,
-      maxRounds: 3,
+      maxRounds: this.splitMode === 'coop' ? MONSTER_WAVES.length : 3,
       roundTimeLeft: Math.ceil(this.roundTimeLeft),
       wins: [this.wins[0], this.wins[1]],
       roundWinner: this.roundWinner,
@@ -1874,6 +2660,16 @@ export class UltramanSplitPvpEngine {
       centerBannerKey: this.centerBannerKey,
       beamClashActive: this.beamClashActive,
       beamClashBalance: this.beamClashBalance,
+      coopWaveIndex: this.coopWaveIndex,
+      coopTotalWaves: MONSTER_WAVES.length,
+      coopMonsterId: waveSpec.id,
+      coopMonsterHp: Math.round(this.coopMonsterHp),
+      coopMonsterMaxHp: this.coopMonsterMaxHp,
+      coopMonsterState: this.kaiju.encounter.state,
+      coopMonsterSpecialHintKey: this.kaiju.encounter.specialHintKey,
+      coopWarningSlots: [this.coopWarningSlots[0], this.coopWarningSlots[1]],
+      coopResult: this.coopResult,
+      coopTeamBeamActive: this.coopTeamBeamActive,
       fighters: [this.buildFighterHud(0), this.buildFighterHud(1)],
     }
   }
@@ -1891,6 +2687,7 @@ export class UltramanSplitPvpEngine {
       f.effects.dispose()
       f.hero.dispose()
     }
+    this.kaiju.clearCurrentModel()
     this.arena.dispose()
     this.menuComposer.dispose()
     this.splitComposers[0].dispose()

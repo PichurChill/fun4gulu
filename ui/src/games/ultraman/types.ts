@@ -14,7 +14,9 @@ export type GamePhase =
   | 'victory'
   | 'defeat'
 
-export type GameMode = 'story' | 'practice'
+export type GameMode = 'story' | 'practice' | 'mocap-test'
+export type CombatStyle = 'full' | 'melee-only'
+export type SplitMatchMode = 'pvp' | 'coop'
 
 /** 动态战斗阶段：自由战斗为主，关键条件自然触发特摄名场面 */
 export type BattleStage =
@@ -290,6 +292,9 @@ export type BattleRank = 'S' | 'A' | 'B' | 'C'
 export interface BattleHudState {
   phase: GamePhase
   gameMode: GameMode
+  combatStyle: CombatStyle
+  mocapViewAngle: 'front' | 'back'
+  isGuarding: boolean
   battleStage: BattleStage
   controlMode: ControlMode
   loadingProgress: number

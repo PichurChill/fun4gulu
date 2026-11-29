@@ -13,6 +13,7 @@ const ARENA_HQ_URLS = {
   rubbleCluster: '/models/ultraman/city_hq/rubble_cluster_hq.glb',
   streetProps: '/models/ultraman/city_hq/street_props_hq.glb',
   gutsVehicle: '/models/ultraman/city_hq/guts_vehicle_wreck.glb',
+  tokyoPylon: '/models/ultraman/city_hq/tokyo_pylon_hq.glb',
   portCrane: '/models/ultraman/city_hq/port_gantry_crane.glb',
   portContainers: '/models/ultraman/city_hq/port_containers_hq.glb',
   mountainRadar: '/models/ultraman/city_hq/mountain_radar_base.glb',
@@ -30,52 +31,82 @@ const THEME_ASSET_KEYS: Record<ConcreteSceneTheme, ArenaAssetKey[]> = {
     'rubbleCluster',
     'streetProps',
     'gutsVehicle',
+    'tokyoPylon',
   ],
   seaside: ['portCrane', 'portContainers', 'gutsVehicle'],
-  mountain: ['mountainRadar', 'gutsVehicle'],
+  mountain: ['mountainRadar', 'tokyoPylon', 'gutsVehicle'],
   volcano: ['volcanoBasalt'],
 }
 
+/**
+ * 昭和奥特曼 / 迪迦・戴拿 35mm 特摄摄影棚光影配置：
+ * - 都市：标志性赤霞黄昏低角度暖金主光 + 高空冷钴蓝天光阴影 + 暮色微缩棚空气尘雾
+ * - 海港 / 山谷 / 火山：统一引入大气透视薄雾与暖阳冷影胶片色温层次
+ */
 const STAGES = {
   seaside: {
     heading: 0.48,
-    light: 0xffeed2,
-    power: 1.95,
-    rim: 0x7dd3fc,
-    rimPower: 1.25,
-    sun: [0.8, 0.72, -0.28],
-    dust: 0xbab2a6,
-    fog: 0xa8c2d8,
+    light: 0xffe8c4,
+    power: 2.15,
+    rim: 0x76b8e0,
+    rimPower: 1.35,
+    coolRim: 0xb8d8f8,
+    coolRimPower: 0.75,
+    hemiSky: 0x9ec0e6,
+    hemiGround: 0x766c62,
+    hemiPower: 0.96,
+    sun: [0.76, 0.56, -0.34] as readonly [number, number, number],
+    dust: 0xbab2a4,
+    fog: 0x9bb2c4,
+    fogDensity: 0.0032,
   },
   city: {
     heading: 0.92,
-    light: 0xbcd4ff,
-    power: 1.65,
-    rim: 0xff8a3d,
-    rimPower: 1.9,
-    sun: [0.45, 0.85, 0.52],
-    dust: 0x7a6558,
-    fog: 0x101829,
+    light: 0xffc88a,
+    power: 2.26,
+    rim: 0xff8c42,
+    rimPower: 1.85,
+    coolRim: 0x7eb4f0,
+    coolRimPower: 0.92,
+    hemiSky: 0x7ea2d6,
+    hemiGround: 0x7c5b48,
+    hemiPower: 1.06,
+    sun: [-0.72, 0.44, -0.54] as readonly [number, number, number],
+    dust: 0x9c8270,
+    fog: 0x9a7366,
+    fogDensity: 0.0052,
   },
   mountain: {
     heading: 0.52,
-    light: 0xfff2d6,
-    power: 2.0,
-    rim: 0xa7f3d0,
-    rimPower: 1.05,
-    sun: [0.53, 1, -0.68],
+    light: 0xffefc9,
+    power: 2.1,
+    rim: 0x9bd6b8,
+    rimPower: 1.1,
+    coolRim: 0x9bc4e8,
+    coolRimPower: 0.72,
+    hemiSky: 0xa4c4dc,
+    hemiGround: 0x676b56,
+    hemiPower: 0.94,
+    sun: [0.58, 0.78, -0.52] as readonly [number, number, number],
     dust: 0x9c8e6b,
-    fog: 0xb2c5b8,
+    fog: 0x9bb0ab,
+    fogDensity: 0.003,
   },
   volcano: {
     heading: 0.65,
-    light: 0xffb37a,
-    power: 1.85,
+    light: 0xffb378,
+    power: 1.95,
     rim: 0xff6b35,
-    rimPower: 1.75,
-    sun: [-0.65, 0.48, -0.55],
+    rimPower: 1.85,
+    coolRim: 0x8b6a7a,
+    coolRimPower: 0.65,
+    hemiSky: 0x7a544a,
+    hemiGround: 0x4a241a,
+    hemiPower: 0.82,
+    sun: [-0.68, 0.42, -0.56] as readonly [number, number, number],
     dust: 0x785c52,
-    fog: 0x3b2420,
+    fog: 0x4a2720,
+    fogDensity: 0.0044,
   },
 } as const
 
@@ -182,22 +213,22 @@ export class ArenaManager {
     this.kaijuContactAO = makeAO(13.5, 0.62)
 
     this.sun.castShadow = true
-    // 1024 阴影贴图配合收紧的战斗核心区视锥，清晰度不降且阴影 Pass 耗时直降 75%
+    // 1024 阴影贴图配合略扩的战斗核心视锥，完整承接低角度夕阳斜长巨影并保持轻量 Pass 耗时
     this.sun.shadow.mapSize.set(1024, 1024)
     Object.assign(this.sun.shadow.camera, {
-      left: -22,
-      right: 22,
-      top: 22,
-      bottom: -22,
+      left: -26,
+      right: 26,
+      top: 26,
+      bottom: -26,
       near: 1,
-      far: 120,
+      far: 135,
     })
     this.sun.shadow.camera.updateProjectionMatrix()
     this.sun.shadow.normalBias = 0.04
     this.sun.shadow.bias = -0.0005
 
-    this.rim.position.set(-22, 18, -28)
-    this.coolRim.position.set(24, 24, -22)
+    this.rim.position.set(-36, 16, -34)
+    this.coolRim.position.set(28, 26, 20)
 
     this.fireLightL.position.set(-15, 6.5, 1.5)
     this.fireLightR.position.set(16, 7.2, -5.5)
@@ -240,7 +271,7 @@ export class ArenaManager {
     if (this.sky) this.sky.visible = !active
     if (this.nightDome) this.nightDome.visible = !active
     for (const s of this.scorchDecals) s.mesh.visible = !active
-    this.embers.visible = !active && (this.theme === 'city' || this.theme === 'volcano')
+    this.embers.visible = !active && this.theme === 'volcano'
     if (active) {
       this.scene.fog = null
       this.scene.background = new THREE.Color(0x040b1d)
@@ -253,12 +284,16 @@ export class ArenaManager {
     } else {
       const cfg = STAGES[this.theme]
       this.scene.background = null
-      this.scene.fog =
-        this.theme === 'city' ? new THREE.FogExp2(cfg.fog, 0.0044) : null
+      this.scene.fog = new THREE.FogExp2(cfg.fog, cfg.fogDensity)
       this.sun.color.setHex(cfg.light)
       this.sun.intensity = cfg.power
       this.rim.color.setHex(cfg.rim)
       this.rim.intensity = cfg.rimPower
+      this.coolRim.color.setHex(cfg.coolRim)
+      this.coolRim.intensity = cfg.coolRimPower
+      this.fill.color.setHex(cfg.hemiSky)
+      this.fill.groundColor.setHex(cfg.hemiGround)
+      this.fill.intensity = cfg.hemiPower
     }
   }
 
@@ -329,23 +364,23 @@ export class ArenaManager {
     const yaw = (config.heading - 0.25) * Math.PI * 2
 
     if (theme === 'city') {
-      const nightDome = createNightCitySkyDome()
-      this.nightDome = nightDome
-      this.root.add(nightDome)
-      this.scene.fog = new THREE.FogExp2(config.fog, 0.0044)
+      const duskDome = createShowaDuskSkyDome(config.sun)
+      this.nightDome = duskDome
+      this.root.add(duskDome)
+      this.scene.fog = new THREE.FogExp2(config.fog, config.fogDensity)
 
-      this.envRenderTarget = this.pmrem.fromEquirectangular(texture)
+      // 生成与昭和赤霞黄昏天穹色温完全一致的程序化 IBL 环境反射球，让奥特曼皮套/金属怪兽/写字楼玻璃自然反射落日暖霞与钴蓝高空
       texture.dispose()
+      const duskEnvTex = createShowaDuskEnvTexture()
+      this.envRenderTarget = this.pmrem.fromEquirectangular(duskEnvTex)
+      duskEnvTex.dispose()
       this.scene.environment = this.envRenderTarget.texture
-      this.scene.environmentRotation.y = yaw
-      this.scene.environmentIntensity = 0.52
-      this.fill.color.setHex(0x7496d2)
-      this.fill.groundColor.setHex(0x3a2218)
-      this.fill.intensity = 0.92
+      this.scene.environmentRotation.y = 0
+      this.scene.environmentIntensity = 0.78
 
-      this.buildNightCityRuins(maps[1]!, maps[2]!, loadedAssets)
+      this.buildShowaDuskCity(maps[1]!, maps[2]!, loadedAssets)
     } else {
-      this.scene.fog = null
+      this.scene.fog = new THREE.FogExp2(config.fog, config.fogDensity)
       const sky = new GroundedSkybox(texture, 14.2, 240, 64)
       sky.position.set(3.5, 14.16, 29.5)
       sky.rotation.y = yaw
@@ -357,25 +392,28 @@ export class ArenaManager {
       this.envRenderTarget = this.pmrem.fromEquirectangular(texture)
       this.scene.environment = this.envRenderTarget.texture
       this.scene.environmentRotation.y = yaw
-      this.scene.environmentIntensity = theme === 'volcano' ? 0.68 : 0.78
-      this.fill.color.setHex(0xe4eefc)
-      this.fill.groundColor.setHex(0x6f655c)
-      this.fill.intensity = 0.88
+      this.scene.environmentIntensity = theme === 'volcano' ? 0.68 : 0.82
 
       if (theme === 'volcano') this.buildCrater(maps[1]!, maps[2]!, loadedAssets)
       else if (theme === 'seaside') this.buildQuay(maps[1]!, maps[2]!, loadedAssets)
       else if (theme === 'mountain') this.buildMountainStage(loadedAssets)
     }
 
+    this.fill.color.setHex(config.hemiSky)
+    this.fill.groundColor.setHex(config.hemiGround)
+    this.fill.intensity = config.hemiPower
+
     this.sun.color.setHex(config.light)
     this.sun.intensity = config.power
-    this.sun.position.fromArray(config.sun).normalize().multiplyScalar(65)
+    this.sun.position.fromArray(config.sun).normalize().multiplyScalar(68)
 
     this.rim.color.setHex(config.rim)
     this.rim.intensity = config.rimPower
+    this.coolRim.color.setHex(config.coolRim)
+    this.coolRim.intensity = config.coolRimPower
 
     this.contact.visible = theme === 'mountain'
-    this.embers.visible = !this.cosmicActive && (theme === 'volcano' || theme === 'city')
+    this.embers.visible = !this.cosmicActive && theme === 'volcano'
     if (this.cosmicActive) {
       this.setCosmicMode(true)
     }
@@ -444,31 +482,29 @@ export class ArenaManager {
     }
   }
 
-  /** 构建暗夜 3D 特摄都市废墟战场（7 套高精贴图 PBR 资产 + 湿润水洼路面 + 体积朝向火烟） */
-  private buildNightCityRuins(
+  /** 构建昭和奥特曼 / 迪迦・戴拿赤霞黄昏东京微缩特摄都市战场（8 套高精旧化资产 + 高压输电铁塔 + 干爽东京柏油大道 + 微缩棚爆破浓烟） */
+  private buildShowaDuskCity(
     map: THREE.Texture,
     normal: THREE.Texture,
     cityAssets: Partial<Record<ArenaAssetKey, THREE.Object3D>>,
   ) {
-    const width = 220
-    const length = 220
+    const width = 360
+    const length = 360
     for (const tex of [map, normal]) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-      tex.repeat.set(width / 7, length / 7)
+      tex.repeat.set(width / 6.5, length / 6.5)
       tex.anisotropy = 8
     }
     map.colorSpace = THREE.SRGBColorSpace
-    const puddleRoughness = makeWetPuddleRoughnessTexture()
-    this.stageDisposableTextures.push(puddleRoughness)
 
+    // 干爽略带薄尘与颗粒感的 90 年代东京浅炭灰柏油大道（告别油腻暗夜水洼）
     const surface = new THREE.MeshStandardMaterial({
       map,
       normalMap: normal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: puddleRoughness,
-      roughness: 0.92,
-      metalness: 0.24,
-      color: 0x353d4e,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughness: 0.88,
+      metalness: 0.05,
+      color: 0x676460,
     })
     const geometry = new THREE.PlaneGeometry(width, length)
     geometry.rotateX(-Math.PI / 2)
@@ -477,24 +513,24 @@ export class ArenaManager {
     this.ground.receiveShadow = true
     this.root.add(this.ground)
 
-    // 双侧立体抬升人行道与石质路缘石
-    const sidewalkGeo = new THREE.BoxGeometry(15.5, 0.28, 170)
+    // 双侧浅暖灰预制混凝土人行道与花岗岩路缘石
+    const sidewalkGeo = new THREE.BoxGeometry(16.5, 0.28, 180)
     const sidewalkMat = new THREE.MeshStandardMaterial({
-      color: 0x2a303d,
-      roughness: 0.84,
-      metalness: 0.1,
+      color: 0x8d8880,
+      roughness: 0.9,
+      metalness: 0.04,
     })
-    const curbGeo = new THREE.BoxGeometry(0.45, 0.34, 170)
+    const curbGeo = new THREE.BoxGeometry(0.46, 0.34, 180)
     const curbMat = new THREE.MeshStandardMaterial({
-      color: 0x4b5563,
-      roughness: 0.76,
-      metalness: 0.14,
+      color: 0xa7a198,
+      roughness: 0.82,
+      metalness: 0.06,
     })
     this.stageDisposableGeos.push(sidewalkGeo, curbGeo)
     this.stageDisposableMats.push(sidewalkMat, curbMat)
     for (const side of [-1, 1] as const) {
       const sw = new THREE.Mesh(sidewalkGeo, sidewalkMat)
-      sw.position.set(side * 21.4, 0.14, -8)
+      sw.position.set(side * 21.9, 0.14, -8)
       sw.receiveShadow = true
       const curb = new THREE.Mesh(curbGeo, curbMat)
       curb.position.set(side * 13.65, 0.17, -8)
@@ -502,21 +538,21 @@ export class ArenaManager {
       this.fixtures.add(sw, curb)
     }
 
-    // 道路交通标线
-    const yellowLineGeo = new THREE.PlaneGeometry(0.22, 130)
+    // 东京主干道橘黄双实线、白色车道虚线与人行横道斑马线
+    const yellowLineGeo = new THREE.PlaneGeometry(0.22, 136)
     yellowLineGeo.rotateX(-Math.PI / 2)
     const yellowLineMat = new THREE.MeshBasicMaterial({
-      color: 0xd97706,
+      color: 0xd98a2b,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.62,
       depthWrite: false,
     })
     const dashGeo = new THREE.PlaneGeometry(0.28, 3.6)
     dashGeo.rotateX(-Math.PI / 2)
     const whiteMarkMat = new THREE.MeshBasicMaterial({
-      color: 0xcbd5e1,
+      color: 0xe2dfd7,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.48,
       depthWrite: false,
     })
     const zebraGeo = new THREE.PlaneGeometry(0.85, 3.8)
@@ -558,7 +594,7 @@ export class ArenaManager {
     zebraMesh.instanceMatrix.needsUpdate = true
     this.fixtures.add(zebraMesh)
 
-    // 静态场景建筑/废墟不参与动态 ShadowMap 重绘（保留地面接收阴影与奥特曼/怪兽动态投影），大幅降负
+    // 静态场景建筑/废墟不参与动态 ShadowMap 重绘（保留地面接收阴影与奥特曼/怪兽斜长夕阳投影），兼顾画质与高帧率
     const tplGlass = this.prepTemplate(cityAssets, 'towerGlass', false)
     const tplNeon = this.prepTemplate(cityAssets, 'towerNeon', false)
     const tplRuined = this.prepTemplate(cityAssets, 'buildingRuined', false)
@@ -566,39 +602,54 @@ export class ArenaManager {
     const tplRubble = this.prepTemplate(cityAssets, 'rubbleCluster', false)
     const tplProps = this.prepTemplate(cityAssets, 'streetProps', false)
     const tplVehicle = this.prepTemplate(cityAssets, 'gutsVehicle', false)
+    const tplPylon = this.prepTemplate(cityAssets, 'tokyoPylon', false)
 
+    // 昭和商业杂居大楼（暖砖瓷砖 + 复古看板）
     this.placeAssetBatch(tplNeon, [
-      { x: -35.5, y: 0, z: 18, rotY: Math.PI * 0.5, sx: 1.0, sy: 0.98 },
-      { x: -38.5, y: 0, z: -36, rotY: Math.PI * 0.5, sx: 1.12, sy: 1.18 },
-      { x: 35.8, y: 0, z: 0, rotY: -Math.PI * 0.5, sx: 1.02, sy: 1.06 },
-      { x: 53.0, y: 0, z: -7, rotY: -0.15, sx: 1.15, sy: 1.2 },
-      { x: 20, y: 0, z: -50, rotY: -0.16, sx: 1.12, sy: 1.2 },
-      { x: 38, y: 0, z: -58, rotY: -0.28, sx: 1.2, sy: 1.25 },
-      { x: -38, y: 0, z: 42, rotY: Math.PI * 0.45, sx: 1.05, sy: 1.08 },
-      { x: 19, y: 0, z: 54, rotY: Math.PI, sx: 1.12, sy: 1.18 },
+      { x: -35.5, y: 0, z: 18, rotY: Math.PI * 0.5, sx: 1.0, sy: 0.94 },
+      { x: -38.5, y: 0, z: -36, rotY: Math.PI * 0.5, sx: 1.1, sy: 1.12 },
+      { x: 35.8, y: 0, z: 0, rotY: -Math.PI * 0.5, sx: 1.02, sy: 1.02 },
+      { x: 53.0, y: 0, z: -7, rotY: -0.15, sx: 1.12, sy: 1.16 },
+      { x: 20, y: 0, z: -50, rotY: -0.16, sx: 1.1, sy: 1.14 },
+      { x: 38, y: 0, z: -58, rotY: -0.28, sx: 1.16, sy: 1.2 },
+      { x: -38, y: 0, z: 42, rotY: Math.PI * 0.45, sx: 1.04, sy: 1.04 },
+      { x: 19, y: 0, z: 54, rotY: Math.PI, sx: 1.1, sy: 1.14 },
     ])
+    // 90年代新宿混凝土框架办公大厦（浅灰柱网 + 蓝灰反光幕墙 + 屋顶水塔）
     this.placeAssetBatch(tplGlass, [
-      { x: -36.5, y: 0, z: -17, rotY: Math.PI * 0.5, sx: 1.05, sy: 1.02 },
-      { x: -53.0, y: 0, z: -6, rotY: 0.12, sx: 1.15, sy: 1.16 },
-      { x: 35.5, y: 0, z: 19, rotY: -Math.PI * 0.5, sx: 1.0, sy: 0.96 },
-      { x: 38.5, y: 0, z: -37, rotY: -Math.PI * 0.5, sx: 1.12, sy: 1.16 },
-      { x: 52.0, y: 0, z: -28, rotY: 0.2, sx: 1.18, sy: 1.25 },
-      { x: 0, y: 0, z: -56, rotY: 0, sx: 1.18, sy: 1.26 },
-      { x: -38, y: 0, z: -58, rotY: 0.28, sx: 1.2, sy: 1.28 },
-      { x: 38, y: 0, z: 42, rotY: -Math.PI * 0.45, sx: 1.05, sy: 1.1 },
-      { x: -19, y: 0, z: 54, rotY: Math.PI, sx: 1.12, sy: 1.16 },
+      { x: -36.5, y: 0, z: -17, rotY: Math.PI * 0.5, sx: 1.04, sy: 0.98 },
+      { x: -53.0, y: 0, z: -6, rotY: 0.12, sx: 1.14, sy: 1.12 },
+      { x: 35.5, y: 0, z: 19, rotY: -Math.PI * 0.5, sx: 1.0, sy: 0.94 },
+      { x: 38.5, y: 0, z: -37, rotY: -Math.PI * 0.5, sx: 1.1, sy: 1.12 },
+      { x: 52.0, y: 0, z: -28, rotY: 0.2, sx: 1.16, sy: 1.2 },
+      { x: 0, y: 0, z: -56, rotY: 0, sx: 1.16, sy: 1.22 },
+      { x: -38, y: 0, z: -58, rotY: 0.28, sx: 1.18, sy: 1.24 },
+      { x: 38, y: 0, z: 42, rotY: -Math.PI * 0.45, sx: 1.04, sy: 1.08 },
+      { x: -19, y: 0, z: 54, rotY: Math.PI, sx: 1.1, sy: 1.14 },
     ])
+    // 怪兽践踏半毁微缩混凝土残楼
     this.placeAssetBatch(tplRuined, [
-      { x: -35.0, y: 0, z: 1, rotY: Math.PI * 0.5, sx: 1.05, sy: 1.1 },
-      { x: -51.0, y: 0, z: -26, rotY: -0.25, sx: 1.12, sy: 1.25 },
-      { x: 35.2, y: 0, z: -18, rotY: -Math.PI * 0.5, sx: 1.08, sy: 1.14 },
-      { x: -20, y: 0, z: -50, rotY: 0.14, sx: 1.15, sy: 1.22 },
-      { x: 0, y: 0, z: 60, rotY: Math.PI, sx: 1.18, sy: 1.28 },
+      { x: -35.0, y: 0, z: 1, rotY: Math.PI * 0.5, sx: 1.04, sy: 1.06 },
+      { x: -51.0, y: 0, z: -26, rotY: -0.25, sx: 1.1, sy: 1.2 },
+      { x: 35.2, y: 0, z: -18, rotY: -Math.PI * 0.5, sx: 1.06, sy: 1.1 },
+      { x: -20, y: 0, z: -50, rotY: 0.14, sx: 1.14, sy: 1.18 },
+      { x: 0, y: 0, z: 60, rotY: Math.PI, sx: 1.16, sy: 1.22 },
     ])
+    // 首都高速混凝土断桥 + 绿白高速龙门指路牌
     this.placeAssetBatch(tplOverpass, [
       { x: -24.2, y: 0, z: -16.2, rotY: 0.44, sx: 1.04 },
       { x: 25.0, y: 0, z: -32.4, rotY: -0.22, sx: 1.08 },
     ])
+    // 圆谷特摄灵魂地标：中远景红白高压输电铁塔群（夕阳逆光绝美镂空剪影）
+    this.placeAssetBatch(tplPylon, [
+      { x: -46.0, y: 0, z: -48.0, rotY: 0.25, sx: 1.15 },
+      { x: 48.0, y: 0, z: -46.0, rotY: -0.32, sx: 1.18 },
+      { x: -64.0, y: 0, z: -14.0, rotY: 0.85, sx: 1.12 },
+      { x: 64.0, y: 0, z: -18.0, rotY: -0.78, sx: 1.15 },
+      { x: -24.0, y: 0, z: -68.0, rotY: 0.12, sx: 1.25 },
+      { x: 26.0, y: 0, z: 68.0, rotY: 2.95, sx: 1.2 },
+    ])
+    // 日本混凝土电线杆、变压器、弧臂钠灯、横置信号灯与蓝白贩卖机
     this.placeAssetBatch(
       tplProps,
       [-22, -6, 9, 23].flatMap((pz) => [
@@ -606,12 +657,14 @@ export class ArenaManager {
         { x: -15.0, y: 0.26, z: pz + 4.5, rotY: Math.PI, sx: 1.0 },
       ]),
     )
+    // 流线型 GUTS 夏洛克防卫队巡逻车
     this.placeAssetBatch(tplVehicle, [
-      { x: -15.8, y: 0.26, z: 12.0, rotY: 0.48, sx: 1.08 },
-      { x: 16.4, y: 0.26, z: 1.8, rotY: -0.78, sx: 1.08 },
-      { x: -16.0, y: 0.26, z: -10.5, rotY: 2.52, sx: 1.08 },
-      { x: 15.8, y: 0.26, z: -24.5, rotY: -2.35, sx: 1.08 },
+      { x: -15.8, y: 0.26, z: 12.0, rotY: 0.48, sx: 1.12 },
+      { x: 16.4, y: 0.26, z: 1.8, rotY: -0.78, sx: 1.12 },
+      { x: -16.0, y: 0.26, z: -10.5, rotY: 2.52, sx: 1.12 },
+      { x: 15.8, y: 0.26, z: -24.5, rotY: -2.35, sx: 1.12 },
     ])
+    // 战损水泥碎墙与瓦砾堆
     this.placeAssetBatch(tplRubble, [
       { x: -18.8, y: 0.24, z: 9.2, rotY: 0.35, sx: 1.08 },
       { x: 19.6, y: 0.24, z: 14.8, rotY: -0.62, sx: 0.96 },
@@ -625,44 +678,52 @@ export class ArenaManager {
       { x: 21.6, y: 0.24, z: -29.5, rotY: 0.88, sx: 1.14 },
     ])
 
-    // 远景无边际万家灯火剪影摩天楼群
-    const windowTex = makeNightWindowsTexture()
-    this.stageDisposableTextures.push(windowTex)
+    // 远景东京天际线浅灰混凝土高层剪影群（融入赤霞暮雾产生 50 米级尺度纵深，告别暗黑像素黄格箱）
+    const skylineTex = makeShowaSkylineFacadeTexture()
+    this.stageDisposableTextures.push(skylineTex)
     const towerSpecs: [number, number, number, number, number][] = [
-      [-68, -32, 16, 68, 16],
-      [-48, -76, 19, 82, 17],
-      [-22, -80, 17, 76, 16],
-      [0, -88, 22, 92, 18],
-      [22, -80, 18, 78, 16],
-      [48, -76, 19, 84, 17],
-      [68, -36, 17, 70, 16],
-      [-64, 12, 16, 58, 15],
-      [64, 12, 16, 60, 15],
-      [-74, -64, 20, 74, 18],
-      [74, -64, 20, 72, 18],
-      [-58, 42, 16, 62, 16],
-      [58, 42, 16, 64, 16],
-      [-36, 72, 18, 72, 16],
-      [-12, 78, 18, 80, 16],
-      [12, 78, 18, 78, 16],
-      [36, 72, 18, 72, 16],
+      [-74, -36, 17, 64, 16],
+      [-52, -82, 20, 78, 17],
+      [-24, -86, 18, 72, 16],
+      [0, -94, 22, 86, 18],
+      [24, -86, 18, 74, 16],
+      [52, -82, 20, 80, 17],
+      [74, -40, 17, 66, 16],
+      [-70, 12, 16, 54, 15],
+      [70, 12, 16, 56, 15],
+      [-80, -68, 21, 70, 18],
+      [80, -68, 21, 68, 18],
+      [-62, 44, 16, 58, 16],
+      [62, 44, 16, 60, 16],
+      [-38, 76, 18, 68, 16],
+      [-12, 82, 18, 76, 16],
+      [12, 82, 18, 74, 16],
+      [38, 76, 18, 68, 16],
     ]
     const towerGeo = new THREE.BoxGeometry(1, 1, 1)
     const towerMat = new THREE.MeshStandardMaterial({
-      color: 0x101726,
-      roughness: 0.78,
-      metalness: 0.24,
-      emissive: new THREE.Color(0xffc978),
-      emissiveMap: windowTex,
-      emissiveIntensity: 0.54,
+      map: skylineTex,
+      color: 0xa49b94,
+      roughness: 0.86,
+      metalness: 0.08,
+      emissive: new THREE.Color(0xffca82),
+      emissiveMap: skylineTex,
+      emissiveIntensity: 0.06,
     })
-    const beaconGeo = new THREE.SphereGeometry(0.45, 8, 6)
+    const penthouseGeo = new THREE.BoxGeometry(0.46, 0.07, 0.42)
+    const penthouseMat = new THREE.MeshStandardMaterial({
+      color: 0x7b7774,
+      roughness: 0.88,
+      metalness: 0.1,
+    })
+    const beaconGeo = new THREE.SphereGeometry(0.42, 8, 6)
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 })
-    this.stageDisposableGeos.push(towerGeo, beaconGeo)
-    this.stageDisposableMats.push(towerMat, beaconMat)
+    this.stageDisposableGeos.push(towerGeo, penthouseGeo, beaconGeo)
+    this.stageDisposableMats.push(towerMat, penthouseMat, beaconMat)
     this.cityBeaconMats.push(beaconMat)
 
     const towers = new THREE.InstancedMesh(towerGeo, towerMat, towerSpecs.length)
+    const penthouses = new THREE.InstancedMesh(penthouseGeo, penthouseMat, towerSpecs.length)
     const beacons = new THREE.InstancedMesh(beaconGeo, beaconMat, towerSpecs.length)
     towerSpecs.forEach(([x, z, w, h, d], idx) => {
       dummy.position.set(x, h * 0.5, z)
@@ -671,21 +732,27 @@ export class ArenaManager {
       dummy.updateMatrix()
       towers.setMatrixAt(idx, dummy.matrix)
 
-      dummy.position.set(x, h + 0.6, z)
+      dummy.position.set(x, h + h * 0.032, z)
+      dummy.scale.set(w, h, d)
+      dummy.updateMatrix()
+      penthouses.setMatrixAt(idx, dummy.matrix)
+
+      dummy.position.set(x, h + h * 0.072, z)
       dummy.scale.setScalar(1)
       dummy.updateMatrix()
       beacons.setMatrixAt(idx, dummy.matrix)
     })
     towers.instanceMatrix.needsUpdate = true
+    penthouses.instanceMatrix.needsUpdate = true
     beacons.instanceMatrix.needsUpdate = true
-    this.fixtures.add(towers, beacons)
+    this.fixtures.add(towers, penthouses, beacons)
 
-    // 相机朝向多层体积火烟（精选 4 处纵深火点降低透明 Overdraw）
+    // 圆谷特摄微缩棚标志性爆破残烟（升腾灰黑带暖霞边的立体烟柱 + 废墟根部克制煤油余火）
     const fireSpots: [number, number, number][] = [
-      [-18.8, 9.2, 5.2],
-      [19.2, 2.2, 5.0],
-      [-18.6, -14.6, 6.8],
-      [18.8, -19.8, 6.4],
+      [-18.8, 9.2, 4.6],
+      [19.2, 2.2, 4.5],
+      [-18.6, -14.6, 6.2],
+      [18.8, -19.8, 5.8],
     ]
     const flameGeo = new THREE.PlaneGeometry(1, 1)
     const smokeGeo = new THREE.PlaneGeometry(1, 1)
@@ -699,14 +766,14 @@ export class ArenaManager {
       this.stageDisposableMats.push(flameMat, smokeMat)
 
       const fMesh = new THREE.Mesh(flameGeo, flameMat)
-      fMesh.position.set(fx, size * 0.5, fz)
-      fMesh.scale.set(size * 1.05, size * 1.35, 1)
+      fMesh.position.set(fx, size * 0.42, fz)
+      fMesh.scale.set(size * 0.86, size * 1.05, 1)
       this.fixtures.add(fMesh)
       this.billboardFXMeshes.push(fMesh)
 
       const sMesh = new THREE.Mesh(smokeGeo, smokeMat)
-      sMesh.position.set(fx, size * 1.48, fz)
-      sMesh.scale.set(size * 1.68, size * 2.0, 1)
+      sMesh.position.set(fx, size * 1.65, fz)
+      sMesh.scale.set(size * 1.95, size * 2.45, 1)
       this.fixtures.add(sMesh)
       this.billboardFXMeshes.push(sMesh)
     })
@@ -788,9 +855,10 @@ export class ArenaManager {
     ])
   }
 
-  /** 翠绿山谷（接入防卫队山脊雷达前哨站与松树岩礁群，彻底告别空旷纯贴图） */
+  /** 日本雾峰山谷（接入 TPC 防卫队混凝土雷达掩体 + 山坡红白高压输电铁塔 + 夏洛克巡逻车） */
   private buildMountainStage(assets: Partial<Record<ArenaAssetKey, THREE.Object3D>>) {
     const tplRadar = this.prepTemplate(assets, 'mountainRadar', false)
+    const tplPylon = this.prepTemplate(assets, 'tokyoPylon', false)
     const tplVehicle = this.prepTemplate(assets, 'gutsVehicle', false)
 
     this.placeAssetBatch(tplRadar, [
@@ -799,9 +867,14 @@ export class ArenaManager {
       { x: -34, y: 0, z: 14, rotY: 1.25, sx: 1.15 },
       { x: 35, y: 0, z: 10, rotY: -1.18, sx: 1.1 },
     ])
+    this.placeAssetBatch(tplPylon, [
+      { x: -42, y: 0, z: -48, rotY: 0.35, sx: 1.15 },
+      { x: 46, y: 0, z: -52, rotY: -0.42, sx: 1.2 },
+      { x: -48, y: 0, z: 2, rotY: 0.8, sx: 1.08 },
+    ])
     this.placeAssetBatch(tplVehicle, [
-      { x: -16.5, y: 0, z: 12.2, rotY: 0.42, sx: 1.08 },
-      { x: 17.8, y: 0, z: 4.5, rotY: -0.68, sx: 1.08 },
+      { x: -16.5, y: 0, z: 12.2, rotY: 0.42, sx: 1.12 },
+      { x: 17.8, y: 0, z: 4.5, rotY: -0.68, sx: 1.12 },
     ])
   }
 
@@ -1003,8 +1076,9 @@ export class ArenaManager {
         0.24 * Math.cos(elapsed * 13.1) +
         0.14 * Math.sin(elapsed * 23.1) +
         this.propFlickerBoost * 0.35
-      this.fireLightL.intensity = 18 * flickL
-      this.fireLightR.intensity = 16 * flickR
+      // 废墟火光保持克制暖红局部补光，绝不夺走夕阳斜照主光与冷蓝天光阴影的胶片层级
+      this.fireLightL.intensity = 7.5 * flickL
+      this.fireLightR.intensity = 6.8 * flickR
       const beaconPulse = Math.sin(elapsed * 3.4) > 0.2 ? 1.0 : 0.22
       for (const bm of this.cityBeaconMats) {
         bm.color.setRGB(1.0 * beaconPulse, 0.18 * beaconPulse, 0.14 * beaconPulse)
@@ -1121,48 +1195,61 @@ export class ArenaManager {
   }
 }
 
-/** 暗夜湿润柏油路面水洼粗糙度贴图（亮区干燥粗糙，暗区湿润水洼反射城市霓虹与光线） */
-function makeWetPuddleRoughnessTexture(): THREE.CanvasTexture {
-  const size = 256
+/**
+ * 生成与昭和/迪迦黄昏赤霞天穹色温 100% 一致的 Equirectangular 环境反射贴图（供 PMREMGenerator 烘焙 IBL）：
+ * 让奥特曼银红皮套、怪兽金属甲壳与写字楼玻璃自然映射上钴蓝天光、中赤霞琥珀与下暖灰地表。
+ */
+function createShowaDuskEnvTexture(): THREE.CanvasTexture {
+  const w = 256
+  const h = 128
   const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
+  canvas.width = w
+  canvas.height = h
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#d4d4d4'
-  ctx.fillRect(0, 0, size, size)
 
-  let seed = 1337
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296
-    return seed / 4294967296
-  }
-  for (let i = 0; i < 38; i++) {
-    const cx = rand() * size
-    const cy = rand() * size
-    const rx = 14 + rand() * 34
-    const ry = 10 + rand() * 26
-    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, Math.max(rx, ry))
-    grad.addColorStop(0, 'rgba(34, 34, 34, 0.85)')
-    grad.addColorStop(0.65, 'rgba(72, 72, 72, 0.45)')
-    grad.addColorStop(1, 'rgba(212, 212, 212, 0)')
-    ctx.fillStyle = grad
-    ctx.beginPath()
-    ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2)
-    ctx.fill()
-  }
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, h)
+  skyGrad.addColorStop(0.0, '#243a63')
+  skyGrad.addColorStop(0.24, '#564c6b')
+  skyGrad.addColorStop(0.42, '#c8774b')
+  skyGrad.addColorStop(0.50, '#e89d5a')
+  skyGrad.addColorStop(0.55, '#7e6256')
+  skyGrad.addColorStop(0.74, '#4c4643')
+  skyGrad.addColorStop(1.0, '#363332')
+  ctx.fillStyle = skyGrad
+  ctx.fillRect(0, 0, w, h)
+
+  // 在对应低角度落日方位点亮柔和琥珀日光斑，供金属与玻璃产生自然夕阳高光
+  const sunX = w * 0.36
+  const sunY = h * 0.39
+  const sunGrad = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, 44)
+  sunGrad.addColorStop(0, 'rgba(255, 232, 185, 0.92)')
+  sunGrad.addColorStop(0.32, 'rgba(248, 166, 92, 0.48)')
+  sunGrad.addColorStop(1, 'rgba(248, 166, 92, 0)')
+  ctx.fillStyle = sunGrad
+  ctx.fillRect(0, 0, w, h)
+
   const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(6, 6)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.mapping = THREE.EquirectangularReflectionMapping
   return tex
 }
 
-function createNightCitySkyDome() {
-  const geo = new THREE.SphereGeometry(230, 32, 24)
+/**
+ * 圆谷特摄摄影棚手绘巨幅天幕（Cyclorama）：昭和/迪迦・戴拿标志性赤霞黄昏天空
+ * 严格执行 pow(max(..., 0.0001), ...) 防止 WebGL2 HalfFloat + Bloom 产生 NaN 黑屏，
+ * 且将天空峰值亮度克制在 Bloom 阈值以下，确保高对比度不过曝。
+ */
+function createShowaDuskSkyDome(sunDirArr: readonly [number, number, number]) {
+  const geo = new THREE.SphereGeometry(235, 36, 24)
+  const sunDir = new THREE.Vector3(sunDirArr[0], sunDirArr[1], sunDirArr[2]).normalize()
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { uTime: { value: 0 } },
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDir },
+    },
     vertexShader: `
       varying vec3 vWorldDir;
       void main() {
@@ -1172,6 +1259,7 @@ function createNightCitySkyDome() {
     `,
     fragmentShader: `
       uniform float uTime;
+      uniform vec3 uSunDir;
       varying vec3 vWorldDir;
 
       float hash(vec2 p) {
@@ -1189,11 +1277,11 @@ function createNightCitySkyDome() {
       }
       float fbm(vec2 p) {
         float v = 0.0;
-        float a = 0.58;
-        for (int i = 0; i < 2; i++) {
+        float a = 0.56;
+        for (int i = 0; i < 3; i++) {
           v += a * noise(p);
-          p *= 2.15;
-          a *= 0.42;
+          p *= 2.08;
+          a *= 0.44;
         }
         return v;
       }
@@ -1201,18 +1289,41 @@ function createNightCitySkyDome() {
       void main() {
         vec3 d = normalize(vWorldDir);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 zenith = vec3(0.035, 0.06, 0.13);
-        vec3 midSky = vec3(0.11, 0.16, 0.27);
-        vec3 horizonFire = vec3(0.42, 0.22, 0.14);
-        vec3 base = mix(midSky, zenith, pow(max(h, 0.0001), 0.65));
-        float fireGlow = exp(-max(h, 0.0) * 8.5);
-        base = mix(base, horizonFire, fireGlow * 0.62);
 
-        vec2 cloudUv = d.xz / (h + 0.22) * 0.9 + vec2(uTime * 0.015, -uTime * 0.008);
-        float clouds = fbm(cloudUv * 2.2);
-        float cloudMask = smoothstep(0.36, 0.78, clouds) * smoothstep(0.0, 0.28, h);
-        vec3 cloudCol = mix(vec3(0.24, 0.29, 0.40), vec3(0.55, 0.34, 0.24), fireGlow * 0.8);
-        vec3 col = mix(base, cloudCol, cloudMask * 0.52);
+        // 35mm 特摄胶片四阶黄昏赤霞色带：天顶钴靛蓝 -> 中空丁香紫灰 -> 低空夕阳赤橙 -> 地平线微缩棚薄雾
+        vec3 zenith = vec3(0.11, 0.19, 0.36);
+        vec3 midViolet = vec3(0.42, 0.34, 0.44);
+        vec3 sunsetGold = vec3(0.84, 0.45, 0.24);
+        vec3 horizonMist = vec3(0.58, 0.42, 0.36);
+
+        vec3 base = mix(midViolet, zenith, pow(max(h, 0.0001), 0.58));
+        float sunsetBand = exp(-max(h, 0.0) * 5.2);
+        base = mix(base, sunsetGold, sunsetBand * 0.78);
+        float mistBand = exp(-max(h, 0.0) * 14.0);
+        base = mix(base, horizonMist, mistBand * 0.72);
+
+        // 沿夕阳方位绘制温润克制的米氏散射落日晕盘（峰值稳居 Bloom 阈值下方不糊白）
+        float sunCos = clamp(dot(d, normalize(uSunDir)), 0.0, 1.0);
+        float sunHalo = pow(max(sunCos, 0.0001), 7.0) * 0.34 + pow(max(sunCos, 0.0001), 48.0) * 0.36;
+        float sunDisc = smoothstep(0.9965, 0.9992, sunCos) * 0.42;
+        base += vec3(0.94, 0.56, 0.26) * sunHalo + vec3(0.96, 0.80, 0.54) * sunDisc;
+
+        // 圆谷摄影棚手绘油画积云层（受光边缘镶赤金，云腹冷蓝紫灰）
+        vec2 cloudUv = d.xz / (h + 0.18) * 0.78 + vec2(uTime * 0.008, -uTime * 0.005);
+        float c1 = fbm(cloudUv * 2.0);
+        float c2 = fbm(cloudUv * 4.2 + vec2(4.1, -2.3));
+        float clouds = c1 * 0.7 + c2 * 0.3;
+        float cloudMask = smoothstep(0.42, 0.78, clouds) * smoothstep(0.02, 0.22, h) * (1.0 - smoothstep(0.62, 0.95, h));
+        float rimLit = smoothstep(0.40, 0.65, clouds) * (0.45 + 0.55 * pow(max(sunCos, 0.0001), 3.0));
+        vec3 cloudShadow = vec3(0.28, 0.27, 0.36);
+        vec3 cloudHighlight = vec3(0.88, 0.52, 0.30);
+        vec3 cloudCol = mix(cloudShadow, cloudHighlight, clamp(rimLit + sunsetBand * 0.45, 0.0, 1.0));
+        vec3 col = mix(base, cloudCol, cloudMask * 0.68);
+
+        // 柔和压制极限亮部，并将下半球顺滑过渡至暮雾地平色，彻底消除极远地平线缝隙
+        col = col / (1.0 + col * 0.16);
+        float belowHorizon = smoothstep(0.02, -0.06, d.y);
+        col = mix(col, vec3(0.45, 0.35, 0.32), belowHorizon);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -1222,37 +1333,39 @@ function createNightCitySkyDome() {
   return mesh
 }
 
-function makeNightWindowsTexture(): THREE.CanvasTexture {
+/** 远景东京天际线浅灰混凝土高层立面纹理（写实楼层腰线 + 蓝灰窗格 + 极零星暮灯） */
+function makeShowaSkylineFacadeTexture(): THREE.CanvasTexture {
   const w = 256
   const h = 512
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#060a14'
+  ctx.fillStyle = '#8d8781'
   ctx.fillRect(0, 0, w, h)
 
-  const cols = 16
-  const rows = 44
+  const cols = 12
+  const rows = 36
   const cw = w / cols
   const ch = h / rows
-  let seed = 42
+  let seed = 1996
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296
     return seed / 4294967296
   }
   for (let r = 1; r < rows - 1; r++) {
-    const floorLitBias = rand() < 0.25 ? 0.55 : 0.28
+    // 水平预制混凝土楼层腰带微影
+    ctx.fillStyle = 'rgba(64, 62, 66, 0.28)'
+    ctx.fillRect(0, r * ch, w, 2)
     for (let c = 1; c < cols - 1; c++) {
-      if (rand() > floorLitBias) continue
-      const warm = rand()
-      ctx.fillStyle =
-        warm < 0.6
-          ? `rgba(255, 224, 160, ${0.55 + rand() * 0.42})`
-          : warm < 0.88
-            ? `rgba(186, 222, 255, ${0.48 + rand() * 0.42})`
-            : `rgba(255, 168, 102, ${0.6 + rand() * 0.35})`
-      ctx.fillRect(c * cw + 2, r * ch + 2, cw - 4, ch - 4)
+      const lit = rand() < 0.12
+      if (lit) {
+        ctx.fillStyle = rand() < 0.6 ? 'rgba(235, 198, 138, 0.72)' : 'rgba(182, 206, 224, 0.65)'
+      } else {
+        const shade = Math.round(48 + rand() * 28)
+        ctx.fillStyle = `rgb(${shade}, ${shade + 10}, ${shade + 22})`
+      }
+      ctx.fillRect(c * cw + 2, r * ch + 3, cw - 4, ch - 5)
     }
   }
   const tex = new THREE.CanvasTexture(canvas)
@@ -1305,13 +1418,13 @@ function createRuinsFlameMaterial(seed: number): THREE.ShaderMaterial {
         float sway = sin(uv.y * 5.2 - uTime * 7.5 + uSeed) * 0.18 * uv.y;
         float n1 = noise(vec2((x + sway) * 3.4, uv.y * 4.5 - uTime * 4.8 + uSeed));
         float n2 = noise(vec2((x - sway) * 6.5, uv.y * 8.2 - uTime * 8.5 + uSeed * 2.0));
-        float shape = 1.0 - smoothstep(0.08, 0.92, abs(x + sway) / max(0.14, 1.0 - uv.y * 0.85));
-        float flame = shape * smoothstep(0.0, 0.16, uv.y) * (1.0 - smoothstep(0.45, 1.0, uv.y + n1 * 0.35 - 0.15));
-        flame *= (0.65 + 0.55 * n1 + 0.3 * n2);
-        if (flame < 0.04) discard;
-        vec3 col = mix(vec3(1.15, 0.22, 0.03), vec3(1.55, 0.82, 0.18), clamp(flame * 1.15, 0.0, 1.0));
-        col = mix(col, vec3(1.85, 1.55, 0.95), smoothstep(0.75, 1.15, flame) * (1.0 - uv.y));
-        gl_FragColor = vec4(col, clamp(flame * 0.92, 0.0, 1.0));
+        float shape = 1.0 - smoothstep(0.08, 0.88, abs(x + sway) / max(0.14, 1.0 - uv.y * 0.85));
+        float flame = shape * smoothstep(0.0, 0.16, uv.y) * (1.0 - smoothstep(0.42, 0.96, uv.y + n1 * 0.35 - 0.15));
+        flame *= (0.62 + 0.5 * n1 + 0.28 * n2);
+        if (flame < 0.05) discard;
+        vec3 col = mix(vec3(0.95, 0.22, 0.04), vec3(1.25, 0.66, 0.16), clamp(flame * 1.1, 0.0, 1.0));
+        col = mix(col, vec3(1.45, 1.15, 0.68), smoothstep(0.72, 1.1, flame) * (1.0 - uv.y));
+        gl_FragColor = vec4(col, clamp(flame * 0.78, 0.0, 0.9));
       }
     `,
   })
@@ -1353,14 +1466,15 @@ function createRuinsSmokeMaterial(seed: number): THREE.ShaderMaterial {
       }
 
       void main() {
-        vec2 q = vUv - vec2(0.5, 0.45);
-        float d = length(q * vec2(1.2, 0.95));
-        float n = noise(vec2(vUv.x * 3.5 + uSeed, vUv.y * 3.2 - uTime * 1.15));
-        float mask = (1.0 - smoothstep(0.15, 0.56, d + (n - 0.5) * 0.25))
-                   * smoothstep(0.0, 0.2, vUv.y)
-                   * (1.0 - smoothstep(0.7, 1.0, vUv.y));
-        vec3 col = mix(vec3(0.09, 0.08, 0.10), vec3(0.35, 0.16, 0.09), (1.0 - vUv.y) * 0.65);
-        gl_FragColor = vec4(col, clamp(mask * 0.48, 0.0, 0.55));
+        vec2 q = vUv - vec2(0.5, 0.44);
+        float d = length(q * vec2(1.18, 0.92));
+        float n = noise(vec2(vUv.x * 3.5 + uSeed, vUv.y * 3.2 - uTime * 1.05));
+        float mask = (1.0 - smoothstep(0.14, 0.56, d + (n - 0.5) * 0.26))
+                   * smoothstep(0.0, 0.18, vUv.y)
+                   * (1.0 - smoothstep(0.68, 1.0, vUv.y));
+        // 圆谷实拍煤油爆破浓烟：上部被夕阳透照成暖烟灰，底部映出残火橘红
+        vec3 col = mix(vec3(0.22, 0.19, 0.20), vec3(0.54, 0.29, 0.17), (1.0 - vUv.y) * 0.62);
+        gl_FragColor = vec4(col, clamp(mask * 0.62, 0.0, 0.68));
       }
     `,
   })

@@ -403,6 +403,7 @@ export class UltraGestureRecognizer {
     canChangeForm = true,
     laneCenter?: number,
     hands?: HandLandmarksInput | null,
+    allowSpecials = true,
   ): GestureSnapshot {
     const out: GestureSnapshot = {
       tracking: false,
@@ -690,7 +691,7 @@ export class UltraGestureRecognizer {
       this.holdCue('spread', now, 150)
     }
 
-    // 招式 B：必杀光线优先于护盾判定！经典 L / 十字(+) 手势：一臂竖直向上(>50°)，一臂近水平横置(<40°)，即使双前臂相交也绝不被误吞成蓝盾！
+    // 招式 B：必杀光线优先于护盾判定！经典 L / 十字(+) 手势：一臂竖直向上(>50°)，一臂近水平横置(<40°)，纯格斗/体感测试模式下跳过
     const forearmGap =
       Math.min(
         segmentDistance(lw, re, rw),
@@ -708,57 +709,59 @@ export class UltraGestureRecognizer {
     livePose.beamArmSide = beamSide
 
     const isBeamPose =
+      allowSpecials &&
       isClassicLOrCross &&
       maxAngle - minAngle > 24 &&
       (forearmGap < 0.92 || forearmsCross) &&
       inChestZone
 
-    const beamElapsed = this.beamHold.update(isBeamPose, now)
-    const beamRequiredMs = 230
-    if (isBeamPose || (beamElapsed > 0 && this.beamHold.isRecent(now))) {
-      this.discRaiseStart = [null, null]
-      this.discArmed = [null, null]
-      this.guardSince = null
-      this.prevGuardActive = false
-      out.beamHolding = isBeamPose
-      out.beamCharge = clamp(beamElapsed / beamRequiredMs, 0, 1)
-      out.hintKey = 'hintBeamCharge'
-      this.holdCue('beam', now, 180)
-      out.activeCue = 'beam'
-      if (out.beamCharge >= 1 && !this.beamFired) {
-        out.beamTrigger = true
-        this.beamFired = true
-        out.hintKey = 'hintBeamFire'
+    if (allowSpecials) {
+      const beamElapsed = this.beamHold.update(isBeamPose, now)
+      const beamRequiredMs = 230
+      if (isBeamPose || (beamElapsed > 0 && this.beamHold.isRecent(now))) {
+        this.discRaiseStart = [null, null]
+        this.discArmed = [null, null]
+        this.guardSince = null
+        this.prevGuardActive = false
+        out.beamHolding = isBeamPose
+        out.beamCharge = clamp(beamElapsed / beamRequiredMs, 0, 1)
+        out.hintKey = 'hintBeamCharge'
+        this.holdCue('beam', now, 180)
+        out.activeCue = 'beam'
+        if (out.beamCharge >= 1 && !this.beamFired) {
+          out.beamTrigger = true
+          this.beamFired = true
+          out.hintKey = 'hintBeamFire'
+        }
+        return out
+      } else if (!this.beamHold.isRecent(now)) {
+        this.beamFired = false
       }
-      return out
-    } else if (!this.beamHold.isRecent(now)) {
+    } else {
+      this.beamHold.reset()
       this.beamFired = false
     }
 
-    // 招式 A：胸前对称 X 双臂交叉防御（与一竖一横的必杀光线彻底分家，且防拳击抱架误触）
+    // 招式 A：胸前双臂交叉 / 并拢竖盾防御（各模式通用，纯格斗/体感测试下任意胸前交叉均可秒出盾，同时保持拳击抱架零误触）
     const maxWristSpd = Math.max(this.wristKin[0].speed2D, this.wristKin[1].speed2D)
-    const armsCalmForGuard = maxWristSpd < 2.2
+    const armsCalmForGuard = maxWristSpd < 2.8
     const wristDist = dist2D(lw, rw) / scale
-    const symmetricX = Math.abs(angles[0]! - angles[1]!) < 34
+    const symmetricX = Math.abs(angles[0]! - angles[1]!) < 42
     const strictCrossGuard =
       crossedWrists &&
       forearmsCross &&
-      symmetricX &&
       inChestZone &&
-      angles[0]! > 28 &&
-      angles[0]! < 82 &&
-      angles[1]! > 28 &&
-      angles[1]! < 82
-    // 双臂贴胸紧合竖盾（双手腕贴近且明显高于手肘，彻底区分拳击抱架）
+      (!allowSpecials || (symmetricX && angles[0]! > 22 && angles[0]! < 86 && angles[1]! > 22 && angles[1]! < 86))
+    // 双臂贴胸紧合竖盾（格斗家式护胸双臂，彻底区分双手分开的拳击抱架）
     const tightShieldGuard =
       armsCalmForGuard &&
-      wristDist < 0.28 &&
-      Math.abs((lw.x + rw.x) * 0.5 - midX) < scale * 0.42 &&
+      wristDist < 0.36 &&
+      Math.abs((lw.x + rw.x) * 0.5 - midX) < scale * 0.48 &&
       inChestZone &&
-      angles[0]! > 50 &&
-      angles[1]! > 50 &&
-      lw.y < le.y - scale * 0.24 &&
-      rw.y < re.y - scale * 0.24
+      angles[0]! > 46 &&
+      angles[1]! > 46 &&
+      lw.y < le.y - scale * 0.22 &&
+      rw.y < re.y - scale * 0.22
     const isGuardPose = strictCrossGuard || tightShieldGuard
 
     if (isGuardPose) {
@@ -804,7 +807,8 @@ export class UltraGestureRecognizer {
     }
     this.typeFired = false
 
-    // 招式 C：光轮斩（单手高举凝聚 → 发力向下/向前挥劈）
+    // 招式 C：光轮斩（单手高举凝聚 → 发力向下/向前挥劈；纯格斗/体感测试模式下跳过）
+    if (allowSpecials)
     for (let side = 0; side < 2; side++) {
       const wrist = side === 0 ? lw : rw
       const shoulder = side === 0 ? ls : rs
