@@ -28,6 +28,7 @@ const poseCanvasRef = ref<HTMLCanvasElement | null>(null)
 
 // ---- 交互与配置状态 ----
 const selectedMode = ref<ControlMode>('camera')
+const selectedGameMode = ref<GameMode>('story')
 const selectedCombatStyle = ref<CombatStyle>('full')
 const selectedHero = ref<HeroId>('tiga')
 const selectedWave = ref(0)
@@ -44,6 +45,7 @@ const showGuide = ref(false)
 const camAspect = ref(4 / 3)
 const cameraError = ref<string | null>(null)
 const startingCamera = ref(false)
+const startingBattle = ref(false)
 const floatingEvents = ref<FloatingDamageEvent[]>([])
 
 // 胜利合影状态（复刻视频 1 00:00 & 00:10-00:11）
@@ -61,6 +63,10 @@ const hud = reactive<BattleHudState>({
   battleStage: 'melee',
   controlMode: 'camera',
   loadingProgress: 0,
+  assetsReady: false,
+  switchingTarget: 'init',
+  preloadLoaded: 0,
+  preloadTotal: 0,
   calibrationProgress: 0,
   distanceHint: 'ok',
   activeGestureCue: 'none',
@@ -177,6 +183,50 @@ const isPlaying = computed(
 )
 const isMocapTest = computed(() => isPlaying.value && hud.gameMode === 'mocap-test')
 const activeHeroHex = computed(() => HERO_PROFILES[hud.heroId]?.uiHex ?? '#38e8ff')
+
+const stageLoadingText = computed(() => {
+  if (!hud.assetsReady || hud.switchingTarget === 'init') {
+    return t('message.ultramanView.stageInitializing')
+  }
+  const tag = hud.switchingTarget
+  if (!tag) return ''
+  if (tag.startsWith('hero:')) {
+    const id = tag.slice(5)
+    return t('message.ultramanView.switchingAsset', {
+      name: t(`message.ultramanView.heroNames.${id}`),
+    })
+  }
+  if (tag.startsWith('monster:')) {
+    const id = tag.slice(8)
+    return t('message.ultramanView.switchingAsset', {
+      name: t(`message.ultramanView.monsters.${id}`),
+    })
+  }
+  if (tag.startsWith('theme:')) {
+    const th = tag.slice(6)
+    return t('message.ultramanView.switchingAsset', {
+      name: t(`message.ultramanView.arenas.${th}`),
+    })
+  }
+  return ''
+})
+
+const preloadAllDone = computed(
+  () => hud.preloadTotal > 0 && hud.preloadLoaded >= hud.preloadTotal,
+)
+
+const primaryStartLabel = computed(() => {
+  if (startingCamera.value || startingBattle.value) {
+    return t('message.ultramanView.loadingModel')
+  }
+  if (selectedGameMode.value === 'mocap-test') {
+    return t('message.ultramanView.startMocapBtn')
+  }
+  if (selectedGameMode.value === 'practice') {
+    return t('message.ultramanView.startPracticeBtn')
+  }
+  return t('message.ultramanView.startButton')
+})
 
 const camFrameMode = computed(() => {
   if (selectedMode.value !== 'camera') return 'hidden'
@@ -500,6 +550,15 @@ function selectControlMode(mode: ControlMode) {
   engine?.setControlMode(mode)
 }
 
+function selectGameMode(mode: GameMode) {
+  selectedGameMode.value = mode
+  if (mode === 'mocap-test') {
+    selectedMode.value = 'camera'
+    engine?.setControlMode('camera')
+  }
+  engine?.setMenuPreviewMode(mode)
+}
+
 function selectCombatStyle(style: CombatStyle) {
   selectedCombatStyle.value = style
   engine?.setCombatStyle(style)
@@ -539,9 +598,10 @@ function handlePreviewForm() {
 }
 
 // ---- 游戏流程控制 ----
-async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode = 'story') {
-  if (!engine || startingCamera.value) return
+async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode = selectedGameMode.value) {
+  if (!engine || startingCamera.value || startingBattle.value) return
   pendingGameMode.value = gameMode
+  selectedGameMode.value = gameMode
   if (overrideMode) {
     selectedMode.value = overrideMode
     engine.setControlMode(overrideMode)
@@ -574,13 +634,18 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
     startingCamera.value = false
   }
 
-  await engine.startGame(
-    selectedMode.value,
-    selectedWave.value,
-    selectedTheme.value,
-    gameMode,
-    selectedCombatStyle.value,
-  )
+  startingBattle.value = true
+  try {
+    await engine.startGame(
+      selectedMode.value,
+      selectedWave.value,
+      selectedTheme.value,
+      gameMode,
+      selectedCombatStyle.value,
+    )
+  } finally {
+    startingBattle.value = false
+  }
 }
 
 function handleSkipCalibration() {
@@ -987,7 +1052,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- ================= 机库整备主界面（舞台优先 · 零中央遮挡） ================= -->
+    <!-- ================= 机库整备主界面（清晰三层决策流 · 舞台 C 位优先 · 零无反馈等待） ================= -->
     <div v-if="hud.phase === 'menu'" class="hangar-shell">
       <header class="hangar-topbar">
         <div class="topbar-left">
@@ -1000,6 +1065,24 @@ onUnmounted(() => {
           </div>
         </div>
         <div class="topbar-right">
+          <div
+            v-if="hud.preloadTotal > 0"
+            class="preload-status-pill"
+            :class="{ done: preloadAllDone }"
+          >
+            <span v-if="!preloadAllDone" class="mini-spinner" />
+            <span v-else class="ready-dot" />
+            <span>
+              {{
+                preloadAllDone
+                  ? t('message.ultramanView.assetAllReady')
+                  : t('message.ultramanView.assetPreloading', {
+                      loaded: hud.preloadLoaded,
+                      total: hud.preloadTotal,
+                    })
+              }}
+            </span>
+          </div>
           <button type="button" class="tac-btn accent icon-btn" @click="router.push('/ultraman/split')">
             <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M9.5 17.5L21 6V3h-3L6.5 14.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -1014,58 +1097,51 @@ onUnmounted(() => {
       </header>
 
       <div class="hangar-body">
+        <!-- 左翼：01 选择光之战士 + 02 操控方式 & 招式图鉴（与右翼视觉高度均衡） -->
         <aside class="hangar-wing left-wing">
-          <div class="wing-header">
-            <span class="wing-index">01</span>
-            <span>{{ t('message.ultramanView.selectHero') }}</span>
-          </div>
-          <div class="hero-roster">
-            <button
-              v-for="id in HERO_IDS"
-              :key="id"
-              type="button"
-              class="hero-card"
-              :class="[id, { active: selectedHero === id }]"
-              @click="selectHero(id)"
-            >
-              <div class="hero-card-bar" />
-              <div class="hero-card-main">
-                <div class="hero-name-row">
-                  <span class="hero-cn">{{ t(`message.ultramanView.heroNames.${id}`) }}</span>
-                  <span class="hero-code">{{ id.toUpperCase() }}</span>
-                </div>
-                <div class="hero-role">{{ t(`message.ultramanView.heroRoles.${id}`) }}</div>
-                <div class="hero-stat-bars">
-                  <span class="stat-seg"><i :style="{ width: HERO_STATS[id].atk + '%' }" /></span>
-                  <span class="stat-seg spd"><i :style="{ width: HERO_STATS[id].spd + '%' }" /></span>
-                  <span class="stat-seg eng"><i :style="{ width: HERO_STATS[id].eng + '%' }" /></span>
-                </div>
-              </div>
-            </button>
-          </div>
-        </aside>
-
-        <div class="stage-pedestal-hud">
-          <div class="pedestal-plate">
-            <span class="pedestal-code">{{ selectedHero.toUpperCase() }}</span>
-            <strong class="pedestal-name">{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
-            <span v-if="hud.hasForms" class="form-pill" :class="hud.heroForm">
-              {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
-            </span>
-            <button
-              v-if="hud.hasForms"
-              type="button"
-              class="form-preview-btn"
-              @click="handlePreviewForm"
-            >
-              ↻ {{ t('message.ultramanView.switchFormPreview') }}
-            </button>
-          </div>
-          <p class="pedestal-sub">{{ t('message.ultramanView.subtitle') }}</p>
-        </div>
-
-        <aside class="hangar-wing right-wing">
           <div class="deck-block">
+            <div class="wing-header">
+              <span class="wing-index">01</span>
+              <span>{{ t('message.ultramanView.selectHero') }}</span>
+            </div>
+            <div class="hero-roster">
+              <button
+                v-for="id in HERO_IDS"
+                :key="id"
+                type="button"
+                class="hero-card"
+                :class="[
+                  id,
+                  {
+                    active: selectedHero === id,
+                    loading: hud.switchingTarget === 'hero:' + id,
+                  },
+                ]"
+                @click="selectHero(id)"
+              >
+                <div class="hero-card-bar" />
+                <div class="hero-card-main">
+                  <div class="hero-name-row">
+                    <span class="hero-cn">{{ t(`message.ultramanView.heroNames.${id}`) }}</span>
+                    <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
+                    <span v-else class="hero-code">{{ id.toUpperCase() }}</span>
+                  </div>
+                  <div class="hero-role">{{ t(`message.ultramanView.heroRoles.${id}`) }}</div>
+                  <div class="hero-stat-bars">
+                    <span class="stat-seg"><i :style="{ width: HERO_STATS[id].atk + '%' }" /></span>
+                    <span class="stat-seg spd"><i :style="{ width: HERO_STATS[id].spd + '%' }" /></span>
+                    <span class="stat-seg eng"><i :style="{ width: HERO_STATS[id].eng + '%' }" /></span>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="deck-block wing-divider">
+            <div class="wing-header">
+              <span class="wing-index">02</span>
+              <span>{{ t('message.ultramanView.controlMethodLabel') }}</span>
+            </div>
             <div class="mode-tabs">
               <button
                 type="button"
@@ -1084,50 +1160,142 @@ onUnmounted(() => {
                 {{ t('message.ultramanView.keyboardMode') }}
               </button>
             </div>
-            <div class="mode-tabs style-tabs">
-              <button
-                type="button"
-                class="mode-tab"
-                :class="{ active: selectedCombatStyle === 'full' }"
-                @click="selectCombatStyle('full')"
-              >
-                {{ t('message.ultramanView.combatFull') }}
-              </button>
-              <button
-                type="button"
-                class="mode-tab melee-tab"
-                :class="{ active: selectedCombatStyle === 'melee-only' }"
-                @click="selectCombatStyle('melee-only')"
-              >
-                {{ t('message.ultramanView.combatMeleeOnly') }}
-              </button>
-            </div>
+            <button
+              type="button"
+              class="guide-toggle-btn compact-guide-btn"
+              :class="{ open: showGuide }"
+              @click="showGuide = !showGuide"
+            >
+              <span>◈ {{ t('message.ultramanView.guideToggle') }}</span>
+              <span>{{ showGuide ? '▲' : '▼' }}</span>
+            </button>
           </div>
+        </aside>
 
-          <div class="deck-block">
-            <div class="wing-header">
-              <span class="wing-index">02</span>
-              <span>{{ t('message.ultramanView.selectStage') }}</span>
-            </div>
-            <div class="kaiju-list">
-              <button
-                v-for="(m, idx) in MONSTER_WAVES"
-                :key="m.id"
-                type="button"
-                class="kaiju-chip"
-                :class="{ active: selectedWave === idx }"
-                @click="selectWave(idx)"
-              >
-                <span class="kaiju-idx">0{{ idx + 1 }}</span>
-                <span class="kaiju-title">{{ t(`message.ultramanView.monsters.${m.id}`) }}</span>
-                <span class="kaiju-hp">{{ m.maxHp }} HP</span>
-              </button>
-            </div>
+        <!-- 中央 C 位：实时 3D 展示台 + 非阻塞轻量加载状态胶囊 + 铭牌 -->
+        <div class="stage-pedestal-hud">
+          <div v-if="stageLoadingText" class="stage-loading-pill" role="status" aria-live="polite">
+            <span class="mini-spinner bright" />
+            <span>{{ stageLoadingText }}</span>
           </div>
+          <div class="pedestal-plate">
+            <span class="pedestal-code">{{ selectedHero.toUpperCase() }}</span>
+            <strong class="pedestal-name">{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
+            <span v-if="hud.hasForms" class="form-pill" :class="hud.heroForm">
+              {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
+            </span>
+            <button
+              v-if="hud.hasForms"
+              type="button"
+              class="form-preview-btn"
+              @click="handlePreviewForm"
+            >
+              ↻ {{ t('message.ultramanView.switchFormPreview') }}
+            </button>
+          </div>
+          <p class="pedestal-sub">{{ t('message.ultramanView.subtitle') }}</p>
+        </div>
 
+        <!-- 右翼：03 作战模式（三选一主决策） -> 按需动态配置 -> 唯一主出击 CTA -->
+        <aside class="hangar-wing right-wing">
           <div class="deck-block">
             <div class="wing-header">
               <span class="wing-index">03</span>
+              <span>{{ t('message.ultramanView.menuModeLabel') }}</span>
+            </div>
+            <div class="operation-mode-grid">
+              <button
+                type="button"
+                class="op-mode-card"
+                :class="{ active: selectedGameMode === 'story' }"
+                @click="selectGameMode('story')"
+              >
+                <strong>{{ t('message.ultramanView.modeStoryTitle') }}</strong>
+                <small>{{ t('message.ultramanView.modeStorySub') }}</small>
+              </button>
+              <button
+                type="button"
+                class="op-mode-card"
+                :class="{ active: selectedGameMode === 'practice' }"
+                @click="selectGameMode('practice')"
+              >
+                <strong>{{ t('message.ultramanView.modePracticeTitle') }}</strong>
+                <small>{{ t('message.ultramanView.modePracticeSub') }}</small>
+              </button>
+              <button
+                type="button"
+                class="op-mode-card mocap"
+                :class="{ active: selectedGameMode === 'mocap-test' }"
+                @click="selectGameMode('mocap-test')"
+              >
+                <strong>{{ t('message.ultramanView.modeMocapTitle') }}</strong>
+                <small>{{ t('message.ultramanView.modeMocapSub') }}</small>
+              </button>
+            </div>
+          </div>
+
+          <!-- 战斗模式（主线 / 靶场）按需展示：规则 + 目标怪兽 + 战场 -->
+          <template v-if="selectedGameMode !== 'mocap-test'">
+            <div class="deck-block">
+              <div class="wing-header">
+                <span class="wing-index">04</span>
+                <span>{{ t('message.ultramanView.combatStyleLabel') }}</span>
+              </div>
+              <div class="mode-tabs">
+                <button
+                  type="button"
+                  class="mode-tab"
+                  :class="{ active: selectedCombatStyle === 'full' }"
+                  @click="selectCombatStyle('full')"
+                >
+                  {{ t('message.ultramanView.combatFull') }}
+                </button>
+                <button
+                  type="button"
+                  class="mode-tab melee-tab"
+                  :class="{ active: selectedCombatStyle === 'melee-only' }"
+                  @click="selectCombatStyle('melee-only')"
+                >
+                  {{ t('message.ultramanView.combatMeleeOnly') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="deck-block">
+              <div class="wing-header">
+                <span class="wing-index">05</span>
+                <span>{{ t('message.ultramanView.selectStage') }}</span>
+              </div>
+              <div class="kaiju-list compact-kaiju-list">
+                <button
+                  v-for="(m, idx) in MONSTER_WAVES"
+                  :key="m.id"
+                  type="button"
+                  class="kaiju-chip"
+                  :class="{
+                    active: selectedWave === idx,
+                    loading: hud.switchingTarget === 'monster:' + m.id,
+                  }"
+                  @click="selectWave(idx)"
+                >
+                  <span class="kaiju-idx">0{{ idx + 1 }}</span>
+                  <span class="kaiju-title">{{ t(`message.ultramanView.monsters.${m.id}`) }}</span>
+                  <span v-if="hud.switchingTarget === 'monster:' + m.id" class="mini-spinner" />
+                  <span v-else class="kaiju-hp">{{ m.maxHp }}</span>
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 体感测试模式按需展示：干净的实验室简介，彻底消除无关怪兽/规则干扰 -->
+          <div v-else class="deck-block mocap-preview-brief">
+            <div class="brief-title">{{ t('message.ultramanView.mocapTestTitle') }}</div>
+            <p class="brief-copy">{{ t('message.ultramanView.mocapTestHint') }}</p>
+          </div>
+
+          <div class="deck-block">
+            <div class="wing-header">
+              <span class="wing-index">{{ selectedGameMode === 'mocap-test' ? '04' : '06' }}</span>
               <span>{{ t('message.ultramanView.selectArena') }}</span>
             </div>
             <div class="arena-grid">
@@ -1142,18 +1310,6 @@ onUnmounted(() => {
                 {{ t(`message.ultramanView.arenas.${theme}`) }}
               </button>
             </div>
-          </div>
-
-          <div class="deck-block">
-            <button
-              type="button"
-              class="guide-toggle-btn"
-              :class="{ open: showGuide }"
-              @click="showGuide = !showGuide"
-            >
-              <span>◈ {{ t('message.ultramanView.guideToggle') }}</span>
-              <span>{{ showGuide ? '▲' : '▼' }}</span>
-            </button>
           </div>
 
           <div v-if="cameraError" class="camera-alert">
@@ -1173,45 +1329,16 @@ onUnmounted(() => {
             <button
               type="button"
               class="sortie-cta"
-              :disabled="startingCamera"
-              @click="handleStartBattle(undefined, 'story')"
+              :class="[selectedGameMode, { busy: startingCamera || startingBattle || !hud.assetsReady }]"
+              :disabled="startingCamera || startingBattle"
+              @click="handleStartBattle(undefined, selectedGameMode)"
             >
               <span class="sortie-cta-glow" />
               <span class="sortie-cta-label">
-                {{
-                  startingCamera
-                    ? t('message.ultramanView.loadingModel')
-                    : t('message.ultramanView.startButton')
-                }}
+                <span v-if="startingCamera || startingBattle" class="mini-spinner dark" />
+                <span>{{ primaryStartLabel }}</span>
               </span>
             </button>
-            <div class="secondary-cta-row">
-              <button
-                type="button"
-                class="practice-cta"
-                :disabled="startingCamera"
-                @click="handleStartBattle(undefined, 'practice')"
-              >
-                <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="9" />
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke-linecap="round" />
-                </svg>
-                <span>{{ t('message.ultramanView.practiceButton') }}</span>
-              </button>
-              <button
-                type="button"
-                class="practice-cta mocap-cta"
-                :disabled="startingCamera"
-                @click="handleStartBattle('camera', 'mocap-test')"
-              >
-                <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="5" r="2.5" />
-                  <path d="M5 10h14M12 7.5v7M9 21l3-6.5 3 6.5" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                <span>{{ t('message.ultramanView.mocapTestButton') }}</span>
-              </button>
-            </div>
           </div>
         </aside>
       </div>
@@ -4518,5 +4645,182 @@ onUnmounted(() => {
 .mocap-hero-chip.guard-btn.active {
   background: #38e8ff;
   color: #050d1a;
+}
+
+/* ================= 机库重构：模式卡片、预热微徽标与即时加载态 ================= */
+.preload-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: rgba(8, 18, 34, 0.78);
+  border: 1px solid rgba(56, 232, 255, 0.35);
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 800;
+}
+.preload-status-pill.done {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+.ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+}
+.mini-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 232, 255, 0.28);
+  border-top-color: #38e8ff;
+  animation: ultraSpin 0.72s linear infinite;
+  flex-shrink: 0;
+}
+.mini-spinner.bright {
+  border-color: rgba(254, 240, 138, 0.3);
+  border-top-color: #fde047;
+}
+.mini-spinner.dark {
+  border-color: rgba(5, 13, 26, 0.25);
+  border-top-color: #050d1a;
+}
+@keyframes ultraSpin {
+  to { transform: rotate(360deg); }
+}
+
+.stage-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 14px;
+  background: rgba(6, 16, 32, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 99px;
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.wing-divider {
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+.compact-guide-btn {
+  margin-top: 8px;
+}
+
+.operation-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.op-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 9px;
+  background: rgba(15, 28, 48, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.op-mode-card:hover {
+  border-color: rgba(125, 211, 252, 0.7);
+  color: #ffffff;
+}
+.op-mode-card strong {
+  font-size: 12px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+.op-mode-card small {
+  font-size: 10px;
+  line-height: 1.25;
+  color: #94a3b8;
+}
+.op-mode-card.active {
+  background: linear-gradient(135deg, rgba(56, 232, 255, 0.24), rgba(14, 65, 98, 0.82));
+  border-color: #38e8ff;
+  box-shadow: 0 0 14px rgba(56, 232, 255, 0.28);
+}
+.op-mode-card.active strong {
+  color: #fef08a;
+}
+.op-mode-card.active small {
+  color: #e0f7ff;
+}
+.op-mode-card.mocap.active {
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.22), rgba(14, 78, 118, 0.84));
+  border-color: #34d399;
+}
+
+.compact-kaiju-list {
+  gap: 5px;
+}
+.compact-kaiju-list .kaiju-chip {
+  padding: 6px 10px;
+}
+.hero-card.loading,
+.kaiju-chip.loading {
+  border-color: #facc15 !important;
+}
+
+.mocap-preview-brief {
+  padding: 12px 13px;
+  background: rgba(10, 34, 58, 0.68);
+  border: 1px solid rgba(56, 232, 255, 0.45);
+}
+.mocap-preview-brief .brief-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #38e8ff;
+  margin-bottom: 5px;
+}
+.mocap-preview-brief .brief-copy {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.sortie-cta-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.sortie-cta.mocap-test {
+  background: linear-gradient(95deg, #0ea5e9 0%, #34d399 100%);
+}
+.left-wing .mode-tab {
+  font-size: 11px;
+  padding: 7px 6px;
+  white-space: nowrap;
+}
+.right-wing .arena-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.right-wing .arena-pill {
+  padding: 5px 3px;
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sortie-cta.practice {
+  background: linear-gradient(95deg, #38bdf8 0%, #818cf8 100%);
 }
 </style>

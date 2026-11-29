@@ -4,11 +4,12 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { enqueueIdlePreload, subscribeAssetPreload } from './assetCache'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
-import { ArenaManager } from './environment'
+import { ARENA_HQ_URLS, ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
 import type { HandLandmarksInput } from './gesture'
 import { canTrackFeet, JumpKickRecognizer } from './jump'
@@ -107,6 +108,14 @@ export class UltramanGameEngine {
   private disposed = false
   private baseAssets: Promise<void> | null = null
   private assetsReady = false
+  private switchingTarget: string | null = 'init'
+  private preloadLoaded = 0
+  private preloadTotal = 0
+  private unsubPreload: (() => void) | null = null
+  private menuPreviewMode: GameMode = 'story'
+  private heroSwitchSeq = 0
+  private waveSwitchSeq = 0
+  private themeSwitchSeq = 0
 
   // 模式与核心战斗状态
   private phase: GamePhase = 'menu'
@@ -301,6 +310,15 @@ export class UltramanGameEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize())
     this.resizeObserver.observe(container)
 
+    this.unsubPreload = subscribeAssetPreload((snap) => {
+      if (this.disposed) return
+      if (this.preloadLoaded !== snap.loaded || this.preloadTotal !== snap.total) {
+        this.preloadLoaded = snap.loaded
+        this.preloadTotal = snap.total
+        this.emitHud()
+      }
+    })
+
     this.lastTimestamp = performance.now()
     this.loop(this.lastTimestamp)
   }
@@ -323,10 +341,37 @@ export class UltramanGameEngine {
     this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
   }
 
+  public setMenuPreviewMode(mode: GameMode) {
+    this.menuPreviewMode = mode
+    if (this.phase === 'menu' && this.assetsReady) {
+      if (mode === 'mocap-test') {
+        this.kaiju.root.visible = false
+        this.menuOrbitFocus = 'hero'
+        this.menuFocusTimer = 3.0
+      } else {
+        this.kaiju.root.visible = true
+        this.menuOrbitFocus = 'center'
+        this.menuFocusTimer = 0
+      }
+    }
+    this.emitHud()
+  }
+
   public async setSceneTheme(theme: SceneTheme, previewWaveIndex?: number) {
     this.preferredTheme = theme
+    const seq = ++this.themeSwitchSeq
     const concrete = this.resolveThemeForWave(previewWaveIndex ?? this.waveIndex)
-    await this.arena.setTheme(concrete)
+    this.switchingTarget = `theme:${concrete}`
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.themeSwitchSeq) return
+    }
+    await this.arena.setTheme(this.resolveThemeForWave(previewWaveIndex ?? this.waveIndex))
+    if (this.disposed) return
+    if (seq === this.themeSwitchSeq && this.switchingTarget === `theme:${concrete}`) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
@@ -335,9 +380,19 @@ export class UltramanGameEngine {
     return MONSTER_WAVES[waveIdx]?.defaultTheme ?? 'city'
   }
 
+  private kickoffIdleAssetPreload() {
+    const heroUrls = Object.values(HERO_PROFILES).map((p) => p.modelUrl)
+    const monsterUrls = MONSTER_WAVES.map((m) => m.modelUrl)
+    const arenaUrls = Object.values(ARENA_HQ_URLS)
+    enqueueIdlePreload([...heroUrls, ...monsterUrls, ...arenaUrls])
+    void this.audio.preload()
+  }
+
   public preloadBaseAssets(): Promise<void> {
     this.baseAssets ??= this.loadBaseAssets().catch((error) => {
       this.baseAssets = null
+      this.switchingTarget = null
+      this.emitHud()
       throw error
     })
     return this.baseAssets
@@ -345,13 +400,16 @@ export class UltramanGameEngine {
 
   private async loadBaseAssets() {
     this.loadingProgress = 15
+    this.switchingTarget = 'init'
     this.emitHud()
-    const spec = MONSTER_WAVES[this.waveIndex] ?? MONSTER_WAVES[0]!
+    const initialWave = this.waveIndex
+    const initialTheme = this.resolveThemeForWave(initialWave)
+    const spec = MONSTER_WAVES[initialWave] ?? MONSTER_WAVES[0]!
     this.audio.setHero(this.heroProfile.id)
     this.audio.setMonster(spec.id)
     await Promise.all([
       this.hero.load(this.loader, this.heroProfile),
-      this.arena.setTheme(this.resolveThemeForWave(this.waveIndex)),
+      this.arena.setTheme(initialTheme),
       this.kaiju.spawn(this.loader, spec),
     ])
     if (this.disposed) return
@@ -361,31 +419,59 @@ export class UltramanGameEngine {
       await this.hero.load(this.loader, preview)
       if (this.disposed) return
     } while (preview !== this.heroProfile)
-    this.hero.setStageBaseZ(11.8, true)
-    this.kaiju.setStageAnchor(-5.2, 11.8)
+
+    // 同步首屏加载期间用户点选的最新怪兽与场景，彻底告别“提前点击没反应”
+    const latestWave = this.waveIndex
+    const latestSpec = MONSTER_WAVES[latestWave] ?? MONSTER_WAVES[0]!
+    const latestTheme = this.resolveThemeForWave(latestWave)
+    if (latestWave !== initialWave) {
+      this.audio.setMonster(latestSpec.id)
+      await this.kaiju.spawn(this.loader, latestSpec)
+      if (this.disposed) return
+    }
+    if (latestTheme !== initialTheme) {
+      await this.arena.setTheme(latestTheme)
+      if (this.disposed) return
+    }
+
+    this.hero.setStageBaseZ(11.6, true)
+    const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
+    this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.enter('idle')
+    this.kaiju.root.visible = this.menuPreviewMode !== 'mocap-test'
     this.applyHeroForm()
     this.hero.triggerAction('pose-intro', 0.85)
     this.loadingProgress = 100
     this.assetsReady = true
+    if (this.switchingTarget === 'init') {
+      this.switchingTarget = null
+    }
+    this.kickoffIdleAssetPreload()
     this.emitHud()
   }
 
   public async setHero(heroId: HeroId): Promise<void> {
     const profile = HERO_PROFILES[heroId]
-    if (profile.id === this.heroProfile.id) return
+    if (profile.id === this.heroProfile.id && this.assetsReady) return
     this.heroProfile = profile
     this.heroFormIndex = 0
     this.audio.setHero(profile.id)
     this.applyHeroForm()
+    const seq = ++this.heroSwitchSeq
+    const tag = `hero:${profile.id}`
+    this.switchingTarget = tag
     this.emitHud()
-    if (this.phase !== 'menu' || !this.assetsReady) return
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.heroSwitchSeq || this.phase !== 'menu') return
+    }
+    if (this.phase !== 'menu') return
     this.menuOrbitFocus = 'hero'
     this.menuFocusTimer = 2.4
     this.loadingProgress = 40
     this.emitHud()
     await this.hero.load(this.loader, profile)
-    if (this.disposed || profile !== this.heroProfile || this.phase !== 'menu') return
+    if (this.disposed || seq !== this.heroSwitchSeq || profile !== this.heroProfile || this.phase !== 'menu') return
     this.hero.resetPose()
     this.hero.setStageBaseZ(11.6, true)
     this.applyHeroForm()
@@ -394,27 +480,42 @@ export class UltramanGameEngine {
     this.effects.spawnBurst(burstPos, profile.accentColor, 18, 18, 1.1)
     this.effects.spawnImpactRing(burstPos, profile.accentColor, 5.5)
     this.loadingProgress = 100
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
   public async previewWave(waveIdx: number) {
     const clamped = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
     this.waveIndex = clamped
-    if (this.phase !== 'menu' || !this.assetsReady) return
+    const spec = MONSTER_WAVES[clamped]!
+    const seq = ++this.waveSwitchSeq
+    const tag = `monster:${spec.id}`
+    this.switchingTarget = tag
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.waveSwitchSeq || this.phase !== 'menu') return
+    }
+    if (this.phase !== 'menu') return
     this.menuOrbitFocus = 'monster'
     this.menuFocusTimer = 2.6
-    const spec = MONSTER_WAVES[clamped]!
     this.audio.setMonster(spec.id)
     await Promise.all([
       this.arena.setTheme(this.resolveThemeForWave(clamped)),
       this.kaiju.spawn(this.loader, spec),
     ])
-    if (this.disposed || this.phase !== 'menu') return
+    if (this.disposed || seq !== this.waveSwitchSeq || this.phase !== 'menu') return
     // 依据怪兽真实外甲前沿计算安全预览站位，大体型邪神完整展示且零穿模
     const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
     this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.enter('idle')
+    this.kaiju.root.visible = this.menuPreviewMode !== 'mocap-test'
     this.audio.playRoar(spec.id)
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
@@ -3134,6 +3235,10 @@ export class UltramanGameEngine {
       battleStage: this.battleStage,
       controlMode: this.controlMode,
       loadingProgress: this.loadingProgress,
+      assetsReady: this.assetsReady,
+      switchingTarget: this.switchingTarget,
+      preloadLoaded: this.preloadLoaded,
+      preloadTotal: this.preloadTotal,
       calibrationProgress: this.calibrationProgress,
       distanceHint: this.gestureDistanceHint,
       activeGestureCue: this.gestureActiveCue,
@@ -3201,6 +3306,8 @@ export class UltramanGameEngine {
 
   public dispose() {
     this.disposed = true
+    this.unsubPreload?.()
+    this.unsubPreload = null
     cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
     this.audio.dispose()

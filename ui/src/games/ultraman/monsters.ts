@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KaijuEncounter, WINDUP_TIME } from './encounter'
@@ -245,7 +246,7 @@ export class KaijuController {
     this.uRimStrength.value = 0
     this.uHitFlash.value = 0
 
-    const gltf = await loader.loadAsync(spec.modelUrl)
+    const gltf = await loadGltfCached(loader, spec.modelUrl)
     const model = gltf.scene
     if (generation !== this.loadGeneration) {
       releaseModel(model)

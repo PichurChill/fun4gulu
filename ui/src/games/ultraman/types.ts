@@ -298,6 +298,13 @@ export interface BattleHudState {
   battleStage: BattleStage
   controlMode: ControlMode
   loadingProgress: number
+  /** 首屏默认舞台模型是否加载就绪 */
+  assetsReady: boolean
+  /** 正在异步加载/切换的资源标识（例如 init / hero:zero / monster:gatanothor / theme:volcano） */
+  switchingTarget: string | null
+  /** 后台空闲预热已缓存模型数与总数 */
+  preloadLoaded: number
+  preloadTotal: number
   calibrationProgress: number
   distanceHint: DistanceHint
   activeGestureCue: GestureActiveCue

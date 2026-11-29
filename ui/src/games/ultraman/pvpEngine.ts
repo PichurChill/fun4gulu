@@ -4,11 +4,12 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { enqueueIdlePreload, subscribeAssetPreload } from './assetCache'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
-import { ArenaManager } from './environment'
+import { ARENA_HQ_URLS, ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
 import type { HandLandmarksInput } from './gesture'
 import { HERO_PROFILES } from './heroes'
@@ -71,6 +72,10 @@ export interface PvpHudState {
   combatStyle: CombatStyle
   controlMode: ControlMode
   loadingProgress: number
+  assetsReady: boolean
+  switchingTarget: string | null
+  preloadLoaded: number
+  preloadTotal: number
   activeTheme: ConcreteSceneTheme
   portraitSplit: boolean
   round: number
@@ -201,6 +206,13 @@ export class UltramanSplitPvpEngine {
   private paused = false
   private baseAssets: Promise<void> | null = null
   private assetsReady = false
+  private switchingTarget: string | null = 'init'
+  private preloadLoaded = 0
+  private preloadTotal = 0
+  private unsubPreload: (() => void) | null = null
+  private heroSwitchSeq: [number, number] = [0, 0]
+  private coopPreviewSeq = 0
+  private themeSwitchSeq = 0
 
   private phase: PvpPhase = 'menu'
   private splitMode: SplitMatchMode = 'pvp'
@@ -368,6 +380,15 @@ export class UltramanSplitPvpEngine {
     this.resizeObserver.observe(container)
     this.handleResize()
 
+    this.unsubPreload = subscribeAssetPreload((snap) => {
+      if (this.disposed) return
+      if (this.preloadLoaded !== snap.loaded || this.preloadTotal !== snap.total) {
+        this.preloadLoaded = snap.loaded
+        this.preloadTotal = snap.total
+        this.emitHud()
+      }
+    })
+
     this.lastTimestamp = performance.now()
     this.loop(this.lastTimestamp)
   }
@@ -466,9 +487,19 @@ export class UltramanSplitPvpEngine {
     return Math.max(1, this.fullWidth * 0.5) / this.fullHeight
   }
 
+  private kickoffIdleAssetPreload() {
+    const heroUrls = Object.values(HERO_PROFILES).map((p) => p.modelUrl)
+    const monsterUrls = MONSTER_WAVES.map((m) => m.modelUrl)
+    const arenaUrls = Object.values(ARENA_HQ_URLS)
+    enqueueIdlePreload([...heroUrls, ...monsterUrls, ...arenaUrls])
+    void this.audio.preload()
+  }
+
   public preloadBaseAssets(): Promise<void> {
     this.baseAssets ??= this.loadBaseAssets().catch((err) => {
       this.baseAssets = null
+      this.switchingTarget = null
+      this.emitHud()
       throw err
     })
     return this.baseAssets
@@ -476,45 +507,91 @@ export class UltramanSplitPvpEngine {
 
   private async loadBaseAssets() {
     this.loadingProgress = 15
+    this.switchingTarget = 'init'
     this.emitHud()
+    const initTheme = this.activeTheme
     await Promise.all([
-      this.arena.setTheme(this.activeTheme),
+      this.arena.setTheme(initTheme),
       this.fighters[0].hero.load(this.loader, this.fighters[0].profile),
       this.fighters[1].hero.load(this.loader, this.fighters[1].profile),
     ])
     if (this.disposed) return
+    // 若用户在首屏加载期间切换了英雄或场景，立即补同步到最新选中态
+    for (const slot of [0, 1] as const) {
+      let desired = this.fighters[slot].profile
+      await this.fighters[slot].hero.load(this.loader, desired)
+      if (this.disposed) return
+      if (this.fighters[slot].profile !== desired) {
+        desired = this.fighters[slot].profile
+        await this.fighters[slot].hero.load(this.loader, desired)
+        if (this.disposed) return
+      }
+    }
+    if (this.activeTheme !== initTheme) {
+      await this.arena.setTheme(this.activeTheme)
+      if (this.disposed) return
+    }
+    this.applyFormationForSplitMode()
     this.applyFighterForm(0)
     this.applyFighterForm(1)
     this.fighters[0].hero.triggerAction('pose-intro', 0.85)
     this.fighters[1].hero.triggerAction('pose-intro', 0.85)
     this.loadingProgress = 100
     this.assetsReady = true
+    if (this.switchingTarget === 'init') {
+      this.switchingTarget = null
+    }
+    if (this.splitMode === 'coop' && this.phase === 'menu') {
+      void this.previewCoopMonster(this.coopWaveIndex)
+    }
+    this.kickoffIdleAssetPreload()
     this.emitHud()
   }
 
   public async setHero(slot: PvpSlot, heroId: HeroId): Promise<void> {
     const f = this.fighters[slot]
     const profile = HERO_PROFILES[heroId]
-    if (f.profile.id === profile.id) return
+    if (f.profile.id === profile.id && this.assetsReady) return
     f.profile = profile
     f.formIndex = 0
     this.applyFighterForm(slot)
+    const seq = ++this.heroSwitchSeq[slot]
+    const tag = `hero:${slot}:${profile.id}`
+    this.switchingTarget = tag
     this.emitHud()
-    if (!this.assetsReady) return
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.heroSwitchSeq[slot]) return
+    }
     await f.hero.load(this.loader, profile)
-    if (this.disposed || f.profile !== profile) return
+    if (this.disposed || seq !== this.heroSwitchSeq[slot] || f.profile !== profile) return
     f.hero.resetPose()
     this.applyFighterForm(slot)
     f.hero.triggerAction('pose-intro', 0.85)
     const burstPos = f.hero.root.position.clone().add(new THREE.Vector3(0, 9.2, 0))
     f.effects.spawnBurst(burstPos, profile.accentColor, 18, 18, 1.1)
     f.effects.spawnImpactRing(burstPos, profile.accentColor, 5.2)
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
   public async setSceneTheme(theme: ConcreteSceneTheme): Promise<void> {
     this.activeTheme = theme
+    const seq = ++this.themeSwitchSeq
+    const tag = `theme:${theme}`
+    this.switchingTarget = tag
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.themeSwitchSeq) return
+    }
     await this.arena.setTheme(theme)
+    if (this.disposed) return
+    if (seq === this.themeSwitchSeq && this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
@@ -563,10 +640,11 @@ export class UltramanSplitPvpEngine {
     const spec = MONSTER_WAVES[clamped]!
     this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
     this.coopMonsterHp = this.coopMonsterMaxHp
-    if (this.splitMode === 'coop' && this.phase === 'menu' && this.assetsReady) {
+    if (this.splitMode === 'coop' && this.phase === 'menu') {
       await this.previewCoopMonster(clamped)
+    } else {
+      this.emitHud()
     }
-    this.emitHud()
   }
 
   private applyFormationForSplitMode() {
@@ -590,13 +668,22 @@ export class UltramanSplitPvpEngine {
   }
 
   private async previewCoopMonster(waveIdx: number): Promise<void> {
-    if (!this.assetsReady) return
     const spec = MONSTER_WAVES[THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)]!
+    const seq = ++this.coopPreviewSeq
+    const tag = `monster:${spec.id}`
+    this.switchingTarget = tag
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.coopPreviewSeq || this.splitMode !== 'coop' || this.phase !== 'menu') {
+        return
+      }
+    }
     this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
     this.coopMonsterHp = this.coopMonsterMaxHp
     this.audio.setMonster(spec.id)
     await this.kaiju.spawn(this.loader, spec)
-    if (this.disposed || this.splitMode !== 'coop') {
+    if (this.disposed || seq !== this.coopPreviewSeq || this.splitMode !== 'coop') {
       this.kaiju.root.visible = false
       return
     }
@@ -608,6 +695,9 @@ export class UltramanSplitPvpEngine {
     this.fighters[0].hero.setMinSafeWorldZ(this.kaiju.getFrontSurfaceZ() + 2.55)
     this.fighters[1].hero.setMinSafeWorldZ(this.kaiju.getFrontSurfaceZ() + 2.55)
     this.audio.playRoar(spec.id)
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
     this.emitHud()
   }
 
@@ -2649,6 +2739,10 @@ export class UltramanSplitPvpEngine {
       combatStyle: this.combatStyle,
       controlMode: this.controlMode,
       loadingProgress: this.loadingProgress,
+      assetsReady: this.assetsReady,
+      switchingTarget: this.switchingTarget,
+      preloadLoaded: this.preloadLoaded,
+      preloadTotal: this.preloadTotal,
       activeTheme: this.arena.getTheme(),
       portraitSplit: this.portraitSplit,
       round: this.round,
@@ -2680,6 +2774,8 @@ export class UltramanSplitPvpEngine {
 
   public dispose() {
     this.disposed = true
+    this.unsubPreload?.()
+    this.unsubPreload = null
     cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
     this.audio.dispose()

@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GroundedSkybox } from 'three/examples/jsm/objects/GroundedSkybox.js'
+import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import type { ConcreteSceneTheme } from './types'
 
 const ASSETS = '/models/ultraman/landscape'
-const ARENA_HQ_URLS = {
+export const ARENA_HQ_URLS = {
   towerGlass: '/models/ultraman/city_hq/tower_glass_hq.glb',
   towerNeon: '/models/ultraman/city_hq/tower_cyber_neon.glb',
   buildingRuined: '/models/ultraman/city_hq/building_ruined_hq.glb',
@@ -321,7 +322,7 @@ export class ArenaManager {
       assetKeys.map(async (key) => {
         const cached = this.glbTemplateCache.get(key)
         if (cached) return { key, scene: cached, fromCache: true }
-        const scene = (await this.gltfLoader.loadAsync(ARENA_HQ_URLS[key])).scene
+        const scene = (await loadGltfCached(this.gltfLoader, ARENA_HQ_URLS[key])).scene
         return { key, scene, fromCache: false }
       }),
     )

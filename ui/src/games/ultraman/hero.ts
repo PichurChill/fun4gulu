@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { FingerChain, HeroFormSpec, HeroProfile, SuitRemapMode } from './heroes'
@@ -407,7 +408,7 @@ export class HeroController {
   public async load(loader: GLTFLoader, profile: HeroProfile): Promise<void> {
     const gen = ++this.loadGen
     if (this.profile?.id === profile.id && this.model) return
-    const gltf = await loader.loadAsync(profile.modelUrl)
+    const gltf = await loadGltfCached(loader, profile.modelUrl)
     if (gen !== this.loadGen) {
       releaseModel(gltf.scene)
       return

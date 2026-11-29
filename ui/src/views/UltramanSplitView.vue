@@ -42,7 +42,9 @@ const slots: readonly PvpSlot[] = [0, 1]
 const foreground = ref(!document.hidden)
 const muted = ref(false)
 const showSkeleton = ref(true)
+const showKeyGuide = ref(false)
 const startingCamera = ref(false)
+const startingMatch = ref(false)
 const cameraError = ref('')
 const tracked = ref<[boolean, boolean]>([false, false])
 const forcePairBypass = ref(false)
@@ -92,6 +94,10 @@ const hud = reactive<PvpHudState>({
   combatStyle: 'full',
   controlMode: 'camera',
   loadingProgress: 0,
+  assetsReady: false,
+  switchingTarget: 'init',
+  preloadLoaded: 0,
+  preloadTotal: 0,
   activeTheme: 'city',
   portraitSplit: false,
   round: 1,
@@ -138,6 +144,29 @@ const isBattleStage = computed(
     hud.phase === 'fighting' ||
     hud.phase === 'round-ko',
 )
+const preloadAllDone = computed(
+  () => hud.preloadTotal > 0 && hud.preloadLoaded >= hud.preloadTotal,
+)
+const stageLoadingText = computed(() => {
+  if (!hud.assetsReady || hud.switchingTarget === 'init') {
+    return msg('stageInitializing')
+  }
+  const tag = hud.switchingTarget
+  if (!tag) return ''
+  if (tag.startsWith('hero:')) {
+    const id = tag.split(':')[2] ?? ''
+    return msg('switchingAsset', { name: msg('heroNames.' + id) })
+  }
+  if (tag.startsWith('monster:')) {
+    const id = tag.slice(8)
+    return msg('switchingAsset', { name: msg('monsters.' + id) })
+  }
+  if (tag.startsWith('theme:')) {
+    const th = tag.slice(6)
+    return msg('switchingAsset', { name: msg('arenas.' + th) })
+  }
+  return ''
+})
 const pairReady = computed(
   () =>
     mode.value !== 'camera' ||
@@ -274,7 +303,7 @@ function previewForm(slot: PvpSlot) {
 }
 
 async function handleStartDuel(overrideMode?: ControlMode) {
-  if (!engine || startingCamera.value) return
+  if (!engine || startingCamera.value || startingMatch.value) return
   if (overrideMode) {
     mode.value = overrideMode
     engine.setControlMode(overrideMode)
@@ -297,13 +326,18 @@ async function handleStartDuel(overrideMode?: ControlMode) {
     startingCamera.value = false
   }
 
-  await engine.startMatch(
-    mode.value,
-    selectedTheme.value,
-    splitMode.value,
-    combatStyle.value,
-    coopWave.value,
-  )
+  startingMatch.value = true
+  try {
+    await engine.startMatch(
+      mode.value,
+      selectedTheme.value,
+      splitMode.value,
+      combatStyle.value,
+      coopWave.value,
+    )
+  } finally {
+    startingMatch.value = false
+  }
 }
 
 function handleExitToMenu() {
@@ -446,7 +480,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="pvp-split-cockpit" :class="{ portrait: hud.portraitSplit }">
-    <!-- 顶部防卫队双人对决导航栏 -->
+    <!-- 顶部防卫队双人对决导航栏（菜单态正中嵌入清晰的玩法模式双切大 Tab） -->
     <header class="pvp-topbar">
       <div class="bar-left">
         <RouterLink to="/ultraman" class="tac-btn" @click="handleExitToMenu">
@@ -454,7 +488,42 @@ onBeforeUnmount(() => {
         </RouterLink>
         <span class="bar-title">GUTS // {{ msg('split') }}</span>
       </div>
+
+      <div v-if="hud.phase === 'menu'" class="bar-center-tabs">
+        <button
+          type="button"
+          class="top-mode-tab"
+          :class="{ active: splitMode === 'pvp' }"
+          @click="selectSplitMode('pvp')"
+        >
+          {{ msg('splitModePvp') }}
+        </button>
+        <button
+          type="button"
+          class="top-mode-tab coop"
+          :class="{ active: splitMode === 'coop' }"
+          @click="selectSplitMode('coop')"
+        >
+          {{ msg('splitModeCoop') }}
+        </button>
+      </div>
+
       <div class="bar-right">
+        <div
+          v-if="hud.phase === 'menu' && hud.preloadTotal > 0"
+          class="preload-pill"
+          :class="{ done: preloadAllDone }"
+        >
+          <span v-if="!preloadAllDone" class="split-spinner" />
+          <span v-else class="split-ready-dot" />
+          <span>
+            {{
+              preloadAllDone
+                ? msg('assetAllReady')
+                : msg('assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal })
+            }}
+          </span>
+        </div>
         <UltraSoundtrack inline :playing="isBattleStage && pairReady" :muted="muted" />
         <button type="button" class="tac-btn" @click="toggleMute">
           {{ msg(muted ? 'mute' : 'unmute') }}
@@ -518,14 +587,15 @@ onBeforeUnmount(() => {
               :key="'p1-' + id"
               type="button"
               class="fighter-card"
-              :class="[id, { active: heroes[0] === id }]"
+              :class="[id, { active: heroes[0] === id, loading: hud.switchingTarget === 'hero:0:' + id }]"
               @click="selectHero(0, id)"
             >
               <div class="card-edge" />
               <div class="card-info">
                 <div class="card-top">
                   <strong>{{ msg('heroNames.' + id) }}</strong>
-                  <span>{{ id.toUpperCase() }}</span>
+                  <span v-if="hud.switchingTarget === 'hero:0:' + id" class="split-spinner" />
+                  <span v-else>{{ id.toUpperCase() }}</span>
                 </div>
                 <small>{{ msg('heroRoles.' + id) }}</small>
               </div>
@@ -541,102 +611,111 @@ onBeforeUnmount(() => {
           </div>
         </aside>
 
-        <!-- 中央下沉控制台（不挡上方双雄对峙/合战画面） -->
+        <!-- 中央下沉紧凑战术启动条（大幅压低高度，留出中央 70%+ 空间完整展示 3D 双雄/巨兽） -->
         <section class="center-console">
-          <div class="vs-crest">
-            <template v-if="splitMode === 'coop'">P1 + P2 <span>VS</span> KAIJU</template>
-            <template v-else>P1 <span>VS</span> P2</template>
-          </div>
-          <p class="pvp-sub">
-            {{ splitMode === 'coop' ? msg('splitCoopHelp') : msg('splitHelp') }}
-          </p>
-
-          <!-- 玩法切换（双人对决 / 双人打怪兽）与战斗规则切换（全招式 / 纯格斗） -->
-          <div class="mode-switch-row">
-            <button
-              type="button"
-              class="mode-pill"
-              :class="{ active: splitMode === 'pvp' }"
-              @click="selectSplitMode('pvp')"
-            >
-              {{ msg('splitModePvp') }}
-            </button>
-            <button
-              type="button"
-              class="mode-pill coop-pill"
-              :class="{ active: splitMode === 'coop' }"
-              @click="selectSplitMode('coop')"
-            >
-              {{ msg('splitModeCoop') }}
-            </button>
-            <span class="pill-divider" aria-hidden="true" />
-            <button
-              type="button"
-              class="mode-pill"
-              :class="{ active: combatStyle === 'full' }"
-              @click="selectCombatStyle('full')"
-            >
-              {{ msg('combatFull') }}
-            </button>
-            <button
-              type="button"
-              class="mode-pill melee-pill"
-              :class="{ active: combatStyle === 'melee-only' }"
-              @click="selectCombatStyle('melee-only')"
-            >
-              {{ msg('combatMeleeOnly') }}
-            </button>
+          <div v-if="stageLoadingText" class="split-loading-pill" role="status" aria-live="polite">
+            <span class="split-spinner bright" />
+            <span>{{ stageLoadingText }}</span>
           </div>
 
-          <!-- 双人打怪兽模式：5 关巨兽快速选择 -->
+          <div class="console-head">
+            <div class="vs-crest">
+              <template v-if="splitMode === 'coop'">P1 + P2 <span>VS</span> KAIJU</template>
+              <template v-else>P1 <span>VS</span> P2</template>
+            </div>
+            <p class="pvp-sub">
+              {{ splitMode === 'coop' ? msg('splitCoopHelp') : msg('splitHelp') }}
+            </p>
+          </div>
+
+          <!-- 双人打怪兽模式：单行紧凑 5 关巨兽快速选择 -->
           <div v-if="splitMode === 'coop'" class="arena-bar coop-wave-bar">
             <button
               v-for="(m, idx) in MONSTER_WAVES"
               :key="m.id"
               type="button"
               class="arena-chip"
-              :class="{ active: coopWave === idx }"
+              :class="{ active: coopWave === idx, loading: hud.switchingTarget === 'monster:' + m.id }"
               @click="selectCoopWave(idx)"
             >
-              0{{ idx + 1 }} {{ msg('monsters.' + m.id) }}
+              <span v-if="hud.switchingTarget === 'monster:' + m.id" class="split-spinner" />
+              <span>0{{ idx + 1 }} {{ msg('monsters.' + m.id) }}</span>
             </button>
           </div>
 
-          <!-- 战场选择 -->
-          <div class="arena-bar">
-            <button
-              v-for="th in ARENA_THEMES"
-              :key="th"
-              type="button"
-              class="arena-chip"
-              :class="{ active: selectedTheme === th }"
-              @click="selectArena(th)"
-            >
-              {{ msg('arenas.' + th) }}
-            </button>
+          <!-- 清晰分组配置行：战斗规则 | 战场 | 操控方式 -->
+          <div class="console-config-strip">
+            <div class="config-group">
+              <span class="config-label">{{ msg('combatStyleLabel') }}</span>
+              <div class="config-pills">
+                <button
+                  type="button"
+                  class="mode-pill compact"
+                  :class="{ active: combatStyle === 'full' }"
+                  @click="selectCombatStyle('full')"
+                >
+                  {{ msg('combatFull') }}
+                </button>
+                <button
+                  type="button"
+                  class="mode-pill compact melee-pill"
+                  :class="{ active: combatStyle === 'melee-only' }"
+                  @click="selectCombatStyle('melee-only')"
+                >
+                  {{ msg('combatMeleeOnly') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="config-group">
+              <span class="config-label">{{ msg('selectArena') }}</span>
+              <div class="config-pills">
+                <button
+                  v-for="th in ARENA_THEMES"
+                  :key="th"
+                  type="button"
+                  class="arena-chip compact"
+                  :class="{ active: selectedTheme === th }"
+                  @click="selectArena(th)"
+                >
+                  {{ msg('arenas.' + th) }}
+                </button>
+              </div>
+            </div>
+
+            <div class="config-group">
+              <span class="config-label">{{ msg('controlMethodLabel') }}</span>
+              <div class="config-pills">
+                <button
+                  type="button"
+                  class="mode-pill compact"
+                  :class="{ active: mode === 'camera' }"
+                  @click="selectMode('camera')"
+                >
+                  {{ msg('cameraMode') }}
+                </button>
+                <button
+                  type="button"
+                  class="mode-pill compact"
+                  :class="{ active: mode === 'keyboard' }"
+                  @click="selectMode('keyboard')"
+                >
+                  {{ msg('splitKeyboard') }}
+                </button>
+                <button
+                  v-if="mode === 'keyboard'"
+                  type="button"
+                  class="keys-toggle-btn"
+                  :class="{ open: showKeyGuide }"
+                  @click="showKeyGuide = !showKeyGuide"
+                >
+                  {{ msg('keysToggle') }} {{ showKeyGuide ? '▲' : '▼' }}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <!-- 控制方式切换 -->
-          <div class="mode-switch-row">
-            <button
-              type="button"
-              class="mode-pill"
-              :class="{ active: mode === 'camera' }"
-              @click="selectMode('camera')"
-            >
-              {{ msg('cameraMode') }}
-            </button>
-            <button
-              type="button"
-              class="mode-pill"
-              :class="{ active: mode === 'keyboard' }"
-              @click="selectMode('keyboard')"
-            >
-              {{ msg('splitKeyboard') }}
-            </button>
-          </div>
-
-          <pre v-if="mode === 'keyboard'" class="keys-card">{{
+          <pre v-if="mode === 'keyboard' && showKeyGuide" class="keys-card">{{
             combatStyle === 'melee-only' ? msg('splitKeysMelee') : msg('splitKeys')
           }}</pre>
 
@@ -650,16 +729,20 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="duel-start-cta"
-            :disabled="startingCamera"
+            :class="{ coop: splitMode === 'coop' }"
+            :disabled="startingCamera || startingMatch"
             @click="handleStartDuel()"
           >
-            {{
-              startingCamera
-                ? msg('loadingModel')
-                : splitMode === 'coop'
-                  ? msg('coopStartMatch')
-                  : msg('pvpStartMatch')
-            }}
+            <span v-if="startingCamera || startingMatch" class="split-spinner dark" />
+            <span>
+              {{
+                startingCamera || startingMatch
+                  ? msg('loadingModel')
+                  : splitMode === 'coop'
+                    ? msg('coopStartMatch')
+                    : msg('pvpStartMatch')
+              }}
+            </span>
           </button>
         </section>
 
@@ -672,14 +755,15 @@ onBeforeUnmount(() => {
               :key="'p2-' + id"
               type="button"
               class="fighter-card p2"
-              :class="[id, { active: heroes[1] === id }]"
+              :class="[id, { active: heroes[1] === id, loading: hud.switchingTarget === 'hero:1:' + id }]"
               @click="selectHero(1, id)"
             >
               <div class="card-edge" />
               <div class="card-info">
                 <div class="card-top">
                   <strong>{{ msg('heroNames.' + id) }}</strong>
-                  <span>{{ id.toUpperCase() }}</span>
+                  <span v-if="hud.switchingTarget === 'hero:1:' + id" class="split-spinner" />
+                  <span v-else>{{ id.toUpperCase() }}</span>
                 </div>
                 <small>{{ msg('heroRoles.' + id) }}</small>
               </div>
@@ -1420,16 +1504,16 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 中央底部控制台 */
+/* 中央底部紧凑战术启动条（清晰三段分组，彻底告别杂乱超高挡人物） */
 .center-console {
   pointer-events: auto;
   justify-self: center;
-  width: min(520px, 100%);
-  padding: 12px 18px 14px;
-  background: rgba(7, 16, 30, 0.86);
+  width: min(640px, 100%);
+  padding: 10px 16px 12px;
+  background: rgba(7, 16, 30, 0.8);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(56, 232, 255, 0.4);
-  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%, 0 14px);
+  border: 1px solid rgba(56, 232, 255, 0.38);
+  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%, 0 12px);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -1437,24 +1521,186 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
+.console-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
 .vs-crest {
-  font-size: 20px;
+  font-size: 17px;
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 3px;
+  letter-spacing: 2.4px;
   color: #38e8ff;
 }
 
 .vs-crest span {
   color: #facc15;
-  font-size: 24px;
-  margin: 0 6px;
+  font-size: 20px;
+  margin: 0 5px;
 }
 
 .pvp-sub {
   margin: 0;
   font-size: 11px;
   color: #cbd5e1;
+  max-width: 520px;
+}
+
+.console-config-strip {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  padding: 6px 8px;
+  background: rgba(5, 11, 22, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.config-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.config-label {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.config-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.arena-chip.compact,
+.mode-pill.compact {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.keys-toggle-btn {
+  padding: 4px 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px dashed rgba(148, 163, 184, 0.45);
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.keys-toggle-btn.open {
+  border-color: #38e8ff;
+  color: #7dd3fc;
+}
+
+.bar-center-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.top-mode-tab {
+  padding: 5px 16px;
+  background: rgba(15, 28, 48, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.top-mode-tab.active {
+  background: linear-gradient(95deg, #38e8ff, #60a5fa);
+  border-color: #38e8ff;
+  color: #050d1a;
+}
+.top-mode-tab.coop.active {
+  background: linear-gradient(95deg, #22c55e, #38e8ff);
+  border-color: #4ade80;
+  color: #050d1a;
+}
+
+.preload-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(10, 22, 40, 0.86);
+  border: 1px solid rgba(56, 232, 255, 0.35);
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 800;
+}
+.preload-pill.done {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+.split-ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+}
+.split-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 232, 255, 0.28);
+  border-top-color: #38e8ff;
+  animation: splitSpin 0.72s linear infinite;
+  flex-shrink: 0;
+}
+.split-spinner.bright {
+  border-color: rgba(254, 240, 138, 0.3);
+  border-top-color: #fde047;
+}
+.split-spinner.dark {
+  border-color: rgba(5, 13, 26, 0.25);
+  border-top-color: #050d1a;
+}
+@keyframes splitSpin {
+  to { transform: rotate(360deg); }
+}
+
+.split-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: rgba(6, 16, 32, 0.85);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 99px;
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 800;
+}
+.fighter-card.loading,
+.arena-chip.loading {
+  border-color: #facc15 !important;
+}
+.arena-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.duel-start-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.duel-start-cta.coop {
+  background: linear-gradient(95deg, #22c55e 0%, #38e8ff 50%, #facc15 100%);
 }
 
 .arena-bar,
