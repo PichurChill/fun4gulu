@@ -15,7 +15,9 @@ import type {
   FloatingDamageEvent,
   GameMode,
   HeroId,
+  MenuStagePreset,
   SceneTheme,
+  SplitMatchMode,
 } from '@/games/ultraman/types'
 
 const router = useRouter()
@@ -26,11 +28,19 @@ const stageRef = ref<HTMLElement | null>(null)
 const videoRef = ref<HTMLVideoElement | null>(null)
 const poseCanvasRef = ref<HTMLCanvasElement | null>(null)
 
-// ---- 交互与配置状态 ----
+// ---- 主机分步菜单与配置状态 ----
+type ConsoleMenuStep = 'mode' | 'hero' | 'stage'
+type MainEntryId = 'kaiju' | 'versus' | 'dojo' | 'mocap'
+
+const menuStep = ref<ConsoleMenuStep>('mode')
+const focusedMainEntry = ref<MainEntryId>('kaiju')
+const playerCount = ref<1 | 2>(1)
+const selectedSplitMode = ref<SplitMatchMode>('pvp')
 const selectedMode = ref<ControlMode>('camera')
 const selectedGameMode = ref<GameMode>('story')
 const selectedCombatStyle = ref<CombatStyle>('full')
 const selectedHero = ref<HeroId>('tiga')
+const selectedHero2 = ref<HeroId>('zero')
 const selectedWave = ref(0)
 const selectedTheme = ref<SceneTheme>('auto')
 const pendingGameMode = ref<GameMode>('story')
@@ -72,7 +82,12 @@ const hud = reactive<BattleHudState>({
   activeGestureCue: 'none',
   heroId: 'tiga',
   heroForm: 'multi',
+  heroFormIndex: 0,
   hasForms: true,
+  previewHero2Id: 'zero',
+  previewHero2Form: 'base',
+  previewHero2FormIndex: 0,
+  previewHero2HasForms: false,
   waveIndex: 0,
   totalWaves: MONSTER_WAVES.length,
   activeTheme: 'city',
@@ -196,6 +211,12 @@ const stageLoadingText = computed(() => {
       name: t(`message.ultramanView.heroNames.${id}`),
     })
   }
+  if (tag.startsWith('hero2:')) {
+    const id = tag.slice(6)
+    return t('message.ultramanView.switchingAsset', {
+      name: t(`message.ultramanView.heroNames.${id}`),
+    })
+  }
   if (tag.startsWith('monster:')) {
     const id = tag.slice(8)
     return t('message.ultramanView.switchingAsset', {
@@ -219,6 +240,11 @@ const primaryStartLabel = computed(() => {
   if (startingCamera.value || startingBattle.value) {
     return t('message.ultramanView.loadingModel')
   }
+  if (playerCount.value === 2) {
+    return selectedSplitMode.value === 'coop'
+      ? t('message.ultramanView.coopStartMatch')
+      : t('message.ultramanView.pvpStartMatch')
+  }
   if (selectedGameMode.value === 'mocap-test') {
     return t('message.ultramanView.startMocapBtn')
   }
@@ -227,6 +253,25 @@ const primaryStartLabel = computed(() => {
   }
   return t('message.ultramanView.startButton')
 })
+
+const activeModeBadgeText = computed(() => {
+  if (playerCount.value === 2) {
+    return selectedSplitMode.value === 'coop'
+      ? t('message.ultramanView.consoleMenu.twoPlayerCoop')
+      : t('message.ultramanView.consoleMenu.versusTitle')
+  }
+  if (selectedGameMode.value === 'mocap-test') {
+    return t('message.ultramanView.consoleMenu.mocapTitle')
+  }
+  if (selectedGameMode.value === 'practice') {
+    return t('message.ultramanView.consoleMenu.dojoTitle')
+  }
+  return t('message.ultramanView.consoleMenu.onePlayer')
+})
+
+const stageArenaChoices = computed<SceneTheme[]>(() =>
+  playerCount.value === 2 ? CONCRETE_THEMES : SCENE_THEMES,
+)
 
 const camFrameMode = computed(() => {
   if (selectedMode.value !== 'camera') return 'hidden'
@@ -545,18 +590,145 @@ function selectHero(id: HeroId) {
   void engine?.setHero(id)
 }
 
+function selectHero2(id: HeroId) {
+  if (selectedHero2.value === id) return
+  selectedHero2.value = id
+  engine?.audio.unlock()
+  void engine?.setPreviewHero2(id)
+}
+
+function handlePreviewForm2() {
+  engine?.audio.unlock()
+  engine?.previewNextForm2()
+}
+
+function resolveStagePreset(): MenuStagePreset {
+  if (menuStep.value === 'mode') {
+    if (focusedMainEntry.value === 'versus') return 'stage-2p-pvp'
+    if (focusedMainEntry.value === 'mocap') return 'mocap-1p'
+    return 'home'
+  }
+  if (menuStep.value === 'hero') {
+    if (playerCount.value === 2) {
+      return selectedSplitMode.value === 'coop' ? 'hero-2p-coop' : 'hero-2p-pvp'
+    }
+    return selectedGameMode.value === 'mocap-test' ? 'mocap-1p' : 'hero-1p'
+  }
+  // stage 步骤
+  if (playerCount.value === 2) {
+    return selectedSplitMode.value === 'coop' ? 'stage-2p-coop' : 'stage-2p-pvp'
+  }
+  return selectedGameMode.value === 'mocap-test' ? 'mocap-1p' : 'stage-1p'
+}
+
+function syncMenuStagePreset() {
+  void engine?.setMenuStagePreset(resolveStagePreset())
+}
+
+function focusMainEntry(entry: MainEntryId) {
+  if (focusedMainEntry.value === entry) return
+  focusedMainEntry.value = entry
+  syncMenuStagePreset()
+}
+
+function enterKaijuBranch(players: 1 | 2) {
+  engine?.audio.unlock()
+  focusedMainEntry.value = 'kaiju'
+  playerCount.value = players
+  if (players === 2) {
+    selectedSplitMode.value = 'coop'
+    if (selectedTheme.value === 'auto') selectedTheme.value = 'city'
+  } else {
+    selectedGameMode.value = 'story'
+    engine?.setMenuPreviewMode('story')
+  }
+  menuStep.value = 'hero'
+  syncMenuStagePreset()
+}
+
+function enterMainEntry(entry: MainEntryId) {
+  engine?.audio.unlock()
+  focusedMainEntry.value = entry
+  if (entry === 'kaiju') {
+    // 怪兽讨伐默认聚焦在 1P / 2P 二选一子卡，再次点直接默认进 1P
+    enterKaijuBranch(1)
+    return
+  }
+  if (entry === 'versus') {
+    playerCount.value = 2
+    selectedSplitMode.value = 'pvp'
+    if (selectedTheme.value === 'auto') selectedTheme.value = 'city'
+  } else if (entry === 'dojo') {
+    playerCount.value = 1
+    selectedGameMode.value = 'practice'
+    engine?.setMenuPreviewMode('practice')
+  } else {
+    playerCount.value = 1
+    selectedGameMode.value = 'mocap-test'
+    selectedMode.value = 'camera'
+    engine?.setControlMode('camera')
+    engine?.setMenuPreviewMode('mocap-test')
+  }
+  menuStep.value = 'hero'
+  syncMenuStagePreset()
+}
+
+function goMenuStep(step: ConsoleMenuStep) {
+  if (step === 'stage' && playerCount.value === 1 && selectedGameMode.value === 'mocap-test') {
+    void handleConsoleLaunch()
+    return
+  }
+  cameraError.value = null
+  showGuide.value = false
+  menuStep.value = step
+  syncMenuStagePreset()
+}
+
+function goPrevMenuStep() {
+  cameraError.value = null
+  showGuide.value = false
+  if (menuStep.value === 'stage') {
+    menuStep.value = 'hero'
+  } else if (menuStep.value === 'hero') {
+    menuStep.value = 'mode'
+  } else {
+    handleGoHome()
+    return
+  }
+  syncMenuStagePreset()
+}
+
+async function handleConsoleLaunch(overrideMode?: ControlMode) {
+  if (overrideMode) {
+    selectedMode.value = overrideMode
+    engine?.setControlMode(overrideMode)
+  }
+  if (playerCount.value === 2) {
+    const concreteTheme: ConcreteSceneTheme =
+      selectedTheme.value === 'auto' ? 'city' : selectedTheme.value
+    await router.push({
+      path: '/ultraman/split',
+      query: {
+        autostart: '1',
+        splitMode: selectedSplitMode.value,
+        p1: selectedHero.value,
+        p2: selectedHero2.value,
+        f1: String(hud.heroFormIndex),
+        f2: String(hud.previewHero2FormIndex),
+        combatStyle: selectedCombatStyle.value,
+        theme: concreteTheme,
+        wave: String(selectedWave.value),
+        control: selectedMode.value,
+      },
+    })
+    return
+  }
+  await handleStartBattle(overrideMode, selectedGameMode.value)
+}
+
 function selectControlMode(mode: ControlMode) {
   selectedMode.value = mode
   engine?.setControlMode(mode)
-}
-
-function selectGameMode(mode: GameMode) {
-  selectedGameMode.value = mode
-  if (mode === 'mocap-test') {
-    selectedMode.value = 'camera'
-    engine?.setControlMode('camera')
-  }
-  engine?.setMenuPreviewMode(mode)
 }
 
 function selectCombatStyle(style: CombatStyle) {
@@ -703,6 +875,31 @@ function updateManualLeanFromKeys() {
 
 function onKeyDown(e: KeyboardEvent) {
   if (!engine) return
+  // 主机风格菜单键盘导航（上下方向键切模式 / Enter 确认 / Esc 返回上一步）
+  if (hud.phase === 'menu') {
+    if (e.code === 'Escape') {
+      if (menuStep.value !== 'mode') {
+        e.preventDefault()
+        goPrevMenuStep()
+      }
+      return
+    }
+    if (menuStep.value === 'mode') {
+      const order: MainEntryId[] = ['kaiju', 'versus', 'dojo', 'mocap']
+      const idx = order.indexOf(focusedMainEntry.value)
+      if (e.code === 'ArrowDown') {
+        e.preventDefault()
+        focusMainEntry(order[(idx + 1) % order.length]!)
+      } else if (e.code === 'ArrowUp') {
+        e.preventDefault()
+        focusMainEntry(order[(idx - 1 + order.length) % order.length]!)
+      } else if (e.code === 'Enter') {
+        e.preventDefault()
+        enterMainEntry(focusedMainEntry.value)
+      }
+    }
+    return
+  }
   if (hud.phase === 'calibrating') {
     if (['Space', 'Enter'].includes(e.code)) {
       e.preventDefault()
@@ -1052,18 +1249,37 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- ================= 机库整备主界面（清晰三层决策流 · 舞台 C 位优先 · 零无反馈等待） ================= -->
-    <div v-if="hud.phase === 'menu'" class="hangar-shell">
-      <header class="hangar-topbar">
+    <!-- ================= 主机游戏级分步大厅（Step 1 主菜单 -> Step 2 单/双人3D选角 -> Step 3 战场与出击） ================= -->
+    <div v-if="hud.phase === 'menu'" class="console-shell" :class="'step-' + menuStep">
+      <!-- 顶部航电条：左返回 + 中央主机步骤面包屑 + 右预热与音效 -->
+      <header class="console-topbar">
         <div class="topbar-left">
-          <button type="button" class="tac-btn" @click="handleGoHome">
-            ‹ {{ t('message.ultramanView.back') }}
+          <button type="button" class="tac-btn" @click="goPrevMenuStep">
+            ‹ {{ menuStep === 'mode' ? t('message.ultramanView.back') : t('message.ultramanView.consoleMenu.prevStep') }}
           </button>
-          <div class="title-cluster">
-            <span class="tpc-tag">GUTS // ULTRA MOTION SYSTEM</span>
-            <h1 class="hangar-title">{{ t('message.ultramanView.title') }}</h1>
+          <div v-if="menuStep !== 'mode'" class="console-steps-bar">
+            <button type="button" class="step-crumb done" @click="goMenuStep('mode')">
+              <b>01</b> {{ t('message.ultramanView.consoleMenu.stepMode') }}
+            </button>
+            <span class="step-sep">›</span>
+            <button
+              type="button"
+              class="step-crumb"
+              :class="{ active: menuStep === 'hero', done: menuStep === 'stage' }"
+              @click="goMenuStep('hero')"
+            >
+              <b>02</b> {{ t('message.ultramanView.consoleMenu.stepHero') }}
+            </button>
+            <template v-if="!(playerCount === 1 && selectedGameMode === 'mocap-test')">
+              <span class="step-sep">›</span>
+              <span class="step-crumb" :class="{ active: menuStep === 'stage' }">
+                <b>03</b> {{ t('message.ultramanView.consoleMenu.stepStage') }}
+              </span>
+            </template>
+            <span class="active-mode-chip">{{ activeModeBadgeText }}</span>
           </div>
         </div>
+
         <div class="topbar-right">
           <div
             v-if="hud.preloadTotal > 0"
@@ -1083,12 +1299,6 @@ onUnmounted(() => {
               }}
             </span>
           </div>
-          <button type="button" class="tac-btn accent icon-btn" @click="router.push('/ultraman/split')">
-            <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M9.5 17.5L21 6V3h-3L6.5 14.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <span>{{ t('message.ultramanView.split') }}</span>
-          </button>
           <UltraSoundtrack inline :playing="false" :muted="muted" />
           <button type="button" class="tac-btn" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
@@ -1096,94 +1306,145 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <div class="hangar-body">
-        <!-- 左翼：01 选择光之战士 + 02 操控方式 & 招式图鉴（与右翼视觉高度均衡） -->
-        <aside class="hangar-wing left-wing">
-          <div class="deck-block">
-            <div class="wing-header">
-              <span class="wing-index">01</span>
-              <span>{{ t('message.ultramanView.selectHero') }}</span>
-            </div>
-            <div class="hero-roster">
+      <!-- 舞台轻量加载提示（首屏加载或切换角色/怪兽/场景时贴近顶中出现，绝不遮挡人物） -->
+      <div v-if="stageLoadingText" class="console-loading-toast" role="status" aria-live="polite">
+        <span class="mini-spinner bright" />
+        <span>{{ stageLoadingText }}</span>
+      </div>
+
+      <!-- ================= STEP 1：主机主菜单（左电影菜单栈 · 右 65% 全敞开 3D 实时舞台） ================= -->
+      <div v-if="menuStep === 'mode'" class="console-main-screen">
+        <div class="main-menu-rail">
+          <div class="main-brand-block">
+            <span class="tpc-tag">{{ t('message.ultramanView.consoleMenu.kickerMain') }}</span>
+            <h1 class="console-hero-title">{{ t('message.ultramanView.title') }}</h1>
+            <p class="console-hero-sub">{{ t('message.ultramanView.subtitle') }}</p>
+          </div>
+
+          <nav class="main-mode-stack" aria-label="Main Game Modes">
+            <!-- 01 怪兽讨伐战（内嵌 1P 单人 / 2P 双人打怪兽清晰二选一子卡） -->
+            <div
+              class="main-item-group"
+              :class="{ focused: focusedMainEntry === 'kaiju' }"
+              @mouseenter="focusMainEntry('kaiju')"
+            >
               <button
-                v-for="id in HERO_IDS"
-                :key="id"
                 type="button"
-                class="hero-card"
-                :class="[
-                  id,
-                  {
-                    active: selectedHero === id,
-                    loading: hud.switchingTarget === 'hero:' + id,
-                  },
-                ]"
-                @click="selectHero(id)"
+                class="main-mode-btn"
+                :class="{ active: focusedMainEntry === 'kaiju' }"
+                @click="focusMainEntry('kaiju')"
               >
-                <div class="hero-card-bar" />
-                <div class="hero-card-main">
-                  <div class="hero-name-row">
-                    <span class="hero-cn">{{ t(`message.ultramanView.heroNames.${id}`) }}</span>
-                    <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
-                    <span v-else class="hero-code">{{ id.toUpperCase() }}</span>
+                <span class="mode-bar" />
+                <div class="mode-text">
+                  <div class="mode-row-top">
+                    <strong>{{ t('message.ultramanView.consoleMenu.kaijuTitle') }}</strong>
+                    <span class="mode-en">{{ t('message.ultramanView.consoleMenu.kaijuEn') }}</span>
                   </div>
-                  <div class="hero-role">{{ t(`message.ultramanView.heroRoles.${id}`) }}</div>
-                  <div class="hero-stat-bars">
-                    <span class="stat-seg"><i :style="{ width: HERO_STATS[id].atk + '%' }" /></span>
-                    <span class="stat-seg spd"><i :style="{ width: HERO_STATS[id].spd + '%' }" /></span>
-                    <span class="stat-seg eng"><i :style="{ width: HERO_STATS[id].eng + '%' }" /></span>
-                  </div>
+                  <small>{{ t('message.ultramanView.consoleMenu.kaijuDesc') }}</small>
                 </div>
               </button>
+              <div v-if="focusedMainEntry === 'kaiju'" class="player-branch-grid">
+                <button type="button" class="branch-card p1" @click="enterKaijuBranch(1)">
+                  <span class="branch-tag">1P</span>
+                  <div class="branch-copy">
+                    <strong>{{ t('message.ultramanView.consoleMenu.onePlayer') }}</strong>
+                    <small>{{ t('message.ultramanView.consoleMenu.onePlayerDesc') }}</small>
+                  </div>
+                  <span class="branch-arrow">›</span>
+                </button>
+                <button type="button" class="branch-card p2" @click="enterKaijuBranch(2)">
+                  <span class="branch-tag">2P</span>
+                  <div class="branch-copy">
+                    <strong>{{ t('message.ultramanView.consoleMenu.twoPlayerCoop') }}</strong>
+                    <small>{{ t('message.ultramanView.consoleMenu.twoPlayerCoopDesc') }}</small>
+                  </div>
+                  <span class="branch-arrow">›</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div class="deck-block wing-divider">
-            <div class="wing-header">
-              <span class="wing-index">02</span>
-              <span>{{ t('message.ultramanView.controlMethodLabel') }}</span>
-            </div>
-            <div class="mode-tabs">
-              <button
-                type="button"
-                class="mode-tab"
-                :class="{ active: selectedMode === 'camera' }"
-                @click="selectControlMode('camera')"
-              >
-                {{ t('message.ultramanView.cameraMode') }}
-              </button>
-              <button
-                type="button"
-                class="mode-tab"
-                :class="{ active: selectedMode === 'keyboard' }"
-                @click="selectControlMode('keyboard')"
-              >
-                {{ t('message.ultramanView.keyboardMode') }}
-              </button>
-            </div>
+            <!-- 02 双人同屏对决 -->
             <button
               type="button"
-              class="guide-toggle-btn compact-guide-btn"
-              :class="{ open: showGuide }"
-              @click="showGuide = !showGuide"
+              class="main-mode-btn versus"
+              :class="{ active: focusedMainEntry === 'versus' }"
+              @mouseenter="focusMainEntry('versus')"
+              @click="enterMainEntry('versus')"
             >
-              <span>◈ {{ t('message.ultramanView.guideToggle') }}</span>
-              <span>{{ showGuide ? '▲' : '▼' }}</span>
+              <span class="mode-bar" />
+              <div class="mode-text">
+                <div class="mode-row-top">
+                  <strong>{{ t('message.ultramanView.consoleMenu.versusTitle') }}</strong>
+                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.versusEn') }}</span>
+                </div>
+                <small>{{ t('message.ultramanView.consoleMenu.versusDesc') }}</small>
+              </div>
+              <span class="mode-enter-arrow">›</span>
             </button>
-          </div>
-        </aside>
 
-        <!-- 中央 C 位：实时 3D 展示台 + 非阻塞轻量加载状态胶囊 + 铭牌 -->
-        <div class="stage-pedestal-hud">
-          <div v-if="stageLoadingText" class="stage-loading-pill" role="status" aria-live="polite">
-            <span class="mini-spinner bright" />
-            <span>{{ stageLoadingText }}</span>
-          </div>
-          <div class="pedestal-plate">
-            <span class="pedestal-code">{{ selectedHero.toUpperCase() }}</span>
-            <strong class="pedestal-name">{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
-            <span v-if="hud.hasForms" class="form-pill" :class="hud.heroForm">
-              {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
-            </span>
+            <!-- 03 试招靶场 -->
+            <button
+              type="button"
+              class="main-mode-btn dojo"
+              :class="{ active: focusedMainEntry === 'dojo' }"
+              @mouseenter="focusMainEntry('dojo')"
+              @click="enterMainEntry('dojo')"
+            >
+              <span class="mode-bar" />
+              <div class="mode-text">
+                <div class="mode-row-top">
+                  <strong>{{ t('message.ultramanView.consoleMenu.dojoTitle') }}</strong>
+                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.dojoEn') }}</span>
+                </div>
+                <small>{{ t('message.ultramanView.consoleMenu.dojoDesc') }}</small>
+              </div>
+              <span class="mode-enter-arrow">›</span>
+            </button>
+
+            <!-- 04 体感跟手实验室 -->
+            <button
+              type="button"
+              class="main-mode-btn mocap"
+              :class="{ active: focusedMainEntry === 'mocap' }"
+              @mouseenter="focusMainEntry('mocap')"
+              @click="enterMainEntry('mocap')"
+            >
+              <span class="mode-bar" />
+              <div class="mode-text">
+                <div class="mode-row-top">
+                  <strong>{{ t('message.ultramanView.consoleMenu.mocapTitle') }}</strong>
+                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.mocapEn') }}</span>
+                </div>
+                <small>{{ t('message.ultramanView.consoleMenu.mocapDesc') }}</small>
+              </div>
+              <span class="mode-enter-arrow">›</span>
+            </button>
+          </nav>
+
+          <div class="console-foot-hint">{{ t('message.ultramanView.consoleMenu.pressHint') }}</div>
+        </div>
+      </div>
+
+      <!-- ================= STEP 2：主机格斗角色选择（上方 70% 全身正面 3D 预览 · 底部经典横排选人） ================= -->
+      <div v-else-if="menuStep === 'hero'" class="console-hero-screen">
+        <!-- 角色舞台悬浮铭牌（1P 居中/左，2P 左右分立对应双奥 3D 站位） -->
+        <div class="hero-showcase-plates" :class="{ dual: playerCount === 2 }">
+          <div class="showcase-plate p1">
+            <div class="plate-slot-tag">
+              {{ playerCount === 2 ? t('message.ultramanView.consoleMenu.p1Slot') : selectedHero.toUpperCase() }}
+            </div>
+            <div class="plate-name-line">
+              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
+              <span v-if="hud.hasForms" class="form-pill" :class="hud.heroForm">
+                {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
+              </span>
+            </div>
+            <div class="plate-role">{{ t(`message.ultramanView.heroRoles.${selectedHero}`) }}</div>
+            <div class="plate-stats-row">
+              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: HERO_STATS[selectedHero].atk + '%' }" /></i></div>
+              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: HERO_STATS[selectedHero].spd + '%' }" /></i></div>
+              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: HERO_STATS[selectedHero].eng + '%' }" /></i></div>
+            </div>
             <button
               v-if="hud.hasForms"
               type="button"
@@ -1193,58 +1454,177 @@ onUnmounted(() => {
               ↻ {{ t('message.ultramanView.switchFormPreview') }}
             </button>
           </div>
-          <p class="pedestal-sub">{{ t('message.ultramanView.subtitle') }}</p>
+
+          <div v-if="playerCount === 2" class="showcase-plate p2">
+            <div class="plate-slot-tag p2">{{ t('message.ultramanView.consoleMenu.p2Slot') }}</div>
+            <div class="plate-name-line">
+              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</strong>
+              <span v-if="hud.previewHero2HasForms" class="form-pill" :class="hud.previewHero2Form">
+                {{ t(`message.ultramanView.forms.${hud.previewHero2Form}`) }}
+              </span>
+            </div>
+            <div class="plate-role">{{ t(`message.ultramanView.heroRoles.${selectedHero2}`) }}</div>
+            <div class="plate-stats-row">
+              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: HERO_STATS[selectedHero2].atk + '%' }" /></i></div>
+              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: HERO_STATS[selectedHero2].spd + '%' }" /></i></div>
+              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: HERO_STATS[selectedHero2].eng + '%' }" /></i></div>
+            </div>
+            <button
+              v-if="hud.previewHero2HasForms"
+              type="button"
+              class="form-preview-btn"
+              @click="handlePreviewForm2"
+            >
+              ↻ {{ t('message.ultramanView.switchFormPreview') }}
+            </button>
+          </div>
         </div>
 
-        <!-- 右翼：03 作战模式（三选一主决策） -> 按需动态配置 -> 唯一主出击 CTA -->
-        <aside class="hangar-wing right-wing">
-          <div class="deck-block">
-            <div class="wing-header">
-              <span class="wing-index">03</span>
-              <span>{{ t('message.ultramanView.menuModeLabel') }}</span>
+        <!-- 底部经典主机格斗横排选人甲板 -->
+        <div class="console-roster-dock" :class="{ dual: playerCount === 2 }">
+          <div v-if="cameraError && selectedGameMode === 'mocap-test'" class="camera-alert inline-alert">
+            <div class="camera-alert-text">
+              {{ t('message.ultramanView.cameraError') }} {{ cameraError }}
             </div>
-            <div class="operation-mode-grid">
+            <button
+              type="button"
+              class="tac-btn warn"
+              @click="handleConsoleLaunch('keyboard')"
+            >
+              {{ t('message.ultramanView.switchToKeyboard') }}
+            </button>
+          </div>
+
+          <!-- 1P 单人横排 4 英雄大卡 + 右侧确认进入下一步 -->
+          <div v-if="playerCount === 1" class="roster-row-1p">
+            <div class="roster-strip-4">
               <button
+                v-for="id in HERO_IDS"
+                :key="'h1-' + id"
                 type="button"
-                class="op-mode-card"
-                :class="{ active: selectedGameMode === 'story' }"
-                @click="selectGameMode('story')"
+                class="roster-tile"
+                :class="[id, { active: selectedHero === id, loading: hud.switchingTarget === 'hero:' + id }]"
+                @click="selectHero(id)"
               >
-                <strong>{{ t('message.ultramanView.modeStoryTitle') }}</strong>
-                <small>{{ t('message.ultramanView.modeStorySub') }}</small>
+                <span class="tile-accent" />
+                <div class="tile-top">
+                  <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
+                  <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
+                  <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
+                </div>
+                <small>{{ t(`message.ultramanView.heroRoles.${id}`) }}</small>
               </button>
+            </div>
+            <button
+              type="button"
+              class="console-next-cta"
+              :class="{ mocap: selectedGameMode === 'mocap-test' }"
+              :disabled="startingCamera || startingBattle"
+              @click="goMenuStep('stage')"
+            >
+              <span v-if="startingCamera || startingBattle" class="mini-spinner dark" />
+              <span>
+                {{
+                  selectedGameMode === 'mocap-test'
+                    ? primaryStartLabel
+                    : t('message.ultramanView.consoleMenu.nextStage')
+                }}
+              </span>
+              <span class="cta-chevron">›</span>
+            </button>
+          </div>
+
+          <!-- 2P 双人左右对称选人甲板 + 中央进入下一步 -->
+          <div v-else class="roster-row-2p">
+            <div class="dual-roster-group p1">
+              <div class="dual-group-label">P1 · {{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</div>
+              <div class="roster-strip-4 compact">
+                <button
+                  v-for="id in HERO_IDS"
+                  :key="'p1h-' + id"
+                  type="button"
+                  class="roster-tile compact"
+                  :class="[id, { active: selectedHero === id, loading: hud.switchingTarget === 'hero:' + id }]"
+                  @click="selectHero(id)"
+                >
+                  <span class="tile-accent" />
+                  <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
+                  <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
+                  <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="console-next-cta dual-center-cta"
+              @click="goMenuStep('stage')"
+            >
+              <span>{{ t('message.ultramanView.consoleMenu.nextStage') }}</span>
+              <span class="cta-chevron">›</span>
+            </button>
+
+            <div class="dual-roster-group p2">
+              <div class="dual-group-label p2">P2 · {{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</div>
+              <div class="roster-strip-4 compact">
+                <button
+                  v-for="id in HERO_IDS"
+                  :key="'p2h-' + id"
+                  type="button"
+                  class="roster-tile compact p2"
+                  :class="[id, { active: selectedHero2 === id, loading: hud.switchingTarget === 'hero2:' + id }]"
+                  @click="selectHero2(id)"
+                >
+                  <span class="tile-accent" />
+                  <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
+                  <span v-if="hud.switchingTarget === 'hero2:' + id" class="mini-spinner" />
+                  <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= STEP 3：战场、怪兽与规则确认（上方 65% 全景 3D 战场预览 · 底部宽幅出击甲板） ================= -->
+      <div v-else class="console-stage-screen">
+        <div class="console-launch-deck">
+          <!-- 讨伐目标 5 关横向画廊（1P 讨伐 / 1P 靶场 / 2P 双人打怪兽显示；2P 对决自动隐藏） -->
+          <div
+            v-if="playerCount === 1 || selectedSplitMode === 'coop'"
+            class="deck-section"
+          >
+            <div class="deck-section-head">
+              <span class="wing-index">TARGET</span>
+              <span>{{ t('message.ultramanView.selectStage') }}</span>
+            </div>
+            <div class="kaiju-gallery-5">
               <button
+                v-for="(m, idx) in MONSTER_WAVES"
+                :key="'kg-' + m.id"
                 type="button"
-                class="op-mode-card"
-                :class="{ active: selectedGameMode === 'practice' }"
-                @click="selectGameMode('practice')"
+                class="kaiju-gallery-card"
+                :class="{ active: selectedWave === idx, loading: hud.switchingTarget === 'monster:' + m.id }"
+                @click="selectWave(idx)"
               >
-                <strong>{{ t('message.ultramanView.modePracticeTitle') }}</strong>
-                <small>{{ t('message.ultramanView.modePracticeSub') }}</small>
-              </button>
-              <button
-                type="button"
-                class="op-mode-card mocap"
-                :class="{ active: selectedGameMode === 'mocap-test' }"
-                @click="selectGameMode('mocap-test')"
-              >
-                <strong>{{ t('message.ultramanView.modeMocapTitle') }}</strong>
-                <small>{{ t('message.ultramanView.modeMocapSub') }}</small>
+                <div class="kg-top">
+                  <span class="kaiju-idx">0{{ idx + 1 }}</span>
+                  <span v-if="hud.switchingTarget === 'monster:' + m.id" class="mini-spinner" />
+                  <span v-else class="kaiju-hp">{{ m.maxHp }} HP</span>
+                </div>
+                <strong class="kg-name">{{ t(`message.ultramanView.monsters.${m.id}`) }}</strong>
               </button>
             </div>
           </div>
 
-          <!-- 战斗模式（主线 / 靶场）按需展示：规则 + 目标怪兽 + 战场 -->
-          <template v-if="selectedGameMode !== 'mocap-test'">
-            <div class="deck-block">
-              <div class="wing-header">
-                <span class="wing-index">04</span>
-                <span>{{ t('message.ultramanView.combatStyleLabel') }}</span>
-              </div>
-              <div class="mode-tabs">
+          <!-- 紧凑一行三组参数：战斗规则 | 实景战场 | 操控方式 -->
+          <div class="launch-options-bar">
+            <div class="opt-cluster">
+              <span class="opt-lbl">{{ t('message.ultramanView.combatStyleLabel') }}</span>
+              <div class="opt-pills">
                 <button
                   type="button"
-                  class="mode-tab"
+                  class="opt-pill"
                   :class="{ active: selectedCombatStyle === 'full' }"
                   @click="selectCombatStyle('full')"
                 >
@@ -1252,7 +1632,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="button"
-                  class="mode-tab melee-tab"
+                  class="opt-pill melee"
                   :class="{ active: selectedCombatStyle === 'melee-only' }"
                   @click="selectCombatStyle('melee-only')"
                 >
@@ -1261,77 +1641,83 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="deck-block">
-              <div class="wing-header">
-                <span class="wing-index">05</span>
-                <span>{{ t('message.ultramanView.selectStage') }}</span>
-              </div>
-              <div class="kaiju-list compact-kaiju-list">
+            <div class="opt-cluster">
+              <span class="opt-lbl">{{ t('message.ultramanView.selectArena') }}</span>
+              <div class="opt-pills">
                 <button
-                  v-for="(m, idx) in MONSTER_WAVES"
-                  :key="m.id"
+                  v-for="theme in stageArenaChoices"
+                  :key="'st-' + theme"
                   type="button"
-                  class="kaiju-chip"
-                  :class="{
-                    active: selectedWave === idx,
-                    loading: hud.switchingTarget === 'monster:' + m.id,
-                  }"
-                  @click="selectWave(idx)"
+                  class="opt-pill arena"
+                  :class="{ active: selectedTheme === theme }"
+                  @click="selectSceneTheme(theme)"
                 >
-                  <span class="kaiju-idx">0{{ idx + 1 }}</span>
-                  <span class="kaiju-title">{{ t(`message.ultramanView.monsters.${m.id}`) }}</span>
-                  <span v-if="hud.switchingTarget === 'monster:' + m.id" class="mini-spinner" />
-                  <span v-else class="kaiju-hp">{{ m.maxHp }}</span>
+                  {{ t(`message.ultramanView.arenas.${theme}`) }}
                 </button>
               </div>
             </div>
-          </template>
 
-          <!-- 体感测试模式按需展示：干净的实验室简介，彻底消除无关怪兽/规则干扰 -->
-          <div v-else class="deck-block mocap-preview-brief">
-            <div class="brief-title">{{ t('message.ultramanView.mocapTestTitle') }}</div>
-            <p class="brief-copy">{{ t('message.ultramanView.mocapTestHint') }}</p>
+            <div class="opt-cluster">
+              <span class="opt-lbl">{{ t('message.ultramanView.controlMethodLabel') }}</span>
+              <div class="opt-pills">
+                <button
+                  type="button"
+                  class="opt-pill"
+                  :class="{ active: selectedMode === 'camera' }"
+                  @click="selectControlMode('camera')"
+                >
+                  {{ t('message.ultramanView.cameraMode') }}
+                </button>
+                <button
+                  type="button"
+                  class="opt-pill"
+                  :class="{ active: selectedMode === 'keyboard' }"
+                  @click="selectControlMode('keyboard')"
+                >
+                  {{
+                    playerCount === 2
+                      ? t('message.ultramanView.splitKeyboard')
+                      : t('message.ultramanView.keyboardMode')
+                  }}
+                </button>
+                <button
+                  type="button"
+                  class="opt-pill ghost"
+                  :class="{ active: showGuide }"
+                  @click="showGuide = !showGuide"
+                >
+                  ◈ {{ t('message.ultramanView.guideToggle') }}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="deck-block">
-            <div class="wing-header">
-              <span class="wing-index">{{ selectedGameMode === 'mocap-test' ? '04' : '06' }}</span>
-              <span>{{ t('message.ultramanView.selectArena') }}</span>
-            </div>
-            <div class="arena-grid">
-              <button
-                v-for="theme in SCENE_THEMES"
-                :key="theme"
-                type="button"
-                class="arena-pill"
-                :class="{ active: selectedTheme === theme }"
-                @click="selectSceneTheme(theme)"
-              >
-                {{ t(`message.ultramanView.arenas.${theme}`) }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="cameraError" class="camera-alert">
+          <div v-if="cameraError" class="camera-alert inline-alert">
             <div class="camera-alert-text">
               {{ t('message.ultramanView.cameraError') }} {{ cameraError }}
             </div>
             <button
               type="button"
               class="tac-btn warn"
-              @click="handleStartBattle('keyboard', pendingGameMode)"
+              @click="handleConsoleLaunch('keyboard')"
             >
               {{ t('message.ultramanView.switchToKeyboard') }}
             </button>
           </div>
 
-          <div class="cta-stack">
+          <!-- 底部操作栏：左返回重选角色 / 右耀眼主出击按钮 -->
+          <div class="launch-footer-row">
+            <button type="button" class="tac-btn large" @click="goMenuStep('hero')">
+              ‹ {{ t('message.ultramanView.consoleMenu.stepHero') }}
+            </button>
             <button
               type="button"
-              class="sortie-cta"
-              :class="[selectedGameMode, { busy: startingCamera || startingBattle || !hud.assetsReady }]"
+              class="sortie-cta console-launch-cta"
+              :class="[
+                playerCount === 2 ? (selectedSplitMode === 'coop' ? 'coop' : 'versus') : selectedGameMode,
+              ]"
               :disabled="startingCamera || startingBattle"
-              @click="handleStartBattle(undefined, selectedGameMode)"
+              @click="handleConsoleLaunch()"
             >
               <span class="sortie-cta-glow" />
               <span class="sortie-cta-label">
@@ -1340,11 +1726,17 @@ onUnmounted(() => {
               </span>
             </button>
           </div>
-        </aside>
+        </div>
       </div>
 
+      <!-- 招式图鉴 / 双人键位弹层 -->
       <div v-if="showGuide" class="moves-drawer">
-        <div class="moves-drawer-grid">
+        <pre v-if="playerCount === 2" class="split-keys-preview">{{
+          selectedCombatStyle === 'melee-only'
+            ? t('message.ultramanView.splitKeysMelee')
+            : t('message.ultramanView.splitKeys')
+        }}</pre>
+        <div v-else class="moves-drawer-grid">
           <div
             v-for="item in moveGuideItems"
             :key="item.key"
@@ -4822,5 +5214,758 @@ onUnmounted(() => {
 }
 .sortie-cta.practice {
   background: linear-gradient(95deg, #38bdf8 0%, #818cf8 100%);
+}
+.sortie-cta.coop {
+  background: linear-gradient(95deg, #22c55e 0%, #38e8ff 52%, #facc15 100%);
+}
+.sortie-cta.versus {
+  background: linear-gradient(95deg, #38e8ff 0%, #facc15 50%, #fb923c 100%);
+}
+
+/* ================= 正统 3A 主机游戏分步大厅样式 ================= */
+.console-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 26px 22px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(4, 10, 22, 0.86) 0%,
+    rgba(4, 10, 22, 0.56) 28%,
+    rgba(4, 10, 22, 0.08) 54%,
+    rgba(4, 10, 22, 0.02) 100%
+  );
+}
+.console-shell.step-hero,
+.console-shell.step-stage {
+  background: linear-gradient(
+    180deg,
+    rgba(4, 10, 22, 0.62) 0%,
+    rgba(4, 10, 22, 0.04) 20%,
+    rgba(4, 10, 22, 0.06) 62%,
+    rgba(4, 10, 22, 0.9) 100%
+  );
+}
+
+.console-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+.console-steps-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+}
+.step-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: rgba(10, 20, 38, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.step-crumb b {
+  color: #64748b;
+}
+.step-crumb.done {
+  color: #cbd5e1;
+  border-color: rgba(56, 232, 255, 0.35);
+}
+.step-crumb.done b {
+  color: #38e8ff;
+}
+.step-crumb.active {
+  background: rgba(14, 65, 98, 0.88);
+  border-color: #38e8ff;
+  color: #ffffff;
+}
+.step-crumb.active b {
+  color: #fde047;
+}
+.step-sep {
+  color: #475569;
+  font-size: 13px;
+  font-weight: 900;
+}
+.active-mode-chip {
+  margin-left: 6px;
+  padding: 3px 10px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.6);
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 900;
+  font-style: italic;
+}
+
+.console-loading-toast {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: rgba(6, 16, 32, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 99px;
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* STEP 1: 主机主菜单 */
+.console-main-screen {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 0;
+}
+.main-menu-rail {
+  pointer-events: auto;
+  width: min(440px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.main-brand-block {
+  padding-left: 6px;
+}
+.console-hero-title {
+  margin: 4px 0 6px;
+  font-size: clamp(28px, 3.2vw, 42px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 2px;
+  line-height: 1.08;
+  color: #ffffff;
+  text-shadow: 0 4px 18px rgba(56, 232, 255, 0.45);
+}
+.console-hero-sub {
+  margin: 0;
+  font-size: 12px;
+  color: #cbd5e1;
+  letter-spacing: 0.5px;
+}
+
+.main-mode-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.main-item-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.main-mode-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 16px 13px 14px;
+  background: rgba(8, 18, 34, 0.72);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+.main-mode-btn .mode-bar {
+  width: 5px;
+  align-self: stretch;
+  background: #475569;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+.main-mode-btn .mode-text {
+  flex: 1;
+  min-width: 0;
+}
+.mode-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mode-row-top strong {
+  font-size: 18px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1px;
+  color: #ffffff;
+}
+.mode-en {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  color: #64748b;
+}
+.main-mode-btn small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.mode-enter-arrow {
+  font-size: 22px;
+  font-weight: 900;
+  color: #64748b;
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+.main-mode-btn.active,
+.main-mode-btn:hover {
+  transform: translateX(8px);
+  border-color: #38e8ff;
+  background: linear-gradient(95deg, rgba(14, 78, 118, 0.88), rgba(8, 18, 34, 0.82));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(56, 232, 255, 0.25);
+}
+.main-mode-btn.active .mode-bar,
+.main-mode-btn:hover .mode-bar {
+  background: #38e8ff;
+  box-shadow: 0 0 12px #38e8ff;
+}
+.main-mode-btn.active .mode-en {
+  color: #7dd3fc;
+}
+.main-mode-btn.active small {
+  color: #e2f1ff;
+}
+.main-mode-btn.active .mode-enter-arrow {
+  color: #fde047;
+  transform: translateX(3px);
+}
+.main-mode-btn.versus.active,
+.main-mode-btn.versus:hover {
+  border-color: #fb923c;
+  background: linear-gradient(95deg, rgba(154, 52, 18, 0.78), rgba(8, 18, 34, 0.84));
+}
+.main-mode-btn.versus.active .mode-bar {
+  background: #fb923c;
+  box-shadow: 0 0 12px #fb923c;
+}
+.main-mode-btn.mocap.active,
+.main-mode-btn.mocap:hover {
+  border-color: #34d399;
+  background: linear-gradient(95deg, rgba(6, 95, 70, 0.78), rgba(8, 18, 34, 0.84));
+}
+.main-mode-btn.mocap.active .mode-bar {
+  background: #34d399;
+  box-shadow: 0 0 12px #34d399;
+}
+
+/* 1P / 2P 人数二选一分支卡 */
+.player-branch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-left: 14px;
+}
+.branch-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  background: rgba(12, 26, 48, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 232, 255, 0.55);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  color: #f1f5f9;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.branch-card:hover {
+  transform: translateY(-2px);
+  background: rgba(14, 78, 118, 0.92);
+  border-color: #fde047;
+}
+.branch-card.p2 {
+  border-color: rgba(74, 222, 128, 0.62);
+}
+.branch-card.p2:hover {
+  background: rgba(20, 83, 45, 0.9);
+  border-color: #fde047;
+}
+.branch-tag {
+  padding: 3px 7px;
+  background: #38e8ff;
+  color: #050d1a;
+  font-size: 11px;
+  font-weight: 900;
+  font-style: italic;
+}
+.branch-card.p2 .branch-tag {
+  background: #4ade80;
+}
+.branch-copy {
+  flex: 1;
+  min-width: 0;
+}
+.branch-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffffff;
+}
+.branch-copy small {
+  display: block;
+  font-size: 10px;
+  color: #cbd5e1;
+  margin-top: 2px;
+  line-height: 1.25;
+}
+.branch-arrow {
+  font-size: 18px;
+  font-weight: 900;
+  color: #fde047;
+}
+.console-foot-hint {
+  padding-left: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+/* STEP 2: 角色选择（上方全身正面秀台 + 底部横排选人栏） */
+.console-hero-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+  padding-top: 14px;
+}
+.hero-showcase-plates {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.showcase-plate {
+  pointer-events: auto;
+  width: min(290px, 40vw);
+  padding: 12px 15px;
+  background: rgba(7, 16, 30, 0.68);
+  backdrop-filter: blur(8px);
+  border-left: 4px solid var(--hero-accent);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.showcase-plate.p2 {
+  border-left: none;
+  border-right: 4px solid #fb923c;
+  align-items: flex-end;
+  text-align: right;
+}
+.plate-slot-tag {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #38e8ff;
+}
+.plate-slot-tag.p2 {
+  color: #fb923c;
+}
+.plate-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plate-name-line strong {
+  font-size: 26px;
+  font-weight: 900;
+  font-style: italic;
+  color: #ffffff;
+  line-height: 1.05;
+}
+.plate-role {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.plate-stats-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.stat-bar-mini {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  font-weight: 900;
+  color: #94a3b8;
+}
+.stat-bar-mini i {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  display: block;
+}
+.stat-bar-mini b {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #fde047);
+}
+.stat-bar-mini.spd b {
+  background: linear-gradient(90deg, #34d399, #38e8ff);
+}
+.stat-bar-mini.eng b {
+  background: linear-gradient(90deg, #a855f7, #f472b6);
+}
+
+.console-roster-dock {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.roster-row-1p {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: stretch;
+  gap: 14px;
+}
+.roster-strip-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.roster-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  background: rgba(10, 22, 40, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.roster-tile:hover {
+  transform: translateY(-3px);
+  border-color: rgba(125, 211, 252, 0.8);
+}
+.roster-tile .tile-accent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: #475569;
+}
+.roster-tile.active {
+  border-color: #38e8ff;
+  background: linear-gradient(180deg, rgba(56, 232, 255, 0.24), rgba(10, 22, 40, 0.92));
+  box-shadow: 0 0 22px rgba(56, 232, 255, 0.28);
+}
+.roster-tile.active .tile-accent {
+  background: #38e8ff;
+}
+.roster-tile.p2.active {
+  border-color: #fb923c;
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.26), rgba(10, 22, 40, 0.92));
+  box-shadow: 0 0 22px rgba(251, 146, 60, 0.28);
+}
+.roster-tile.p2.active .tile-accent {
+  background: #fb923c;
+}
+.roster-tile.loading {
+  border-color: #facc15 !important;
+}
+.tile-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.roster-tile strong {
+  font-size: 16px;
+  font-weight: 900;
+  color: #ffffff;
+}
+.tile-code {
+  font-size: 10px;
+  font-weight: 900;
+  color: #94a3b8;
+  letter-spacing: 1px;
+}
+.roster-tile small {
+  font-size: 10px;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.roster-row-2p {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 14px;
+}
+.dual-roster-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dual-group-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  color: #38e8ff;
+}
+.dual-group-label.p2 {
+  text-align: right;
+  color: #fb923c;
+}
+.roster-tile.compact {
+  padding: 9px 10px;
+  align-items: flex-start;
+}
+.roster-tile.compact strong {
+  font-size: 14px;
+}
+
+.console-next-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 28px;
+  min-height: 62px;
+  border: none;
+  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+  background: linear-gradient(95deg, #38e8ff 0%, #facc15 55%, #fb923c 100%);
+  color: #050d1a;
+  font-size: 16px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1.2px;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(56, 232, 255, 0.36);
+  white-space: nowrap;
+}
+.console-next-cta.mocap {
+  background: linear-gradient(95deg, #0ea5e9 0%, #34d399 100%);
+}
+.console-next-cta.dual-center-cta {
+  min-height: 54px;
+  padding: 0 22px;
+  font-size: 14px;
+}
+.cta-chevron {
+  font-size: 22px;
+  line-height: 1;
+}
+
+/* STEP 3: 战场、怪兽与出击甲板 */
+.console-stage-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 0;
+}
+.console-launch-deck {
+  pointer-events: auto;
+  width: min(1040px, 100%);
+  padding: 14px 18px 16px;
+  background: rgba(7, 16, 30, 0.84);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(56, 232, 255, 0.38);
+  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%, 0 16px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.deck-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.deck-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  color: #94a3b8;
+}
+.kaiju-gallery-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.kaiju-gallery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: rgba(15, 28, 48, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.kaiju-gallery-card:hover {
+  border-color: rgba(250, 204, 21, 0.7);
+}
+.kaiju-gallery-card.active {
+  border-color: #facc15;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.22), rgba(15, 28, 48, 0.92));
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.24);
+}
+.kaiju-gallery-card.loading {
+  border-color: #38e8ff !important;
+}
+.kg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.kg-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.launch-options-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  background: rgba(5, 11, 22, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.opt-cluster {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.opt-lbl {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.opt-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.opt-pill {
+  padding: 5px 11px;
+  background: rgba(15, 28, 48, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.opt-pill.active {
+  background: linear-gradient(95deg, #38e8ff, #60a5fa);
+  border-color: #38e8ff;
+  color: #050d1a;
+}
+.opt-pill.melee.active {
+  background: linear-gradient(95deg, #f97316, #facc15);
+  border-color: #fde047;
+  color: #050d1a;
+}
+.opt-pill.arena.active {
+  background: rgba(250, 204, 21, 0.2);
+  border-color: #facc15;
+  color: #fef08a;
+}
+.opt-pill.ghost {
+  border-style: dashed;
+}
+.opt-pill.ghost.active {
+  background: rgba(14, 65, 98, 0.85);
+  color: #7dd3fc;
+}
+
+.launch-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.console-launch-cta {
+  flex: 1;
+  max-width: 420px;
+}
+.inline-alert {
+  margin: 0;
+}
+.split-keys-preview {
+  margin: 0;
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  text-align: center;
+}
+
+@media (max-width: 960px) {
+  .console-shell {
+    padding: 12px 14px 14px;
+  }
+  .console-steps-bar {
+    display: none;
+  }
+  .roster-row-1p,
+  .roster-row-2p {
+    grid-template-columns: 1fr;
+  }
+  .kaiju-gallery-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .player-branch-grid {
+    grid-template-columns: 1fr;
+    padding-left: 0;
+  }
 }
 </style>

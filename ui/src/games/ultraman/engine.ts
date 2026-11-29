@@ -31,6 +31,7 @@ import type {
   GamePhase,
   GestureActiveCue,
   HeroAction,
+  MenuStagePreset,
   MonsterAttackKind,
   PoseLandmark,
   PunchStyle,
@@ -99,6 +100,7 @@ export class UltramanGameEngine {
   private readonly gesture = new UltraGestureRecognizer()
   private readonly arena: ArenaManager
   private readonly hero: HeroController
+  private readonly previewHero2: HeroController
   private readonly kaiju: KaijuController
   private readonly effects: BattleEffects
 
@@ -113,7 +115,9 @@ export class UltramanGameEngine {
   private preloadTotal = 0
   private unsubPreload: (() => void) | null = null
   private menuPreviewMode: GameMode = 'story'
+  private menuStagePreset: MenuStagePreset = 'home'
   private heroSwitchSeq = 0
+  private hero2SwitchSeq = 0
   private waveSwitchSeq = 0
   private themeSwitchSeq = 0
 
@@ -130,6 +134,9 @@ export class UltramanGameEngine {
 
   private heroProfile: HeroProfile = HERO_PROFILES.tiga
   private heroFormIndex = 0
+  private previewHero2Profile: HeroProfile = HERO_PROFILES.zero
+  private previewHero2FormIndex = 0
+  private previewHero2Loaded = false
   private controlMode: ControlMode = 'camera'
   private preferredTheme: SceneTheme = 'auto'
   private loadingProgress = 0
@@ -304,6 +311,8 @@ export class UltramanGameEngine {
 
     this.arena = new ArenaManager(this.scene, this.renderer)
     this.hero = new HeroController(this.scene, { baseZ: 7.4 })
+    this.previewHero2 = new HeroController(this.scene, { sideSign: 1, baseZ: 11.2 })
+    this.previewHero2.root.visible = false
     this.kaiju = new KaijuController(this.scene)
     this.effects = new BattleEffects(this.scene)
 
@@ -355,6 +364,130 @@ export class UltramanGameEngine {
       }
     }
     this.emitHud()
+  }
+
+  /** 主机分步大厅：随步骤切换 3D 舞台阵型与运镜（支持单人正面特写、双奥正面同台、怪兽/决斗战场全景） */
+  public async setMenuStagePreset(preset: MenuStagePreset): Promise<void> {
+    this.menuStagePreset = preset
+    this.menuOrbitFocus = 'center'
+    this.menuFocusTimer = 0
+    const needsHero2 =
+      preset === 'hero-2p-pvp' ||
+      preset === 'hero-2p-coop' ||
+      preset === 'stage-2p-pvp' ||
+      preset === 'stage-2p-coop'
+
+    if (needsHero2 && !this.previewHero2Loaded) {
+      await this.ensurePreviewHero2Loaded()
+    }
+    if (this.disposed || this.phase !== 'menu') return
+    this.applyMenuStageLayout()
+    this.emitHud()
+  }
+
+  private async ensurePreviewHero2Loaded(): Promise<void> {
+    const profile = this.previewHero2Profile
+    const seq = ++this.hero2SwitchSeq
+    const tag = `hero2:${profile.id}`
+    this.switchingTarget = tag
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.hero2SwitchSeq) return
+    }
+    await this.previewHero2.load(this.loader, profile)
+    if (this.disposed || seq !== this.hero2SwitchSeq) return
+    this.previewHero2Loaded = true
+    this.applyPreviewHero2Form()
+    this.previewHero2.resetPose()
+    this.previewHero2.triggerAction('pose-intro', 0.85)
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
+  }
+
+  private applyPreviewHero2Form() {
+    const form = this.previewHero2Profile.forms?.[this.previewHero2FormIndex] ?? null
+    this.previewHero2.setForm(form)
+  }
+
+  public async setPreviewHero2(heroId: HeroId): Promise<void> {
+    const profile = HERO_PROFILES[heroId]
+    if (profile.id === this.previewHero2Profile.id && this.previewHero2Loaded) return
+    this.previewHero2Profile = profile
+    this.previewHero2FormIndex = 0
+    const seq = ++this.hero2SwitchSeq
+    const tag = `hero2:${profile.id}`
+    this.switchingTarget = tag
+    this.emitHud()
+    if (!this.assetsReady) {
+      await this.preloadBaseAssets()
+      if (this.disposed || seq !== this.hero2SwitchSeq || this.phase !== 'menu') return
+    }
+    if (this.phase !== 'menu') return
+    await this.previewHero2.load(this.loader, profile)
+    if (this.disposed || seq !== this.hero2SwitchSeq || this.phase !== 'menu') return
+    this.previewHero2Loaded = true
+    this.applyMenuStageLayout()
+    this.applyPreviewHero2Form()
+    this.previewHero2.triggerAction('pose-intro', 0.85)
+    const burstPos = this.previewHero2.root.position.clone().add(new THREE.Vector3(0, 9.2, 0))
+    this.effects.spawnBurst(burstPos, profile.accentColor, 18, 18, 1.1)
+    this.effects.spawnImpactRing(burstPos, profile.accentColor, 5.4)
+    if (this.switchingTarget === tag) {
+      this.switchingTarget = null
+    }
+    this.emitHud()
+  }
+
+  public previewNextForm2() {
+    if (!this.previewHero2Profile.forms) return
+    this.previewHero2FormIndex =
+      (this.previewHero2FormIndex + 1) % this.previewHero2Profile.forms.length
+    const form = this.previewHero2Profile.forms[this.previewHero2FormIndex]!
+    this.applyPreviewHero2Form()
+    this.previewHero2.triggerAction('pose-intro', 0.7)
+    const pos = this.previewHero2.root.position.clone().add(new THREE.Vector3(0, 9.5, 0))
+    this.effects.spawnBurst(pos, form.accentColor, 20, 20, 1.2)
+    this.effects.spawnImpactRing(pos, form.accentColor, 6.0)
+    this.audio.playTransform('type')
+    this.emitHud()
+  }
+
+  /** 根据当前菜单步骤精准排布 P1、P2 预览模型与怪兽的 3D 站位与可见性 */
+  private applyMenuStageLayout() {
+    if (this.phase !== 'menu') return
+    const p = this.menuStagePreset
+    if (p === 'hero-1p' || p === 'mocap-1p') {
+      this.hero.setSideConfig(1, 0, 11.6)
+      this.previewHero2.root.visible = false
+      this.kaiju.root.visible = false
+    } else if (p === 'hero-2p-pvp' || p === 'hero-2p-coop') {
+      // 正面视角（相机在 -Z 望向 +Z）下，+X 位于画面左侧、-X 位于画面右侧，保证 P1 在左、P2 在右
+      this.hero.setSideConfig(1, 4.3, 11.2)
+      this.previewHero2.setSideConfig(1, -4.3, 11.2)
+      this.previewHero2.root.visible = this.previewHero2Loaded
+      this.kaiju.root.visible = false
+    } else if (p === 'stage-2p-pvp') {
+      this.hero.setSideConfig(1, 0, 8.4)
+      this.previewHero2.setSideConfig(-1, 0, 8.4)
+      this.previewHero2.root.visible = this.previewHero2Loaded
+      this.kaiju.root.visible = false
+    } else if (p === 'stage-2p-coop') {
+      this.hero.setSideConfig(1, -4.2, 11.2)
+      this.previewHero2.setSideConfig(1, 4.2, 11.2)
+      this.previewHero2.root.visible = this.previewHero2Loaded
+      this.kaiju.root.visible = true
+      const previewZ = this.kaiju.getRecommendedSafeZ(11.2, 4.2)
+      this.kaiju.setStageAnchor(previewZ, 11.2)
+    } else {
+      // home 与 stage-1p：单奥面对怪兽
+      this.hero.setSideConfig(1, 0, 11.6)
+      this.previewHero2.root.visible = false
+      this.kaiju.root.visible = this.menuPreviewMode !== 'mocap-test'
+      const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
+      this.kaiju.setStageAnchor(previewZ, 11.6)
+    }
   }
 
   public async setSceneTheme(theme: SceneTheme, previewWaveIndex?: number) {
@@ -434,12 +567,9 @@ export class UltramanGameEngine {
       if (this.disposed) return
     }
 
-    this.hero.setStageBaseZ(11.6, true)
-    const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
-    this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.enter('idle')
-    this.kaiju.root.visible = this.menuPreviewMode !== 'mocap-test'
     this.applyHeroForm()
+    this.applyMenuStageLayout()
     this.hero.triggerAction('pose-intro', 0.85)
     this.loadingProgress = 100
     this.assetsReady = true
@@ -466,14 +596,16 @@ export class UltramanGameEngine {
       if (this.disposed || seq !== this.heroSwitchSeq || this.phase !== 'menu') return
     }
     if (this.phase !== 'menu') return
-    this.menuOrbitFocus = 'hero'
-    this.menuFocusTimer = 2.4
+    if (this.menuStagePreset === 'home' || this.menuStagePreset === 'stage-1p') {
+      this.menuOrbitFocus = 'hero'
+      this.menuFocusTimer = 2.4
+    }
     this.loadingProgress = 40
     this.emitHud()
     await this.hero.load(this.loader, profile)
     if (this.disposed || seq !== this.heroSwitchSeq || profile !== this.heroProfile || this.phase !== 'menu') return
     this.hero.resetPose()
-    this.hero.setStageBaseZ(11.6, true)
+    this.applyMenuStageLayout()
     this.applyHeroForm()
     this.hero.triggerAction('pose-intro', 0.85)
     const burstPos = this.hero.root.position.clone().add(new THREE.Vector3(0, 9.2, -0.8))
@@ -709,6 +841,8 @@ export class UltramanGameEngine {
     this.preferredTheme = theme
     this.gameMode = gameMode
     this.combatStyle = combatStyle
+    this.previewHero2.root.visible = false
+    this.hero.setSideConfig(1, 0, 11.6)
     this.audio.unlock()
     this.resetTracking()
     this.effects.clearAllDynamic()
@@ -927,13 +1061,9 @@ export class UltramanGameEngine {
     this.effects.clearAllDynamic()
     this.hero.resetPose()
     this.hero.setLookTarget(null)
-    this.hero.setStageBaseZ(11.6, true)
     this.hero.setLeanRange(5.5)
+    this.applyMenuStageLayout()
     this.hero.triggerAction('pose-intro', 0.8)
-    this.kaiju.root.visible = true
-    // 按怪兽真实前探厚度自适应机库预览距离，完整展示加坦杰厄全貌不穿模
-    const previewZ = this.kaiju.getRecommendedSafeZ(11.6, 4.4)
-    this.kaiju.setStageAnchor(previewZ, 11.6)
     this.kaiju.encounter.directorLocked = false
     this.kaiju.encounter.enter('idle')
     this.emitHud()
@@ -2508,6 +2638,9 @@ export class UltramanGameEngine {
     }
 
     this.hero.update(dt, this.elapsedTime, dangerTimer, nowMs, rawDt)
+    if (this.phase === 'menu' && this.previewHero2.root.visible) {
+      this.previewHero2.update(dt, this.elapsedTime, false, nowMs, rawDt)
+    }
     this.arena.update(
       this.elapsedTime,
       this.hero.root.position,
@@ -2987,27 +3120,50 @@ export class UltramanGameEngine {
     let desiredBaseFov = 46
 
     if (this.phase === 'menu') {
-      const sway = Math.sin(this.elapsedTime * 0.52) * 0.6
-      if (this.menuOrbitFocus === 'monster') {
-        // 切换怪兽时按怪兽实际纵深自适应聚焦，避免巨型外壳（如加坦杰厄）贴近裁切相机近平面
-        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 3.6) * 2.4
-        targetCam.set(5.2 + sway, 11.4 + depthPad * 0.25, 22.8 + depthPad + portraitFactor * 8)
-        targetLook.set(0, 8.2, -3.2)
+      const sway = Math.sin(this.elapsedTime * 0.52) * 0.65
+      const p = this.menuStagePreset
+      if (p === 'hero-1p' || p === 'mocap-1p') {
+        // 单人角色选择：正面全身英雄特写（留足上下呼吸感与左右铭牌净空）
+        targetCam.set(1.0 + sway * 0.7, 7.4, -6.2 - portraitFactor * 5.6)
+        targetLook.set(0, 6.4, 11.6)
+        desiredBaseFov = 42
+      } else if (p === 'hero-2p-pvp' || p === 'hero-2p-coop') {
+        // 双人角色选择：正面双奥同台全身展示（P1 在画面左、P2 在画面右，头脚与铭牌留足黄金留白）
+        targetCam.set(sway * 0.6, 7.8, -10.6 - portraitFactor * 7.2)
+        targetLook.set(0, 6.3, 11.2)
+        desiredBaseFov = 44
+      } else if (p === 'stage-2p-pvp') {
+        // 双人对决选场地：侧面宽景展示双奥面对面对峙与实景战场
+        targetCam.set(THREE.MathUtils.lerp(28.0, 22.8, wideFactor), 9.8, sway * 1.2)
+        targetLook.set(0, 7.2, 0)
+        desiredBaseFov = 45
+      } else if (p === 'stage-2p-coop') {
+        // 双人打怪兽选怪/选场地：肩后斜侧大景展示双奥并肩面向巨兽
+        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 5.5) * 1.5
+        targetCam.set(11.5 + sway, 11.2 + depthPad * 0.2, 26.8 + depthPad * 0.7 + portraitFactor * 8)
+        targetLook.set(0, 7.6, -2.5)
+        desiredBaseFov = 45
+      } else if (this.menuOrbitFocus === 'monster' || p === 'stage-1p') {
+        // 切换怪兽或选关确认：按怪兽实际纵深自适应聚焦，完整展示加坦杰厄与战场
+        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 3.6) * 2.1
+        targetCam.set(6.2 + sway, 11.2 + depthPad * 0.22, 23.6 + depthPad + portraitFactor * 8)
+        targetLook.set(0, 7.8, -2.8)
         desiredBaseFov = 44
       } else if (this.menuOrbitFocus === 'hero') {
         targetCam.set(3.2 + sway, 9.2, 23.8 + portraitFactor * 6)
         targetLook.set(0, 7.6, 11.4)
         desiredBaseFov = 42
       } else {
-        const menuOffsetX = THREE.MathUtils.lerp(0.6, 6.2, wideFactor)
+        // 主机主菜单主页：镜头向右偏置，将英雄与怪兽优雅构图于画面右侧 65%，左侧留给主菜单大条目
+        const menuOffsetX = THREE.MathUtils.lerp(0.8, 4.2, wideFactor)
         targetCam.set(
           menuOffsetX + sway,
           THREE.MathUtils.lerp(9.6, 10.6, portraitFactor),
-          THREE.MathUtils.lerp(28.8, 36.2, portraitFactor),
+          THREE.MathUtils.lerp(27.8, 35.6, portraitFactor),
         )
         targetLook.set(
-          THREE.MathUtils.lerp(-0.3, 0, portraitFactor),
-          THREE.MathUtils.lerp(7.2, 5.2, portraitFactor),
+          THREE.MathUtils.lerp(-4.6, 0, portraitFactor),
+          THREE.MathUtils.lerp(7.2, 5.4, portraitFactor),
           3.2,
         )
       }
@@ -3244,7 +3400,13 @@ export class UltramanGameEngine {
       activeGestureCue: this.gestureActiveCue,
       heroId: this.heroProfile.id,
       heroForm: this.activeForm?.id ?? 'base',
+      heroFormIndex: this.heroFormIndex,
       hasForms: !!this.heroProfile.forms,
+      previewHero2Id: this.previewHero2Profile.id,
+      previewHero2Form:
+        this.previewHero2Profile.forms?.[this.previewHero2FormIndex]?.id ?? 'base',
+      previewHero2FormIndex: this.previewHero2FormIndex,
+      previewHero2HasForms: !!this.previewHero2Profile.forms,
       waveIndex: this.waveIndex,
       totalWaves: MONSTER_WAVES.length,
       activeTheme: this.arena.getTheme(),
@@ -3315,6 +3477,7 @@ export class UltramanGameEngine {
     this.kaiju.clearCurrentModel()
     this.arena.dispose()
     this.hero.dispose()
+    this.previewHero2.dispose()
     this.composer.dispose()
     this.renderer.dispose()
     if (this.renderer.domElement.parentElement === this.container) {

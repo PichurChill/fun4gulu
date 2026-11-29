@@ -17,6 +17,15 @@ export type GamePhase =
 export type GameMode = 'story' | 'practice' | 'mocap-test'
 export type CombatStyle = 'full' | 'melee-only'
 export type SplitMatchMode = 'pvp' | 'coop'
+export type MenuStagePreset =
+  | 'home'
+  | 'hero-1p'
+  | 'hero-2p-pvp'
+  | 'hero-2p-coop'
+  | 'stage-1p'
+  | 'stage-2p-pvp'
+  | 'stage-2p-coop'
+  | 'mocap-1p'
 
 /** 动态战斗阶段：自由战斗为主，关键条件自然触发特摄名场面 */
 export type BattleStage =
@@ -311,7 +320,13 @@ export interface BattleHudState {
   heroId: HeroId
   /** 当前形态（如 multi/power/sky 或 flash/strong/miracle；无形态英雄为 'base'） */
   heroForm: string
+  heroFormIndex: number
   hasForms: boolean
+  /** 菜单双人预览槽（P2）当前角色与形态 */
+  previewHero2Id: HeroId
+  previewHero2Form: string
+  previewHero2FormIndex: number
+  previewHero2HasForms: boolean
   waveIndex: number
   totalWaves: number
   activeTheme: ConcreteSceneTheme

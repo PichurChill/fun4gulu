@@ -609,6 +609,14 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  public setHeroForm(slot: PvpSlot, formIndex: number) {
+    const f = this.fighters[slot]
+    if (!f.profile.forms || f.profile.forms.length === 0) return
+    f.formIndex = ((formIndex % f.profile.forms.length) + f.profile.forms.length) % f.profile.forms.length
+    this.applyFighterForm(slot)
+    this.emitHud()
+  }
+
   public setControlMode(mode: ControlMode) {
     this.controlMode = mode
     this.emitHud()

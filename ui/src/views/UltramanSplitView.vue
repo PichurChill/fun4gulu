@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
 import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
@@ -21,6 +21,7 @@ import type {
 } from '@/games/ultraman/types'
 
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 const msg = (key: string, params?: Record<string, unknown>) =>
   params ? t('message.ultramanView.' + key, params) : t('message.ultramanView.' + key)
@@ -455,12 +456,43 @@ onMounted(() => {
       floatTimers.set(evt.id, timer)
     },
   })
-  void engine.preloadBaseAssets()
-
   document.addEventListener('visibilitychange', syncVisibility)
   window.addEventListener('blur', clearHeldKeys)
   window.addEventListener('keydown', handleKeyEvent)
   window.addEventListener('keyup', handleKeyEvent)
+
+  // 无缝承接主机主大厅传来的双人配置，共用 GLB 内存缓存零重复下载直入战斗
+  const q = route.query
+  const qP1 = typeof q.p1 === 'string' && (HERO_IDS as readonly string[]).includes(q.p1) ? (q.p1 as HeroId) : null
+  const qP2 = typeof q.p2 === 'string' && (HERO_IDS as readonly string[]).includes(q.p2) ? (q.p2 as HeroId) : null
+  const qSplit: SplitMatchMode | null = q.splitMode === 'coop' ? 'coop' : q.splitMode === 'pvp' ? 'pvp' : null
+  const qStyle: CombatStyle | null = q.combatStyle === 'melee-only' ? 'melee-only' : q.combatStyle === 'full' ? 'full' : null
+  const qTheme = typeof q.theme === 'string' && ARENA_THEMES.includes(q.theme as ConcreteSceneTheme) ? (q.theme as ConcreteSceneTheme) : null
+  const qControl: ControlMode | null = q.control === 'keyboard' ? 'keyboard' : q.control === 'camera' ? 'camera' : null
+  const qWave = typeof q.wave === 'string' && Number.isFinite(Number(q.wave)) ? Number(q.wave) : null
+  const qF1 = typeof q.f1 === 'string' && Number.isFinite(Number(q.f1)) ? Number(q.f1) : 0
+  const qF2 = typeof q.f2 === 'string' && Number.isFinite(Number(q.f2)) ? Number(q.f2) : 0
+
+  if (qP1) heroes.value[0] = qP1
+  if (qP2) heroes.value[1] = qP2
+  if (qSplit) splitMode.value = qSplit
+  if (qStyle) combatStyle.value = qStyle
+  if (qTheme) selectedTheme.value = qTheme
+  if (qControl) mode.value = qControl
+  if (qWave !== null) coopWave.value = Math.max(0, Math.min(MONSTER_WAVES.length - 1, qWave))
+
+  if (q.autostart === '1') {
+    void (async () => {
+      if (!engine) return
+      if (qP1) await engine.setHero(0, qP1)
+      if (qP2) await engine.setHero(1, qP2)
+      if (qF1 > 0) engine.setHeroForm(0, qF1)
+      if (qF2 > 0) engine.setHeroForm(1, qF2)
+      await handleStartDuel(qControl ?? mode.value)
+    })()
+  } else {
+    void engine.preloadBaseAssets()
+  }
 })
 
 onBeforeUnmount(() => {
