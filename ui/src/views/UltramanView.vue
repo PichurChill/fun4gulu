@@ -30,10 +30,10 @@ const poseCanvasRef = ref<HTMLCanvasElement | null>(null)
 
 // ---- 主机分步菜单与配置状态 ----
 type ConsoleMenuStep = 'mode' | 'hero' | 'stage'
-type MainEntryId = 'kaiju' | 'versus' | 'dojo' | 'mocap'
+type MainEntryId = 'solo-kaiju' | 'coop-kaiju' | 'versus' | 'dojo' | 'mocap'
 
 const menuStep = ref<ConsoleMenuStep>('mode')
-const focusedMainEntry = ref<MainEntryId>('kaiju')
+const focusedMainEntry = ref<MainEntryId>('solo-kaiju')
 const playerCount = ref<1 | 2>(1)
 const selectedSplitMode = ref<SplitMatchMode>('pvp')
 const selectedMode = ref<ControlMode>('camera')
@@ -604,6 +604,7 @@ function handlePreviewForm2() {
 
 function resolveStagePreset(): MenuStagePreset {
   if (menuStep.value === 'mode') {
+    if (focusedMainEntry.value === 'coop-kaiju') return 'stage-2p-coop'
     if (focusedMainEntry.value === 'versus') return 'stage-2p-pvp'
     if (focusedMainEntry.value === 'mocap') return 'mocap-1p'
     return 'home'
@@ -631,30 +632,18 @@ function focusMainEntry(entry: MainEntryId) {
   syncMenuStagePreset()
 }
 
-function enterKaijuBranch(players: 1 | 2) {
-  engine?.audio.unlock()
-  focusedMainEntry.value = 'kaiju'
-  playerCount.value = players
-  if (players === 2) {
-    selectedSplitMode.value = 'coop'
-    if (selectedTheme.value === 'auto') selectedTheme.value = 'city'
-  } else {
-    selectedGameMode.value = 'story'
-    engine?.setMenuPreviewMode('story')
-  }
-  menuStep.value = 'hero'
-  syncMenuStagePreset()
-}
-
 function enterMainEntry(entry: MainEntryId) {
   engine?.audio.unlock()
   focusedMainEntry.value = entry
-  if (entry === 'kaiju') {
-    // 怪兽讨伐默认聚焦在 1P / 2P 二选一子卡，再次点直接默认进 1P
-    enterKaijuBranch(1)
-    return
-  }
-  if (entry === 'versus') {
+  if (entry === 'solo-kaiju') {
+    playerCount.value = 1
+    selectedGameMode.value = 'story'
+    engine?.setMenuPreviewMode('story')
+  } else if (entry === 'coop-kaiju') {
+    playerCount.value = 2
+    selectedSplitMode.value = 'coop'
+    if (selectedTheme.value === 'auto') selectedTheme.value = 'city'
+  } else if (entry === 'versus') {
     playerCount.value = 2
     selectedSplitMode.value = 'pvp'
     if (selectedTheme.value === 'auto') selectedTheme.value = 'city'
@@ -885,7 +874,7 @@ function onKeyDown(e: KeyboardEvent) {
       return
     }
     if (menuStep.value === 'mode') {
-      const order: MainEntryId[] = ['kaiju', 'versus', 'dojo', 'mocap']
+      const order: MainEntryId[] = ['solo-kaiju', 'coop-kaiju', 'versus', 'dojo', 'mocap']
       const idx = order.indexOf(focusedMainEntry.value)
       if (e.code === 'ArrowDown') {
         e.preventDefault()
@@ -1322,48 +1311,47 @@ onUnmounted(() => {
           </div>
 
           <nav class="main-mode-stack" aria-label="Main Game Modes">
-            <!-- 01 怪兽讨伐战（内嵌 1P 单人 / 2P 双人打怪兽清晰二选一子卡） -->
-            <div
-              class="main-item-group"
-              :class="{ focused: focusedMainEntry === 'kaiju' }"
-              @mouseenter="focusMainEntry('kaiju')"
+            <!-- 01 单人打怪兽（1P 常驻直进） -->
+            <button
+              type="button"
+              class="main-mode-btn solo"
+              :class="{ active: focusedMainEntry === 'solo-kaiju' }"
+              @mouseenter="focusMainEntry('solo-kaiju')"
+              @click="enterMainEntry('solo-kaiju')"
             >
-              <button
-                type="button"
-                class="main-mode-btn"
-                :class="{ active: focusedMainEntry === 'kaiju' }"
-                @click="focusMainEntry('kaiju')"
-              >
-                <span class="mode-bar" />
-                <div class="mode-text">
-                  <div class="mode-row-top">
-                    <strong>{{ t('message.ultramanView.consoleMenu.kaijuTitle') }}</strong>
-                    <span class="mode-en">{{ t('message.ultramanView.consoleMenu.kaijuEn') }}</span>
-                  </div>
-                  <small>{{ t('message.ultramanView.consoleMenu.kaijuDesc') }}</small>
+              <span class="mode-bar" />
+              <span class="mode-player-pill p1">1P</span>
+              <div class="mode-text">
+                <div class="mode-row-top">
+                  <strong>{{ t('message.ultramanView.consoleMenu.onePlayer') }}</strong>
+                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.onePlayerEn') }}</span>
                 </div>
-              </button>
-              <div v-if="focusedMainEntry === 'kaiju'" class="player-branch-grid">
-                <button type="button" class="branch-card p1" @click="enterKaijuBranch(1)">
-                  <span class="branch-tag">1P</span>
-                  <div class="branch-copy">
-                    <strong>{{ t('message.ultramanView.consoleMenu.onePlayer') }}</strong>
-                    <small>{{ t('message.ultramanView.consoleMenu.onePlayerDesc') }}</small>
-                  </div>
-                  <span class="branch-arrow">›</span>
-                </button>
-                <button type="button" class="branch-card p2" @click="enterKaijuBranch(2)">
-                  <span class="branch-tag">2P</span>
-                  <div class="branch-copy">
-                    <strong>{{ t('message.ultramanView.consoleMenu.twoPlayerCoop') }}</strong>
-                    <small>{{ t('message.ultramanView.consoleMenu.twoPlayerCoopDesc') }}</small>
-                  </div>
-                  <span class="branch-arrow">›</span>
-                </button>
+                <small>{{ t('message.ultramanView.consoleMenu.onePlayerDesc') }}</small>
               </div>
-            </div>
+              <span class="mode-enter-arrow">›</span>
+            </button>
 
-            <!-- 02 双人同屏对决 -->
+            <!-- 02 双人打怪兽（2P 单屏合战常驻直进） -->
+            <button
+              type="button"
+              class="main-mode-btn coop"
+              :class="{ active: focusedMainEntry === 'coop-kaiju' }"
+              @mouseenter="focusMainEntry('coop-kaiju')"
+              @click="enterMainEntry('coop-kaiju')"
+            >
+              <span class="mode-bar" />
+              <span class="mode-player-pill p2-coop">2P</span>
+              <div class="mode-text">
+                <div class="mode-row-top">
+                  <strong>{{ t('message.ultramanView.consoleMenu.twoPlayerCoop') }}</strong>
+                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.twoPlayerCoopEn') }}</span>
+                </div>
+                <small>{{ t('message.ultramanView.consoleMenu.twoPlayerCoopDesc') }}</small>
+              </div>
+              <span class="mode-enter-arrow">›</span>
+            </button>
+
+            <!-- 03 双人分屏对打 -->
             <button
               type="button"
               class="main-mode-btn versus"
@@ -1372,6 +1360,7 @@ onUnmounted(() => {
               @click="enterMainEntry('versus')"
             >
               <span class="mode-bar" />
+              <span class="mode-player-pill p2-pvp">2P</span>
               <div class="mode-text">
                 <div class="mode-row-top">
                   <strong>{{ t('message.ultramanView.consoleMenu.versusTitle') }}</strong>
@@ -1382,7 +1371,7 @@ onUnmounted(() => {
               <span class="mode-enter-arrow">›</span>
             </button>
 
-            <!-- 03 试招靶场 -->
+            <!-- 04 试招靶场 -->
             <button
               type="button"
               class="main-mode-btn dojo"
@@ -1391,6 +1380,7 @@ onUnmounted(() => {
               @click="enterMainEntry('dojo')"
             >
               <span class="mode-bar" />
+              <span class="mode-player-pill p1">1P</span>
               <div class="mode-text">
                 <div class="mode-row-top">
                   <strong>{{ t('message.ultramanView.consoleMenu.dojoTitle') }}</strong>
@@ -1401,7 +1391,7 @@ onUnmounted(() => {
               <span class="mode-enter-arrow">›</span>
             </button>
 
-            <!-- 04 体感跟手实验室 -->
+            <!-- 05 体感测试 -->
             <button
               type="button"
               class="main-mode-btn mocap"
@@ -1410,6 +1400,7 @@ onUnmounted(() => {
               @click="enterMainEntry('mocap')"
             >
               <span class="mode-bar" />
+              <span class="mode-player-pill p1-lab">1P</span>
               <div class="mode-text">
                 <div class="mode-row-top">
                   <strong>{{ t('message.ultramanView.consoleMenu.mocapTitle') }}</strong>
@@ -5368,21 +5359,16 @@ onUnmounted(() => {
 .main-mode-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-.main-item-group {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+  gap: 9px;
 }
 .main-mode-btn {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   width: 100%;
-  padding: 13px 16px 13px 14px;
-  background: rgba(8, 18, 34, 0.72);
+  padding: 11px 14px 11px 12px;
+  background: rgba(8, 18, 34, 0.74);
   backdrop-filter: blur(10px);
   border: 1px solid rgba(148, 163, 184, 0.28);
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
@@ -5397,6 +5383,33 @@ onUnmounted(() => {
   background: #475569;
   transition: background 0.18s ease, box-shadow 0.18s ease;
 }
+.mode-player-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.6px;
+  color: #050d1a;
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+.mode-player-pill.p1 {
+  background: linear-gradient(135deg, #38e8ff, #60a5fa);
+}
+.mode-player-pill.p2-coop {
+  background: linear-gradient(135deg, #4ade80, #2dd4bf);
+}
+.mode-player-pill.p2-pvp {
+  background: linear-gradient(135deg, #fb923c, #facc15);
+}
+.mode-player-pill.p1-lab {
+  background: linear-gradient(135deg, #34d399, #38bdf8);
+}
 .main-mode-btn .mode-text {
   flex: 1;
   min-width: 0;
@@ -5408,7 +5421,7 @@ onUnmounted(() => {
   gap: 8px;
 }
 .mode-row-top strong {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: 1px;
@@ -5417,12 +5430,13 @@ onUnmounted(() => {
 .mode-en {
   font-size: 10px;
   font-weight: 900;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.2px;
   color: #64748b;
+  white-space: nowrap;
 }
 .main-mode-btn small {
   display: block;
-  margin-top: 3px;
+  margin-top: 2px;
   font-size: 11px;
   color: #94a3b8;
 }
@@ -5454,21 +5468,41 @@ onUnmounted(() => {
   color: #fde047;
   transform: translateX(3px);
 }
+.main-mode-btn.coop.active,
+.main-mode-btn.coop:hover {
+  border-color: #4ade80;
+  background: linear-gradient(95deg, rgba(6, 95, 70, 0.84), rgba(8, 18, 34, 0.84));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(74, 222, 128, 0.26);
+}
+.main-mode-btn.coop.active .mode-bar,
+.main-mode-btn.coop:hover .mode-bar {
+  background: #4ade80;
+  box-shadow: 0 0 12px #4ade80;
+}
+.main-mode-btn.coop.active .mode-en {
+  color: #86efac;
+}
 .main-mode-btn.versus.active,
 .main-mode-btn.versus:hover {
   border-color: #fb923c;
-  background: linear-gradient(95deg, rgba(154, 52, 18, 0.78), rgba(8, 18, 34, 0.84));
+  background: linear-gradient(95deg, rgba(154, 52, 18, 0.82), rgba(8, 18, 34, 0.84));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(251, 146, 60, 0.26);
 }
-.main-mode-btn.versus.active .mode-bar {
+.main-mode-btn.versus.active .mode-bar,
+.main-mode-btn.versus:hover .mode-bar {
   background: #fb923c;
   box-shadow: 0 0 12px #fb923c;
+}
+.main-mode-btn.versus.active .mode-en {
+  color: #fdba74;
 }
 .main-mode-btn.mocap.active,
 .main-mode-btn.mocap:hover {
   border-color: #34d399;
-  background: linear-gradient(95deg, rgba(6, 95, 70, 0.78), rgba(8, 18, 34, 0.84));
+  background: linear-gradient(95deg, rgba(13, 110, 100, 0.78), rgba(8, 18, 34, 0.84));
 }
-.main-mode-btn.mocap.active .mode-bar {
+.main-mode-btn.mocap.active .mode-bar,
+.main-mode-btn.mocap:hover .mode-bar {
   background: #34d399;
   box-shadow: 0 0 12px #34d399;
 }

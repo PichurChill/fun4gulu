@@ -4,7 +4,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { enqueueIdlePreload, subscribeAssetPreload } from './assetCache'
+import {
+  enqueueIdlePreload,
+  setIdlePreloadPaused,
+  subscribeAssetPreload,
+} from './assetCache'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
@@ -246,6 +250,8 @@ export class UltramanSplitPvpEngine {
   private beamClashBalance = 0.5
 
   private hitStopTimer = 0
+  private hitStopCooldown = 0
+  private shadersWarmedUp = false
   private floatingIdCounter = 1
   private floatSpread = [0, 0]
   private hudAccumulator = 0
@@ -477,8 +483,13 @@ export class UltramanSplitPvpEngine {
     }
   }
 
+  /** 菜单整备与双人合作打怪兽（Co-op）均采用单屏全宽大视野，仅双人对打（PvP）使用双分屏 */
+  private isSingleViewport(): boolean {
+    return this.phase === 'menu' || this.splitMode === 'coop'
+  }
+
   private getSlotAspect(): number {
-    if (this.phase === 'menu') {
+    if (this.isSingleViewport()) {
       return this.fullWidth / this.fullHeight
     }
     if (this.portraitSplit) {
@@ -536,6 +547,7 @@ export class UltramanSplitPvpEngine {
     this.applyFighterForm(1)
     this.fighters[0].hero.triggerAction('pose-intro', 0.85)
     this.fighters[1].hero.triggerAction('pose-intro', 0.85)
+    this.warmupEffectsShaders()
     this.loadingProgress = 100
     this.assetsReady = true
     if (this.switchingTarget === 'init') {
@@ -546,6 +558,13 @@ export class UltramanSplitPvpEngine {
     }
     this.kickoffIdleAssetPreload()
     this.emitHud()
+  }
+
+  private warmupEffectsShaders() {
+    if (this.shadersWarmedUp || this.disposed) return
+    this.shadersWarmedUp = true
+    this.fighters[0].effects.warmupShaders(this.renderer, this.scene, this.cameras[0])
+    this.fighters[1].effects.warmupShaders(this.renderer, this.scene, this.cameras[0])
   }
 
   public async setHero(slot: PvpSlot, heroId: HeroId): Promise<void> {
@@ -799,6 +818,7 @@ export class UltramanSplitPvpEngine {
     this.splitMode = splitMode
     this.combatStyle = combatStyle
     this.coopWaveIndex = THREE.MathUtils.clamp(coopWaveIndex, 0, MONSTER_WAVES.length - 1)
+    setIdlePreloadPaused(true)
     this.audio.unlock()
     this.resetTracking()
 
@@ -817,6 +837,7 @@ export class UltramanSplitPvpEngine {
       this.fighters[1].hero.load(this.loader, this.fighters[1].profile),
     ])
     if (this.disposed) return
+    this.warmupEffectsShaders()
 
     this.applyFormationForSplitMode()
     this.wins = [0, 0]
@@ -938,7 +959,10 @@ export class UltramanSplitPvpEngine {
   }
 
   public stopToMenu() {
+    setIdlePreloadPaused(false)
     this.phase = 'menu'
+    this.hitStopTimer = 0
+    this.hitStopCooldown = 0
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.coopTeamBeamActive = false
@@ -2078,7 +2102,9 @@ export class UltramanSplitPvpEngine {
   }
 
   private addHitStop(seconds: number) {
-    this.hitStopTimer = Math.max(this.hitStopTimer, seconds)
+    if (this.hitStopCooldown > 0) return
+    this.hitStopTimer = Math.max(this.hitStopTimer, Math.min(0.042, seconds))
+    this.hitStopCooldown = 0.28
   }
 
   private spawnFloating(
@@ -2089,7 +2115,8 @@ export class UltramanSplitPvpEngine {
     scale = 1,
     kind: FloatingDamageEvent['kind'] = 'normal',
   ) {
-    const projected = worldPos.clone().project(this.cameras[viewerSlot])
+    const activeCam = this.splitMode === 'coop' ? this.cameras[0] : this.cameras[viewerSlot]
+    const projected = worldPos.clone().project(activeCam)
     const idx = this.floatSpread[viewerSlot]!++ % 5
     const ox = [-4.2, 4.0, -2.0, 2.6, 0][idx]!
     const oy = [-2.4, -1.2, -4.2, -3.2, 0][idx]!
@@ -2117,7 +2144,7 @@ export class UltramanSplitPvpEngine {
     if (this.paused) return
     this.elapsedTime += rawDt
 
-    // 分屏自适应性能护航：若持续掉帧（>31ms），自动切换直接双视口渲染并收敛 DPR 至 1.0
+    // 分屏自适应性能护航：若持续掉帧（>31ms），自动切换直接视口渲染并收敛 DPR 至 1.0
     if (deltaMs > 1 && deltaMs < 180) {
       this.smoothFrameMs = this.smoothFrameMs * 0.9 + deltaMs * 0.1
       if (this.useBloom && this.smoothFrameMs > 31) {
@@ -2132,10 +2159,13 @@ export class UltramanSplitPvpEngine {
       }
     }
 
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
+    }
     let dt = rawDt
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt)
-      dt = rawDt * 0.1
+      dt = rawDt * 0.16
     }
 
     this.stepSimulation(dt, rawDt, now)
@@ -2312,6 +2342,7 @@ export class UltramanSplitPvpEngine {
         ? this.fighters[this.coopTargetSlot].hero.getTargetCenter()
         : f.hero.getTargetCenter()
 
+      const effectCam = isCoop ? this.cameras[0] : this.cameras[slot]
       f.effects.update(
         dt,
         this.elapsedTime,
@@ -2319,8 +2350,8 @@ export class UltramanSplitPvpEngine {
         beamTarget,
         kaijuEmit,
         heroReceiver,
-        this.cameras[slot].quaternion,
-        this.cameras[slot].position,
+        effectCam.quaternion,
+        effectCam.position,
       )
       f.effects.updateShield(
         this.isFighterGuarding(slot),
@@ -2514,6 +2545,73 @@ export class UltramanSplitPvpEngine {
       return
     }
 
+    // 双人联手打怪兽（Co-op）：单屏全宽大视野共享机位，左 P1 + 右 P2 并肩直面中央巨兽
+    if (this.splitMode === 'coop') {
+      const f0 = this.fighters[0]
+      const f1 = this.fighters[1]
+      const cam = this.cameras[0]
+      const midX = (f0.hero.currentX + f1.hero.currentX) * 0.5
+      const spreadX = Math.abs(f1.hero.currentX - f0.hero.currentX)
+      const giantPad = Math.max(0, this.kaiju.frontExtentZ - 6.0) * 0.45
+      const anyBeam = f0.effects.isHeroBeamActive() || f1.effects.isHeroBeamActive()
+      const targetCam = this.tmpCamTarget.set(0, 0, 0)
+      const targetLook = this.tmpLookTarget.set(0, 0, 0)
+
+      if (this.phase === 'match-over' && this.coopResult === 'victory') {
+        targetCam.set(midX, 9.6, 22.8)
+        targetLook.set(midX, 7.6, 8.6)
+      } else if (anyBeam) {
+        const beamPull = this.coopTeamBeamActive ? 2.4 : 1.2
+        targetCam.set(
+          midX * 0.55,
+          11.4 + giantPad * 0.22,
+          THREE.MathUtils.lerp(24.6, 21.8, wideFactor) + giantPad + beamPull,
+        )
+        targetLook.set(
+          this.kaiju.currentX * 0.45 + midX * 0.25,
+          9.2,
+          this.kaiju.getFrontSurfaceZ() - 1.8,
+        )
+      } else {
+        const spreadPad = Math.max(0, spreadX - 8.4) * 0.45
+        const camDistZ = THREE.MathUtils.lerp(26.2, 23.2, wideFactor) + giantPad + spreadPad
+        targetCam.set(midX * 0.55, 12.2 + giantPad * 0.26, camDistZ)
+        targetLook.set(
+          this.kaiju.currentX * 0.45 + midX * 0.35,
+          8.7,
+          this.kaiju.getFrontSurfaceZ() - 2.6,
+        )
+      }
+
+      f0.camAnchor.lerp(targetCam, 1 - Math.exp(-dt * 7.2))
+      f0.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 8.6))
+      cam.position.copy(f0.camAnchor)
+
+      f0.fovKick += (0 - f0.fovKick) * (1 - Math.exp(-dt * 10))
+      f1.fovKick += (0 - f1.fovKick) * (1 - Math.exp(-dt * 10))
+      const combinedKick = Math.abs(f0.fovKick) >= Math.abs(f1.fovKick) ? f0.fovKick : f1.fovKick
+      const narrowComp = Math.max(0, (1.35 - aspect) * 16)
+      cam.aspect = aspect
+      cam.fov = THREE.MathUtils.clamp(47 + narrowComp + combinedKick, 39, 64)
+      cam.updateProjectionMatrix()
+
+      f0.shakeTrauma = Math.max(0, f0.shakeTrauma - dt * 1.8)
+      f1.shakeTrauma = Math.max(0, f1.shakeTrauma - dt * 1.8)
+      const peakTrauma = Math.max(f0.shakeTrauma, f1.shakeTrauma)
+      const shake = peakTrauma * peakTrauma * 1.25
+      if (shake > 0.001) {
+        const t = this.elapsedTime
+        cam.position.x += (Math.sin(t * 47.3) * 0.6 + Math.sin(t * 31.7) * 0.4) * shake
+        cam.position.y += (Math.sin(t * 39.1) * 0.6 + Math.sin(t * 27.3) * 0.4) * shake
+      }
+      cam.lookAt(f0.lookAnchor)
+      if (shake > 0.001) {
+        cam.rotation.z += Math.sin(this.elapsedTime * 35.7) * 0.026 * shake
+      }
+      this.cameras[1].copy(cam)
+      return
+    }
+
     for (const slot of [0, 1] as const) {
       const f = this.fighters[slot]
       const opp = this.fighters[(1 - slot) as PvpSlot]
@@ -2523,26 +2621,7 @@ export class UltramanSplitPvpEngine {
       const targetCam = this.tmpCamTarget.set(0, 0, 0)
       const targetLook = this.tmpLookTarget.set(0, 0, 0)
 
-      if (this.splitMode === 'coop') {
-        const giantPad = Math.max(0, this.kaiju.frontExtentZ - 6.5) * 0.38
-        const sideLane = slot === 0 ? -1 : 1
-        if (this.phase === 'match-over' && this.coopResult === 'victory') {
-          targetCam.set(f.hero.currentX + sideLane * 2.2, 9.4, 21.8)
-          targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7.4, 0))
-        } else if (f.effects.isHeroBeamActive()) {
-          targetCam.set(f.hero.currentX + sideLane * THREE.MathUtils.lerp(4.4, 6.2, wideFactor), 10.6, 18.6 + giantPad)
-          targetLook.set(this.kaiju.currentX * 0.5, 9.2, this.kaiju.getFrontSurfaceZ() * 0.4)
-        } else {
-          const shoulderX = sideLane * THREE.MathUtils.lerp(3.2, 4.8, wideFactor)
-          const camDistZ = THREE.MathUtils.lerp(22.4, 20.6, wideFactor) + giantPad
-          targetCam.set(f.hero.currentX * 0.72 + shoulderX, 11.6 + giantPad * 0.2, camDistZ)
-          targetLook.set(
-            this.kaiju.currentX * 0.55 + f.hero.currentX * 0.2,
-            8.9,
-            this.kaiju.getFrontSurfaceZ() - 3.0,
-          )
-        }
-      } else if (this.phase === 'match-over' && this.matchWinner === slot) {
+      if (this.phase === 'match-over' && this.matchWinner === slot) {
         targetCam.set(s * 3.2, 9.2, s * 22.5)
         targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7, 0))
       } else if (this.beamClashActive) {
@@ -2597,7 +2676,7 @@ export class UltramanSplitPvpEngine {
     // 每帧显式只更新一次阴影贴图，双半屏相机共享同一张 ShadowMap
     this.renderer.shadowMap.needsUpdate = true
 
-    if (this.phase === 'menu') {
+    if (this.isSingleViewport()) {
       this.renderer.setScissorTest(false)
       this.renderer.setViewport(0, 0, w, h)
       if (this.useBloom) this.menuComposer.render()
@@ -2782,6 +2861,7 @@ export class UltramanSplitPvpEngine {
 
   public dispose() {
     this.disposed = true
+    setIdlePreloadPaused(false)
     this.unsubPreload?.()
     this.unsubPreload = null
     cancelAnimationFrame(this.rafId)

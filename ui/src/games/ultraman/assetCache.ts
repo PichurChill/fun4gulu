@@ -14,6 +14,7 @@ const registeredUrls = new Set<string>()
 const listeners = new Set<IdlePreloadListener>()
 const idleQueue: string[] = []
 let idleWorkerRunning = false
+let idlePreloadPaused = false
 
 function notifyPreloadListeners() {
   const snap = getAssetPreloadSnapshot()
@@ -100,10 +101,14 @@ function scheduleNextIdle(fn: () => void) {
 }
 
 function pumpIdleQueue() {
-  if (idleWorkerRunning) return
+  if (idleWorkerRunning || idlePreloadPaused) return
   idleWorkerRunning = true
 
   const step = () => {
+    if (idlePreloadPaused) {
+      idleWorkerRunning = false
+      return
+    }
     while (idleQueue.length > 0 && settledUrls.has(idleQueue[0]!)) {
       idleQueue.shift()
     }
@@ -119,11 +124,23 @@ function pumpIdleQueue() {
         // 后台预热单文件失败不影响主流程；用户真正点选时会再次拉取并按常规暴露错误
       })
       .finally(() => {
+        if (idlePreloadPaused) {
+          idleWorkerRunning = false
+          return
+        }
         scheduleNextIdle(step)
       })
   }
 
   scheduleNextIdle(step)
+}
+
+/** 实战战斗期间暂停后台预热，彻底避免大体积 ArrayBuffer 分配引发主线程 GC 停顿 */
+export function setIdlePreloadPaused(paused: boolean) {
+  idlePreloadPaused = paused
+  if (!paused) {
+    pumpIdleQueue()
+  }
 }
 
 /**

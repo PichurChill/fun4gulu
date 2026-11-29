@@ -518,7 +518,9 @@ onBeforeUnmount(() => {
         <RouterLink to="/ultraman" class="tac-btn" @click="handleExitToMenu">
           ‹ {{ msg('back') }}
         </RouterLink>
-        <span class="bar-title">GUTS // {{ msg('split') }}</span>
+        <span class="bar-title">
+          GUTS // {{ msg(splitMode === 'coop' ? 'splitModeCoop' : 'split') }}
+        </span>
       </div>
 
       <div v-if="hud.phase === 'menu'" class="bar-center-tabs">
@@ -836,10 +838,42 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ================= 双人分屏实战对战 HUD ================= -->
-    <div v-if="isBattleStage || hud.phase === 'match-over'" class="pvp-battle-hud">
-      <!-- 分屏激光分割线 -->
-      <div class="split-divider-line" />
+    <!-- ================= 双人实战对战 HUD（PvP 双分屏 / Co-op 单屏全宽合战） ================= -->
+    <div
+      v-if="isBattleStage || hud.phase === 'match-over'"
+      class="pvp-battle-hud"
+      :class="{ 'coop-single-screen': hud.splitMode === 'coop' }"
+    >
+      <!-- 分屏激光分割线（仅双人分屏对打显示，双人合战为单屏大视野） -->
+      <div v-if="hud.splitMode === 'pvp'" class="split-divider-line" />
+
+      <!-- Co-op 单屏全宽视觉冲击边光（合并 P1/P2 触发，彻底消除半屏竖向接缝） -->
+      <div
+        v-if="hud.splitMode === 'coop' && (slotFlash[0] !== 'none' || slotFlash[1] !== 'none')"
+        :key="'coop-fx-' + hud.fighters[0].impactFlashSeq + '-' + hud.fighters[1].impactFlashSeq"
+        class="vp-impact-fx"
+        :class="slotFlash[0] !== 'none' ? slotFlash[0] : slotFlash[1]"
+        aria-hidden="true"
+      />
+
+      <!-- Co-op 单屏全宽共享伤害/特技飘字层（坐标按单屏全宽投影） -->
+      <div v-if="hud.splitMode === 'coop'" class="vp-floating-layer coop-shared" aria-hidden="true">
+        <span
+          v-for="evt in [...floatingHits[0].value, ...floatingHits[1].value]"
+          :key="evt.id"
+          class="vp-float"
+          :class="evt.kind"
+          :style="{
+            left: evt.x + '%',
+            top: evt.y + '%',
+            color: evt.color,
+            '--fscale': evt.scale,
+            '--drift-x': (evt.driftX ?? 0) + 'px',
+          }"
+        >
+          {{ evt.text }}
+        </span>
+      </div>
 
       <!-- 顶部中央：PvP 三局两胜记分牌 / Co-op 共享巨兽 BOSS 血条 -->
       <div v-if="hud.splitMode === 'coop'" class="coop-boss-scoreboard">
@@ -932,17 +966,17 @@ onBeforeUnmount(() => {
           class="vp-cell"
           :class="'vp-p' + (slot + 1)"
         >
-          <!-- 分屏独立视觉冲击边光 -->
+          <!-- 分屏独立视觉冲击边光（仅 PvP 分屏；Co-op 已统一升至全屏边光层） -->
           <div
-            v-if="slotFlash[slot] !== 'none'"
+            v-if="hud.splitMode === 'pvp' && slotFlash[slot] !== 'none'"
             :key="'fx-' + hud.fighters[slot].impactFlashSeq"
             class="vp-impact-fx"
             :class="slotFlash[slot]"
             aria-hidden="true"
           />
 
-          <!-- 本视口独立伤害/特技飘字 -->
-          <div class="vp-floating-layer" aria-hidden="true">
+          <!-- 本视口独立伤害/特技飘字（仅 PvP 分屏；Co-op 使用全屏共享飘字层） -->
+          <div v-if="hud.splitMode === 'pvp'" class="vp-floating-layer" aria-hidden="true">
             <span
               v-for="evt in floatingHits[slot].value"
               :key="evt.id"
@@ -2057,7 +2091,7 @@ onBeforeUnmount(() => {
   height: 1px;
 }
 
-/* 双视口网格 */
+/* 双视口网格（PvP 左右/上下分屏；Co-op 单屏全宽仅做左下 P1 / 右下 P2 定位锚） */
 .viewport-grid {
   position: absolute;
   inset: 0;
@@ -2068,6 +2102,28 @@ onBeforeUnmount(() => {
 .pvp-split-cockpit.portrait .viewport-grid {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.pvp-split-cockpit.portrait .pvp-battle-hud.coop-single-screen .viewport-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.pvp-battle-hud.coop-single-screen .global-cutin {
+  top: 78px;
+}
+
+.pvp-battle-hud.coop-single-screen .vp-p2 .self-status-panel {
+  align-self: flex-end;
+}
+
+.pvp-battle-hud.coop-single-screen .incoming-ray-alert,
+.pvp-battle-hud.coop-single-screen .vp-skill-banner {
+  top: 74px;
+}
+
+.vp-floating-layer.coop-shared {
+  z-index: 24;
 }
 
 .vp-cell {

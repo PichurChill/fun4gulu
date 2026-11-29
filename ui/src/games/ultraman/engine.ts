@@ -4,7 +4,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { enqueueIdlePreload, subscribeAssetPreload } from './assetCache'
+import {
+  enqueueIdlePreload,
+  setIdlePreloadPaused,
+  subscribeAssetPreload,
+} from './assetCache'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
@@ -235,6 +239,8 @@ export class UltramanGameEngine {
 
   // 视觉冲击帧与镜头动效
   private hitStopTimer = 0
+  private hitStopCooldown = 0
+  private shadersWarmedUp = false
   private shakeTrauma = 0
   private fovKick = 0
   private impactFlashKind: BattleHudState['impactFlashKind'] = 'none'
@@ -571,6 +577,7 @@ export class UltramanGameEngine {
     this.applyHeroForm()
     this.applyMenuStageLayout()
     this.hero.triggerAction('pose-intro', 0.85)
+    this.warmupEffectsShaders()
     this.loadingProgress = 100
     this.assetsReady = true
     if (this.switchingTarget === 'init') {
@@ -578,6 +585,12 @@ export class UltramanGameEngine {
     }
     this.kickoffIdleAssetPreload()
     this.emitHud()
+  }
+
+  private warmupEffectsShaders() {
+    if (this.shadersWarmedUp || this.disposed) return
+    this.shadersWarmedUp = true
+    this.effects.warmupShaders(this.renderer, this.scene, this.camera)
   }
 
   public async setHero(heroId: HeroId): Promise<void> {
@@ -841,6 +854,7 @@ export class UltramanGameEngine {
     this.preferredTheme = theme
     this.gameMode = gameMode
     this.combatStyle = combatStyle
+    setIdlePreloadPaused(true)
     this.previewHero2.root.visible = false
     this.hero.setSideConfig(1, 0, 11.6)
     this.audio.unlock()
@@ -857,6 +871,7 @@ export class UltramanGameEngine {
     if (this.disposed) return
     await this.hero.load(this.loader, this.heroProfile)
     if (this.disposed) return
+    this.warmupEffectsShaders()
 
     this.waveIndex = THREE.MathUtils.clamp(startWaveIndex, 0, MONSTER_WAVES.length - 1)
     this.heroHp = this.heroMaxHp
@@ -1047,6 +1062,7 @@ export class UltramanGameEngine {
   }
 
   public stopToMenu() {
+    setIdlePreloadPaused(false)
     this.phase = 'menu'
     this.battleStage = 'melee'
     this.beamClashActive = false
@@ -1054,6 +1070,8 @@ export class UltramanGameEngine {
     this.pendingMeleeStrike = null
     this.bufferedInput = null
     this.bulletTimeLeft = 0
+    this.hitStopTimer = 0
+    this.hitStopCooldown = 0
     this.arena.setCosmicMode(false)
     this.audio.setDangerAlarm(false)
     this.audio.setChargeHum(0)
@@ -2024,13 +2042,16 @@ export class UltramanGameEngine {
   }
 
   private addHitStop(seconds: number) {
-    this.hitStopTimer = Math.max(this.hitStopTimer, seconds)
+    // 收敛单次顿帧上限并引入 280ms 冷却，防止连击时连续叠顿帧让玩家感觉画面卡死
+    if (this.hitStopCooldown > 0) return
+    this.hitStopTimer = Math.max(this.hitStopTimer, Math.min(0.042, seconds))
+    this.hitStopCooldown = 0.28
   }
 
   private triggerPerfectDodge(label = 'PERFECT DODGE!') {
     this.perfectDodges++
     this.recordPlayerMove('dodge')
-    this.bulletTimeLeft = 0.38
+    this.bulletTimeLeft = 0.26
     this.counterBonusTimer = 2.6
     this.gainEnergy(22)
     this.score += 380
@@ -2488,15 +2509,18 @@ export class UltramanGameEngine {
     }
 
     // 分层顿帧与完美闪避子弹时间流速调度
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
+    }
     let dt = rawDt
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt)
-      dt = rawDt * 0.08
+      dt = rawDt * 0.16
       // 顿帧冻结期间单独驱动怪兽高频肉体微抖，呈现拳拳到肉的扎实硬直震感！
       this.kaiju.stepHitstopVibration(rawDt)
     } else if (this.bulletTimeLeft > 0) {
       this.bulletTimeLeft = Math.max(0, this.bulletTimeLeft - rawDt)
-      dt = rawDt * 0.28
+      dt = rawDt * 0.42
     }
 
     this.stepSimulation(dt, rawDt, now)
@@ -3468,6 +3492,7 @@ export class UltramanGameEngine {
 
   public dispose() {
     this.disposed = true
+    setIdlePreloadPaused(false)
     this.unsubPreload?.()
     this.unsubPreload = null
     cancelAnimationFrame(this.rafId)

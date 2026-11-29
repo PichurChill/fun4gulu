@@ -350,6 +350,20 @@ export class BattleEffects {
   private readonly shockwaveGeo = new THREE.PlaneGeometry(2, 2)
   private readonly sphereBurstGeo = new THREE.SphereGeometry(1, 20, 16)
   private readonly slashGeo = buildCurvedSlashGeometry(2.4, 5.2, Math.PI * 1.05, 24)
+
+  // 投射物共享几何体与预编译火球 Shader 池（避免战斗中途反复创建/销毁 BufferGeometry 与编译 GLSL 造成卡顿）
+  private readonly sharedPunchNormalGeo = new THREE.TorusGeometry(0.95, 0.11, 8, 24, Math.PI * 1.35)
+  private readonly sharedPunchFinisherGeo = new THREE.TorusGeometry(1.55, 0.18, 8, 28, Math.PI * 1.35)
+  private readonly sharedPalmCoreGeo = new THREE.SphereGeometry(0.68, 12, 10)
+  private readonly sharedPalmAuraGeo = new THREE.SphereGeometry(1.15, 12, 10)
+  private readonly sharedKickOuterGeo = new THREE.TorusGeometry(1.45, 0.18, 8, 24)
+  private readonly sharedKickInnerGeo = new THREE.TorusGeometry(0.88, 0.12, 8, 20)
+  private readonly sharedFireballInnerGeo = new THREE.SphereGeometry(1.58, 18, 14)
+  private readonly sharedFireballOuterGeo = new THREE.SphereGeometry(2.38, 14, 12)
+  private readonly sharedLavaMaterials: THREE.ShaderMaterial[] = []
+  private lavaMatCursor = 0
+  private readonly warmupFireballMesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
+
   private readonly flareTex: THREE.CanvasTexture
   private readonly sparkTex: THREE.CanvasTexture
 
@@ -985,6 +999,71 @@ export class BattleEffects {
     this.warningRing.position.set(0, 0.08, 13.2)
     this.warningRing.visible = false
     this.group.add(this.warningRing)
+
+    // 标记所有投射物共享几何体，removeProjectileAt 不会误销毁
+    const sharedGeos: THREE.BufferGeometry[] = [
+      this.sharedPunchNormalGeo,
+      this.sharedPunchFinisherGeo,
+      this.sharedPalmCoreGeo,
+      this.sharedPalmAuraGeo,
+      this.sharedKickOuterGeo,
+      this.sharedKickInnerGeo,
+      this.sharedFireballInnerGeo,
+      this.sharedFireballOuterGeo,
+    ]
+    for (const geo of sharedGeos) {
+      geo.userData.shared = true
+    }
+
+    // 预创建熔岩火球 ShaderMaterial 对象池与隐藏预热网格，彻底杜绝战斗中吐火球时的 GLSL 同步编译卡顿
+    for (let i = 0; i < 4; i++) {
+      const mat = createLavaFireballMaterial(0xff5a2c)
+      mat.userData.shared = true
+      this.sharedLavaMaterials.push(mat)
+    }
+    this.warmupFireballMesh = new THREE.Mesh(
+      this.sharedFireballInnerGeo,
+      this.sharedLavaMaterials[0]!,
+    )
+    this.warmupFireballMesh.visible = false
+    this.warmupFireballMesh.position.set(0, -120, 0)
+    this.group.add(this.warmupFireballMesh)
+  }
+
+  /**
+   * 一次性预编译本特效系统内所有默认隐藏的 ShaderMaterial（等离子光线、穹顶护盾、冲击波、能量爆环、斩击、预警圈、熔岩火球、肢体拖尾）
+   * 彻底消除战斗中首次放招/吐火球时的 WebGL 主线程同步编译冻结
+   */
+  public warmupShaders(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+  ) {
+    const targets: THREE.Object3D[] = [
+      this.heroBeamGroup,
+      this.kaijuBeamGroup,
+      this.clashGroup,
+      this.shieldMesh,
+      this.rainbowGroup,
+      this.warningRing,
+      this.warmupFireballMesh,
+    ]
+    if (this.shockwaves[0]) targets.push(this.shockwaves[0].mesh)
+    if (this.energySpheres[0]) targets.push(this.energySpheres[0].mesh)
+    if (this.slashes[0]) targets.push(this.slashes[0].mesh)
+    if (this.flares[0]) targets.push(this.flares[0].mesh)
+    const firstTrail = this.limbTrails.values().next().value
+    if (firstTrail) targets.push(firstTrail.mesh)
+
+    const prevVis = targets.map((o) => o.visible)
+    for (const o of targets) o.visible = true
+    try {
+      renderer.compile(scene, camera)
+    } finally {
+      for (let i = 0; i < targets.length; i++) {
+        targets[i]!.visible = prevVis[i]!
+      }
+    }
   }
 
   public setHeroTheme(profile: HeroProfile) {
@@ -1292,9 +1371,8 @@ export class BattleEffects {
     side: 'left' | 'right',
     finisher: boolean,
   ) {
-    const radius = finisher ? 1.55 : 0.95
     const wave = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, finisher ? 0.18 : 0.11, 8, 28, Math.PI * 1.35),
+      finisher ? this.sharedPunchFinisherGeo : this.sharedPunchNormalGeo,
       new THREE.MeshBasicMaterial({
         color: finisher ? 0xffd166 : this.themeBurstColor,
         transparent: true,
@@ -1333,12 +1411,12 @@ export class BattleEffects {
   ) {
     const grp = new THREE.Group()
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.68, 12, 10),
+      this.sharedPalmCoreGeo,
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
     )
     core.scale.set(0.85, 0.85, 2.3)
     const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 12, 10),
+      this.sharedPalmAuraGeo,
       new THREE.MeshBasicMaterial({
         color: this.themeBeamColor,
         transparent: true,
@@ -1383,7 +1461,7 @@ export class BattleEffects {
   public spawnKickWave(origin: THREE.Vector3, target: THREE.Vector3, damage: number) {
     const grp = new THREE.Group()
     const outer = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.18, 8, 24),
+      this.sharedKickOuterGeo,
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
@@ -1393,7 +1471,7 @@ export class BattleEffects {
       }),
     )
     const inner = new THREE.Mesh(
-      new THREE.TorusGeometry(0.88, 0.12, 8, 20),
+      this.sharedKickInnerGeo,
       new THREE.MeshBasicMaterial({
         color: 0xfef08a,
         transparent: true,
@@ -1442,7 +1520,7 @@ export class BattleEffects {
     })
   }
 
-  /** 熔岩焦壳裂纹 Shader 巨型火球（或紫瞳能量弹） */
+  /** 熔岩焦壳裂纹 Shader 巨型火球（复用预编译 ShaderMaterial 池，战斗中零 GLSL 编译卡顿） */
   public spawnKaijuFireball(
     origin: THREE.Vector3,
     target: THREE.Vector3,
@@ -1451,10 +1529,13 @@ export class BattleEffects {
     speed = 24,
   ) {
     const fireball = new THREE.Group()
-    const lavaMat = createLavaFireballMaterial(colorHex)
-    const inner = new THREE.Mesh(new THREE.SphereGeometry(1.58, 20, 16), lavaMat)
+    const lavaMat = this.sharedLavaMaterials[this.lavaMatCursor % this.sharedLavaMaterials.length]!
+    this.lavaMatCursor = (this.lavaMatCursor + 1) % this.sharedLavaMaterials.length
+    lavaMat.uniforms.uColor!.value.setHex(colorHex)
+    lavaMat.uniforms.uTime!.value = 0
+    const inner = new THREE.Mesh(this.sharedFireballInnerGeo, lavaMat)
     const outer = new THREE.Mesh(
-      new THREE.SphereGeometry(2.38, 16, 14),
+      this.sharedFireballOuterGeo,
       new THREE.MeshBasicMaterial({
         color: colorHex,
         transparent: true,
@@ -2026,9 +2107,15 @@ export class BattleEffects {
     proj.mesh.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) {
         const m = node as THREE.Mesh
-        m.geometry.dispose()
+        if (!m.geometry.userData?.shared) {
+          m.geometry.dispose()
+        }
         const mats = Array.isArray(m.material) ? m.material : [m.material]
-        for (const mat of mats) mat.dispose()
+        for (const mat of mats) {
+          if (!mat.userData?.shared) {
+            mat.dispose()
+          }
+        }
       } else if ((node as THREE.Sprite).isSprite) {
         ;(node as THREE.Sprite).material.dispose()
       }
@@ -2125,6 +2212,15 @@ export class BattleEffects {
     this.shockwaveGeo.dispose()
     this.sphereBurstGeo.dispose()
     this.slashGeo.dispose()
+    this.sharedPunchNormalGeo.dispose()
+    this.sharedPunchFinisherGeo.dispose()
+    this.sharedPalmCoreGeo.dispose()
+    this.sharedPalmAuraGeo.dispose()
+    this.sharedKickOuterGeo.dispose()
+    this.sharedKickInnerGeo.dispose()
+    this.sharedFireballInnerGeo.dispose()
+    this.sharedFireballOuterGeo.dispose()
+    for (const mat of this.sharedLavaMaterials) mat.dispose()
     this.flareTex.dispose()
     this.sparkTex.dispose()
     this.heroBeamInner.geometry.dispose()
