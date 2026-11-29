@@ -145,6 +145,8 @@ const messages = {
           prevStep: '上一步',
           p1Slot: 'PLAYER 01',
           p2Slot: 'PLAYER 02',
+          selectingNow: '正在选人',
+          rosterKeyHint: 'P1: A / D 选人 · P2: ← / → 选人',
           pressHint: '点击或方向键选择模式 · Enter 确认 · Esc 返回'
         },
         mocapTestButton: '体感测试（纯动捕）',
@@ -737,6 +739,8 @@ const messages = {
           prevStep: 'BACK',
           p1Slot: 'PLAYER 01',
           p2Slot: 'PLAYER 02',
+          selectingNow: 'SELECTING',
+          rosterKeyHint: 'P1: A / D · P2: ← / →',
           pressHint: 'Click or Arrow Keys to Navigate · Enter Confirm · Esc Back'
         },
         mocapTestButton: 'Motion Test (Pure)',
@@ -1329,6 +1333,8 @@ const messages = {
           prevStep: '戻る',
           p1Slot: 'PLAYER 01',
           p2Slot: 'PLAYER 02',
+          selectingNow: '選択中',
+          rosterKeyHint: 'P1: A / D · P2: ← / →',
           pressHint: 'クリックまたは矢印キーで選択・Enter決定・Esc戻る'
         },
         mocapTestButton: '体感テスト（技なし）',
@@ -1921,6 +1927,8 @@ const messages = {
           prevStep: '이전',
           p1Slot: 'PLAYER 01',
           p2Slot: 'PLAYER 02',
+          selectingNow: '선택 중',
+          rosterKeyHint: 'P1: A / D · P2: ← / →',
           pressHint: '클릭 또는 방향키 선택 · Enter 확인 · Esc 뒤로'
         },
         mocapTestButton: '모션 테스트(순수)',
@@ -2513,6 +2521,8 @@ const messages = {
           prevStep: 'RETOUR',
           p1Slot: 'JOUEUR 01',
           p2Slot: 'JOUEUR 02',
+          selectingNow: 'SÉLECTION',
+          rosterKeyHint: 'J1: A / D · J2: ← / →',
           pressHint: 'Clic ou flèches pour choisir · Entrée valider · Échap retour'
         },
         mocapTestButton: 'Test Motion (Pur)',

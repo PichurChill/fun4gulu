@@ -9,7 +9,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'gomora-mecha',
     modelUrl: '/models/ultraman/gomora-mecha.glb',
-    maxHp: 1120,
+    maxHp: 1900,
     targetHeight: 16.8,
     baseZ: -1.2,
     accentColor: 0xff5a2c,
@@ -23,7 +23,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'baltan',
     modelUrl: '/models/ultraman/baltan.glb',
-    maxHp: 1260,
+    maxHp: 2200,
     targetHeight: 16.0,
     baseZ: -1.4,
     accentColor: 0x38bdf8,
@@ -37,7 +37,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'zetton',
     modelUrl: '/models/ultraman/zetton.glb',
-    maxHp: 1480,
+    maxHp: 2600,
     targetHeight: 17.4,
     baseZ: -1.5,
     accentColor: 0xff9f1c,
@@ -51,7 +51,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'ganq',
     modelUrl: '/models/ultraman/ganq.glb',
-    maxHp: 1620,
+    maxHp: 2900,
     targetHeight: 16.8,
     baseZ: -1.6,
     accentColor: 0xb048ff,
@@ -66,7 +66,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'gatanothor',
     modelUrl: '/models/ultraman/gatanothor.glb',
-    maxHp: 1920,
+    maxHp: 3500,
     targetHeight: 19.2,
     baseZ: -2.2,
     accentColor: 0xa855f7,

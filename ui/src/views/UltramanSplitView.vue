@@ -7,6 +7,7 @@ import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import {
+  COOP_MONSTER_HP_MUL,
   UltramanSplitPvpEngine,
   type PvpFighterHud,
   type PvpHudState,
@@ -113,8 +114,8 @@ const hud = reactive<PvpHudState>({
   coopWaveIndex: 0,
   coopTotalWaves: MONSTER_WAVES.length,
   coopMonsterId: MONSTER_WAVES[0]!.id,
-  coopMonsterHp: Math.round(MONSTER_WAVES[0]!.maxHp * 1.45),
-  coopMonsterMaxHp: Math.round(MONSTER_WAVES[0]!.maxHp * 1.45),
+  coopMonsterHp: Math.round(MONSTER_WAVES[0]!.maxHp * COOP_MONSTER_HP_MUL),
+  coopMonsterMaxHp: Math.round(MONSTER_WAVES[0]!.maxHp * COOP_MONSTER_HP_MUL),
   coopMonsterState: 'idle',
   coopMonsterSpecialHintKey: null,
   coopWarningSlots: [null, null],

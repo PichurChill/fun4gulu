@@ -35,6 +35,7 @@ type MainEntryId = 'solo-kaiju' | 'coop-kaiju' | 'versus' | 'dojo' | 'mocap'
 const menuStep = ref<ConsoleMenuStep>('mode')
 const focusedMainEntry = ref<MainEntryId>('solo-kaiju')
 const playerCount = ref<1 | 2>(1)
+const activeRosterSlot = ref<1 | 2>(1)
 const selectedSplitMode = ref<SplitMatchMode>('pvp')
 const selectedMode = ref<ControlMode>('camera')
 const selectedGameMode = ref<GameMode>('story')
@@ -597,6 +598,23 @@ function selectHero2(id: HeroId) {
   void engine?.setPreviewHero2(id)
 }
 
+/** 街霸/马里奥赛车式共享花名册点选：单人直选 P1，双人按当前光标槽选人 */
+function pickRosterHero(id: HeroId) {
+  if (playerCount.value === 2 && activeRosterSlot.value === 2) {
+    selectHero2(id)
+  } else {
+    selectHero(id)
+  }
+}
+
+function stepHeroSelection(slot: 1 | 2, delta: -1 | 1) {
+  const cur = slot === 1 ? selectedHero.value : selectedHero2.value
+  const idx = HERO_IDS.indexOf(cur)
+  const next = HERO_IDS[(idx + delta + HERO_IDS.length) % HERO_IDS.length]!
+  if (slot === 1) selectHero(next)
+  else selectHero2(next)
+}
+
 function handlePreviewForm2() {
   engine?.audio.unlock()
   engine?.previewNextForm2()
@@ -658,6 +676,7 @@ function enterMainEntry(entry: MainEntryId) {
     engine?.setControlMode('camera')
     engine?.setMenuPreviewMode('mocap-test')
   }
+  activeRosterSlot.value = 1
   menuStep.value = 'hero'
   syncMenuStagePreset()
 }
@@ -885,6 +904,28 @@ function onKeyDown(e: KeyboardEvent) {
       } else if (e.code === 'Enter') {
         e.preventDefault()
         enterMainEntry(focusedMainEntry.value)
+      }
+    } else if (menuStep.value === 'hero') {
+      // 街霸/拳皇式双人独立按键抢选：P1 用 A/D，P2 用 ←/→；单人模式下 A/D 与 ←/→ 均可切人
+      if (e.code === 'KeyA') {
+        e.preventDefault()
+        activeRosterSlot.value = 1
+        stepHeroSelection(1, -1)
+      } else if (e.code === 'KeyD') {
+        e.preventDefault()
+        activeRosterSlot.value = 1
+        stepHeroSelection(1, 1)
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault()
+        if (playerCount.value === 2) activeRosterSlot.value = 2
+        stepHeroSelection(playerCount.value === 2 ? 2 : 1, -1)
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault()
+        if (playerCount.value === 2) activeRosterSlot.value = 2
+        stepHeroSelection(playerCount.value === 2 ? 2 : 1, 1)
+      } else if (e.code === 'Enter') {
+        e.preventDefault()
+        goMenuStep('stage')
       }
     }
     return
@@ -1416,13 +1457,22 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- ================= STEP 2：主机格斗角色选择（上方 70% 全身正面 3D 预览 · 底部经典横排选人） ================= -->
+      <!-- ================= STEP 2：街霸 / 拳皇 / 马里奥赛车式共享中央花名册选角（绝不溢出屏幕） ================= -->
       <div v-else-if="menuStep === 'hero'" class="console-hero-screen">
-        <!-- 角色舞台悬浮铭牌（1P 居中/左，2P 左右分立对应双奥 3D 站位） -->
+        <!-- 顶部左右对称战士档案名片 + 中央 VS/CO-OP 徽标（对应下方 3D 双雄实景站位） -->
         <div class="hero-showcase-plates" :class="{ dual: playerCount === 2 }">
-          <div class="showcase-plate p1">
-            <div class="plate-slot-tag">
-              {{ playerCount === 2 ? t('message.ultramanView.consoleMenu.p1Slot') : selectedHero.toUpperCase() }}
+          <div
+            class="showcase-plate p1"
+            :class="{ 'slot-focused': playerCount === 2 && activeRosterSlot === 1 }"
+            @click="playerCount === 2 && (activeRosterSlot = 1)"
+          >
+            <div class="plate-head-row">
+              <span class="plate-slot-tag">
+                {{ playerCount === 2 ? t('message.ultramanView.consoleMenu.p1Slot') : selectedHero.toUpperCase() }}
+              </span>
+              <span v-if="playerCount === 2 && activeRosterSlot === 1" class="slot-live-pill p1">
+                ● {{ t('message.ultramanView.consoleMenu.selectingNow') }}
+              </span>
             </div>
             <div class="plate-name-line">
               <strong>{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
@@ -1440,19 +1490,33 @@ onUnmounted(() => {
               v-if="hud.hasForms"
               type="button"
               class="form-preview-btn"
-              @click="handlePreviewForm"
+              @click.stop="handlePreviewForm"
             >
               ↻ {{ t('message.ultramanView.switchFormPreview') }}
             </button>
           </div>
 
-          <div v-if="playerCount === 2" class="showcase-plate p2">
-            <div class="plate-slot-tag p2">{{ t('message.ultramanView.consoleMenu.p2Slot') }}</div>
+          <div v-if="playerCount === 2" class="hero-versus-crest" :class="selectedSplitMode">
+            <span>{{ selectedSplitMode === 'coop' ? 'CO-OP' : 'VS' }}</span>
+          </div>
+
+          <div
+            v-if="playerCount === 2"
+            class="showcase-plate p2"
+            :class="{ 'slot-focused': activeRosterSlot === 2 }"
+            @click="activeRosterSlot = 2"
+          >
+            <div class="plate-head-row p2">
+              <span v-if="activeRosterSlot === 2" class="slot-live-pill p2">
+                ● {{ t('message.ultramanView.consoleMenu.selectingNow') }}
+              </span>
+              <span class="plate-slot-tag p2">{{ t('message.ultramanView.consoleMenu.p2Slot') }}</span>
+            </div>
             <div class="plate-name-line">
-              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</strong>
               <span v-if="hud.previewHero2HasForms" class="form-pill" :class="hud.previewHero2Form">
                 {{ t(`message.ultramanView.forms.${hud.previewHero2Form}`) }}
               </span>
+              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</strong>
             </div>
             <div class="plate-role">{{ t(`message.ultramanView.heroRoles.${selectedHero2}`) }}</div>
             <div class="plate-stats-row">
@@ -1464,14 +1528,14 @@ onUnmounted(() => {
               v-if="hud.previewHero2HasForms"
               type="button"
               class="form-preview-btn"
-              @click="handlePreviewForm2"
+              @click.stop="handlePreviewForm2"
             >
               ↻ {{ t('message.ultramanView.switchFormPreview') }}
             </button>
           </div>
         </div>
 
-        <!-- 底部经典主机格斗横排选人甲板 -->
+        <!-- 底部正中：共享单排 4 英雄花名册（街霸/马里奥赛车双色光标 + 一键指定 P1/P2） -->
         <div class="console-roster-dock" :class="{ dual: playerCount === 2 }">
           <div v-if="cameraError && selectedGameMode === 'mocap-test'" class="camera-alert inline-alert">
             <div class="camera-alert-text">
@@ -1486,26 +1550,108 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- 1P 单人横排 4 英雄大卡 + 右侧确认进入下一步 -->
-          <div v-if="playerCount === 1" class="roster-row-1p">
-            <div class="roster-strip-4">
-              <button
+          <!-- 2P 模式顶部紧凑光标切换条 -->
+          <div v-if="playerCount === 2" class="roster-cursor-bar">
+            <button
+              type="button"
+              class="cursor-slot-btn p1"
+              :class="{ active: activeRosterSlot === 1 }"
+              @click="activeRosterSlot = 1"
+            >
+              <span class="cursor-badge p1">P1</span>
+              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</strong>
+              <em v-if="activeRosterSlot === 1">{{ t('message.ultramanView.consoleMenu.selectingNow') }}</em>
+            </button>
+
+            <span class="roster-key-hint">{{ t('message.ultramanView.consoleMenu.rosterKeyHint') }}</span>
+
+            <button
+              type="button"
+              class="cursor-slot-btn p2"
+              :class="{ active: activeRosterSlot === 2 }"
+              @click="activeRosterSlot = 2"
+            >
+              <em v-if="activeRosterSlot === 2">{{ t('message.ultramanView.consoleMenu.selectingNow') }}</em>
+              <strong>{{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</strong>
+              <span class="cursor-badge p2">P2</span>
+            </button>
+          </div>
+
+          <!-- 共享 4 人核心花名册 + 右侧确认主按钮（单双人统一 4 格，绝不撑破屏幕） -->
+          <div class="roster-main-row">
+            <div class="roster-strip-4 shared">
+              <div
                 v-for="id in HERO_IDS"
-                :key="'h1-' + id"
-                type="button"
-                class="roster-tile"
-                :class="[id, { active: selectedHero === id, loading: hud.switchingTarget === 'hero:' + id }]"
-                @click="selectHero(id)"
+                :key="'shared-' + id"
+                role="button"
+                tabindex="0"
+                class="roster-tile shared"
+                :class="[
+                  id,
+                  {
+                    'p1-selected': selectedHero === id,
+                    'p2-selected': playerCount === 2 && selectedHero2 === id,
+                    'both-selected': playerCount === 2 && selectedHero === id && selectedHero2 === id,
+                    loading:
+                      hud.switchingTarget === 'hero:' + id ||
+                      (playerCount === 2 && hud.switchingTarget === 'hero2:' + id),
+                  },
+                ]"
+                @click="pickRosterHero(id)"
+                @keydown.enter.prevent="pickRosterHero(id)"
               >
                 <span class="tile-accent" />
+                <!-- 街霸/马里奥赛车式双色角标（左 P1 冰蓝 · 右 P2 烈焰橙） -->
+                <div class="tile-cursor-badges">
+                  <span v-if="selectedHero === id" class="cursor-pin p1">
+                    {{ playerCount === 2 ? 'P1' : '★' }}
+                  </span>
+                  <span v-if="playerCount === 2 && selectedHero2 === id" class="cursor-pin p2">
+                    P2
+                  </span>
+                </div>
+
                 <div class="tile-top">
                   <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
-                  <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
+                  <span
+                    v-if="
+                      hud.switchingTarget === 'hero:' + id ||
+                      (playerCount === 2 && hud.switchingTarget === 'hero2:' + id)
+                    "
+                    class="mini-spinner"
+                  />
                   <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
                 </div>
                 <small>{{ t(`message.ultramanView.heroRoles.${id}`) }}</small>
-              </button>
+
+                <!-- 2P 快捷直选双钮：不用切换焦点也能一键指定 P1 或 P2 -->
+                <div v-if="playerCount === 2" class="tile-quick-assign">
+                  <button
+                    type="button"
+                    class="quick-assign-btn p1"
+                    :class="{ picked: selectedHero === id }"
+                    @click.stop="
+                      activeRosterSlot = 1;
+                      selectHero(id)
+                    "
+                  >
+                    P1
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-assign-btn p2"
+                    :class="{ picked: selectedHero2 === id }"
+                    @click.stop="
+                      activeRosterSlot = 2;
+                      selectHero2(id)
+                    "
+                  >
+                    P2
+                  </button>
+                </div>
+              </div>
             </div>
+
             <button
               type="button"
               class="console-next-cta"
@@ -1523,56 +1669,6 @@ onUnmounted(() => {
               </span>
               <span class="cta-chevron">›</span>
             </button>
-          </div>
-
-          <!-- 2P 双人左右对称选人甲板 + 中央进入下一步 -->
-          <div v-else class="roster-row-2p">
-            <div class="dual-roster-group p1">
-              <div class="dual-group-label">P1 · {{ t(`message.ultramanView.heroNames.${selectedHero}`) }}</div>
-              <div class="roster-strip-4 compact">
-                <button
-                  v-for="id in HERO_IDS"
-                  :key="'p1h-' + id"
-                  type="button"
-                  class="roster-tile compact"
-                  :class="[id, { active: selectedHero === id, loading: hud.switchingTarget === 'hero:' + id }]"
-                  @click="selectHero(id)"
-                >
-                  <span class="tile-accent" />
-                  <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
-                  <span v-if="hud.switchingTarget === 'hero:' + id" class="mini-spinner" />
-                  <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              class="console-next-cta dual-center-cta"
-              @click="goMenuStep('stage')"
-            >
-              <span>{{ t('message.ultramanView.consoleMenu.nextStage') }}</span>
-              <span class="cta-chevron">›</span>
-            </button>
-
-            <div class="dual-roster-group p2">
-              <div class="dual-group-label p2">P2 · {{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</div>
-              <div class="roster-strip-4 compact">
-                <button
-                  v-for="id in HERO_IDS"
-                  :key="'p2h-' + id"
-                  type="button"
-                  class="roster-tile compact p2"
-                  :class="[id, { active: selectedHero2 === id, loading: hud.switchingTarget === 'hero2:' + id }]"
-                  @click="selectHero2(id)"
-                >
-                  <span class="tile-accent" />
-                  <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
-                  <span v-if="hud.switchingTarget === 'hero2:' + id" class="mini-spinner" />
-                  <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -5580,38 +5676,110 @@ onUnmounted(() => {
   color: rgba(203, 213, 225, 0.72);
 }
 
-/* STEP 2: 角色选择（上方全身正面秀台 + 底部横排选人栏） */
+/* STEP 2: 街霸 / 拳皇 / 马里奥赛车式共享中央花名册选角（严控视口边界，绝不溢出） */
 .console-hero-screen {
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-height: 0;
-  padding-top: 14px;
+  min-width: 0;
+  padding-top: 12px;
+  gap: 10px;
 }
 .hero-showcase-plates {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 12px;
   pointer-events: none;
+  width: 100%;
+  min-width: 0;
+}
+.hero-versus-crest {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 5px 16px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 58, 138, 0.82));
+  border: 1.5px solid rgba(250, 204, 21, 0.85);
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.35);
+}
+.hero-versus-crest span {
+  font-size: 16px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 2px;
+  color: #fef08a;
+}
+.hero-versus-crest.coop {
+  border-color: rgba(74, 222, 128, 0.9);
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.35);
+}
+.hero-versus-crest.coop span {
+  color: #86efac;
 }
 .showcase-plate {
   pointer-events: auto;
-  width: min(290px, 40vw);
-  padding: 12px 15px;
-  background: rgba(7, 16, 30, 0.68);
+  width: clamp(195px, 24vw, 272px);
+  max-width: calc(50% - 28px);
+  min-width: 0;
+  padding: 11px 14px;
+  background: rgba(7, 16, 30, 0.72);
   backdrop-filter: blur(8px);
-  border-left: 4px solid var(--hero-accent);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-left: 4px solid #38e8ff;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.hero-showcase-plates.dual .showcase-plate {
+  cursor: pointer;
+}
+.showcase-plate.p1.slot-focused {
+  border-color: rgba(56, 232, 255, 0.85);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(56, 232, 255, 0.32);
 }
 .showcase-plate.p2 {
-  border-left: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
   border-right: 4px solid #fb923c;
   align-items: flex-end;
   text-align: right;
+}
+.showcase-plate.p2.slot-focused {
+  border-color: rgba(251, 146, 60, 0.9);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(251, 146, 60, 0.34);
+}
+.plate-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.plate-head-row.p2 {
+  justify-content: flex-end;
+}
+.slot-live-pill {
+  padding: 1px 7px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.slot-live-pill.p1 {
+  background: rgba(56, 232, 255, 0.22);
+  border: 1px solid #38e8ff;
+  color: #7dd3fc;
+}
+.slot-live-pill.p2 {
+  background: rgba(251, 146, 60, 0.22);
+  border: 1px solid #fb923c;
+  color: #fdba74;
 }
 .plate-slot-tag {
   font-size: 10px;
@@ -5626,9 +5794,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .plate-name-line strong {
-  font-size: 26px;
+  font-size: clamp(20px, 2.2vw, 26px);
   font-weight: 900;
   font-style: italic;
   color: #ffffff;
@@ -5672,41 +5841,127 @@ onUnmounted(() => {
   background: linear-gradient(90deg, #a855f7, #f472b6);
 }
 
+/* 底部正中：共享中央角色花名册甲板（始终约束在视口宽度内，绝不横向溢出） */
 .console-roster-dock {
   pointer-events: auto;
+  width: min(980px, 100%);
+  max-width: 100%;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
-.roster-row-1p {
+.roster-cursor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: rgba(7, 16, 30, 0.82);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 100%, 0 100%);
+}
+.cursor-slot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: rgba(15, 28, 48, 0.72);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.cursor-slot-btn strong {
+  color: #ffffff;
+  font-size: 13px;
+}
+.cursor-slot-btn em {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+}
+.cursor-slot-btn.p1.active {
+  border-color: #38e8ff;
+  background: rgba(14, 78, 118, 0.88);
+  box-shadow: 0 0 16px rgba(56, 232, 255, 0.32);
+}
+.cursor-slot-btn.p1.active em {
+  background: #38e8ff;
+  color: #050d1a;
+}
+.cursor-slot-btn.p2.active {
+  border-color: #fb923c;
+  background: rgba(154, 52, 18, 0.82);
+  box-shadow: 0 0 16px rgba(251, 146, 60, 0.34);
+}
+.cursor-slot-btn.p2.active em {
+  background: #fb923c;
+  color: #050d1a;
+}
+.cursor-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 900;
+  font-style: italic;
+  color: #050d1a;
+}
+.cursor-badge.p1 {
+  background: #38e8ff;
+}
+.cursor-badge.p2 {
+  background: #fb923c;
+}
+.roster-key-hint {
+  font-size: 11px;
+  font-weight: 800;
+  color: #94a3b8;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+}
+
+.roster-main-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: stretch;
-  gap: 14px;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
 }
 .roster-strip-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+  min-width: 0;
 }
 .roster-tile {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 14px;
-  background: rgba(10, 22, 40, 0.82);
+  min-width: 0;
+  padding: 22px 12px 10px;
+  background: rgba(10, 22, 40, 0.84);
   backdrop-filter: blur(8px);
-  border: 1.5px solid rgba(148, 163, 184, 0.3);
+  border: 2px solid rgba(148, 163, 184, 0.3);
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
   color: #e2e8f0;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  user-select: none;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 .roster-tile:hover {
   transform: translateY(-3px);
-  border-color: rgba(125, 211, 252, 0.8);
+  border-color: rgba(125, 211, 252, 0.85);
 }
 .roster-tile .tile-accent {
   position: absolute;
@@ -5716,75 +5971,117 @@ onUnmounted(() => {
   height: 3px;
   background: #475569;
 }
-.roster-tile.active {
+.roster-tile.p1-selected {
   border-color: #38e8ff;
-  background: linear-gradient(180deg, rgba(56, 232, 255, 0.24), rgba(10, 22, 40, 0.92));
-  box-shadow: 0 0 22px rgba(56, 232, 255, 0.28);
+  background: linear-gradient(180deg, rgba(56, 232, 255, 0.24), rgba(10, 22, 40, 0.94));
+  box-shadow: 0 0 22px rgba(56, 232, 255, 0.32);
 }
-.roster-tile.active .tile-accent {
+.roster-tile.p1-selected .tile-accent {
   background: #38e8ff;
 }
-.roster-tile.p2.active {
+.roster-tile.p2-selected {
   border-color: #fb923c;
-  background: linear-gradient(180deg, rgba(251, 146, 60, 0.26), rgba(10, 22, 40, 0.92));
-  box-shadow: 0 0 22px rgba(251, 146, 60, 0.28);
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.24), rgba(10, 22, 40, 0.94));
+  box-shadow: 0 0 22px rgba(251, 146, 60, 0.32);
 }
-.roster-tile.p2.active .tile-accent {
+.roster-tile.p2-selected .tile-accent {
   background: #fb923c;
+}
+.roster-tile.both-selected {
+  border-color: #facc15;
+  background: linear-gradient(135deg, rgba(56, 232, 255, 0.26) 0%, rgba(10, 22, 40, 0.94) 50%, rgba(251, 146, 60, 0.28) 100%);
+  box-shadow: -6px 0 18px rgba(56, 232, 255, 0.32), 6px 0 18px rgba(251, 146, 60, 0.32);
+}
+.roster-tile.both-selected .tile-accent {
+  background: linear-gradient(90deg, #38e8ff 0%, #38e8ff 50%, #fb923c 50%, #fb923c 100%);
 }
 .roster-tile.loading {
   border-color: #facc15 !important;
+}
+.tile-cursor-badges {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  right: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.cursor-pin {
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1.25;
+  color: #050d1a;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.cursor-pin.p1 {
+  background: #38e8ff;
+}
+.cursor-pin.p2 {
+  margin-left: auto;
+  background: #fb923c;
 }
 .tile-top {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 .roster-tile strong {
   font-size: 16px;
   font-weight: 900;
   color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tile-code {
   font-size: 10px;
   font-weight: 900;
   color: #94a3b8;
-  letter-spacing: 1px;
+  letter-spacing: 0.8px;
+  flex-shrink: 0;
 }
 .roster-tile small {
   font-size: 10px;
   color: #cbd5e1;
   line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-.roster-row-2p {
+.tile-quick-assign {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: end;
-  gap: 14px;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 4px;
 }
-.dual-roster-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.dual-group-label {
-  font-size: 11px;
+.quick-assign-btn {
+  padding: 3px 0;
+  font-size: 10px;
   font-weight: 900;
-  letter-spacing: 1.2px;
-  color: #38e8ff;
+  font-style: italic;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
-.dual-group-label.p2 {
-  text-align: right;
-  color: #fb923c;
+.quick-assign-btn.p1:hover,
+.quick-assign-btn.p1.picked {
+  background: #38e8ff;
+  border-color: #38e8ff;
+  color: #050d1a;
 }
-.roster-tile.compact {
-  padding: 9px 10px;
-  align-items: flex-start;
-}
-.roster-tile.compact strong {
-  font-size: 14px;
+.quick-assign-btn.p2:hover,
+.quick-assign-btn.p2.picked {
+  background: #fb923c;
+  border-color: #fb923c;
+  color: #050d1a;
 }
 
 .console-next-cta {
@@ -5792,27 +6089,22 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 0 28px;
+  padding: 0 24px;
   min-height: 62px;
   border: none;
   clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
   background: linear-gradient(95deg, #38e8ff 0%, #facc15 55%, #fb923c 100%);
   color: #050d1a;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
   font-style: italic;
-  letter-spacing: 1.2px;
+  letter-spacing: 1px;
   cursor: pointer;
   box-shadow: 0 10px 28px rgba(56, 232, 255, 0.36);
   white-space: nowrap;
 }
 .console-next-cta.mocap {
   background: linear-gradient(95deg, #0ea5e9 0%, #34d399 100%);
-}
-.console-next-cta.dual-center-cta {
-  min-height: 54px;
-  padding: 0 22px;
-  font-size: 14px;
 }
 .cta-chevron {
   font-size: 22px;
@@ -5990,16 +6282,18 @@ onUnmounted(() => {
   .console-steps-bar {
     display: none;
   }
-  .roster-row-1p,
-  .roster-row-2p {
-    grid-template-columns: 1fr;
+  .roster-key-hint,
+  .hero-versus-crest {
+    display: none;
+  }
+  .roster-main-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .roster-strip-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .kaiju-gallery-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .player-branch-grid {
-    grid-template-columns: 1fr;
-    padding-left: 0;
   }
 }
 </style>

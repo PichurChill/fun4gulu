@@ -168,6 +168,7 @@ interface FighterRuntime {
 
 const PVP_MAX_HP = 300
 const COOP_HERO_MAX_HP = 220
+export const COOP_MONSTER_HP_MUL = 1.85
 const PVP_ROUND_SECONDS = 90
 const DISC_BASE_CD = 1.45
 const BEAM_BASE_CD = 1.6
@@ -235,8 +236,8 @@ export class UltramanSplitPvpEngine {
 
   // 双人合作打怪兽（Co-op）专属运行时状态
   private coopWaveIndex = 0
-  private coopMonsterHp = MONSTER_WAVES[0]!.maxHp
-  private coopMonsterMaxHp = MONSTER_WAVES[0]!.maxHp
+  private coopMonsterHp = Math.round(MONSTER_WAVES[0]!.maxHp * COOP_MONSTER_HP_MUL)
+  private coopMonsterMaxHp = Math.round(MONSTER_WAVES[0]!.maxHp * COOP_MONSTER_HP_MUL)
   private coopTargetSlot: PvpSlot = 0
   private coopReviveTimers: [number, number] = [0, 0]
   private coopWarningSlots: [string | null, string | null] = [null, null]
@@ -665,7 +666,7 @@ export class UltramanSplitPvpEngine {
     const clamped = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
     this.coopWaveIndex = clamped
     const spec = MONSTER_WAVES[clamped]!
-    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * COOP_MONSTER_HP_MUL)
     this.coopMonsterHp = this.coopMonsterMaxHp
     if (this.splitMode === 'coop' && this.phase === 'menu') {
       await this.previewCoopMonster(clamped)
@@ -706,7 +707,7 @@ export class UltramanSplitPvpEngine {
         return
       }
     }
-    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * COOP_MONSTER_HP_MUL)
     this.coopMonsterHp = this.coopMonsterMaxHp
     this.audio.setMonster(spec.id)
     await this.kaiju.spawn(this.loader, spec)
@@ -925,7 +926,7 @@ export class UltramanSplitPvpEngine {
   private async beginCoopWave(waveIdx: number, resetHeroHp: boolean): Promise<void> {
     this.coopWaveIndex = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
     const spec = MONSTER_WAVES[this.coopWaveIndex]!
-    this.coopMonsterMaxHp = Math.round(spec.maxHp * 1.45)
+    this.coopMonsterMaxHp = Math.round(spec.maxHp * COOP_MONSTER_HP_MUL)
     this.coopMonsterHp = this.coopMonsterMaxHp
     this.coopTargetSlot = 0
     this.coopReviveTimers = [0, 0]

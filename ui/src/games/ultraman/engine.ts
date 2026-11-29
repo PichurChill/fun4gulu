@@ -145,8 +145,8 @@ export class UltramanGameEngine {
   private preferredTheme: SceneTheme = 'auto'
   private loadingProgress = 0
   private waveIndex = 0
-  private monsterHp = 1120
-  private monsterMaxHp = 1120
+  private monsterHp = MONSTER_WAVES[0]!.maxHp
+  private monsterMaxHp = MONSTER_WAVES[0]!.maxHp
   private heroHp = 100
   private readonly heroMaxHp = 100
   private guardStamina = 100
