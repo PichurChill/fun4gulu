@@ -102,6 +102,7 @@ const SPHERE_POOL_SIZE = 8
 const SLASH_POOL_SIZE = 8
 const FLARE_POOL_SIZE = 12
 const TRAIL_POINTS = 10
+const BEAM_TRAVEL_TIME = 0.14
 
 function makeStarFlareTexture(): THREE.CanvasTexture {
   const size = 128
@@ -229,14 +230,27 @@ function createPlasmaBeamMaterial(initialColor: number): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uFade: { value: 1 },
       uCoreTightness: { value: 2.2 },
+      uWhiteMix: { value: 1 },
+      uSurge: { value: 0 },
+      uLength: { value: 0 },
     },
     vertexShader: `
+      uniform float uTime;
+      uniform float uSurge;
+      uniform float uLength;
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vViewDir;
+      varying float vWave;
       void main() {
         vUv = uv;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        float distance = uv.y * uLength;
+        float wave = 0.5 + 0.5 * cos(distance * 1.35 - uTime * 31.0);
+        vWave = wave * wave;
+        vec3 profile = position;
+        float muzzleTaper = smoothstep(0.0, 2.4, distance);
+        profile.xz *= 1.0 + uSurge * (-0.32 + muzzleTaper * (0.32 + 0.24 * vWave));
+        vec4 worldPos = modelMatrix * vec4(profile, 1.0);
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - worldPos.xyz + vec3(0.0001));
         gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -247,9 +261,12 @@ function createPlasmaBeamMaterial(initialColor: number): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uFade;
       uniform float uCoreTightness;
+      uniform float uWhiteMix;
+      uniform float uSurge;
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vViewDir;
+      varying float vWave;
       void main() {
         float facing = clamp(abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 0.0, 1.0);
         float outerGlow = pow(max(facing, 0.0001), 1.35);
@@ -258,8 +275,11 @@ function createPlasmaBeamMaterial(initialColor: number): THREE.ShaderMaterial {
                           + 0.12 * cos(vUv.y * 19.0 - uTime * 30.0 + vUv.x * 6.28318);
         float tipSoft = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.92, 1.0, vUv.y));
         // 压实外焰饱和度并抑制叠加过曝：核心亮白锐利、外层电光色层次分明不发糊
-        vec3 col = mix(uColor * 1.05, vec3(1.12, 1.2, 1.28), hotCore * 0.82);
-        float alpha = (outerGlow * 0.56 + hotCore * 0.48) * flow * tipSoft * uFade;
+        vec3 shell = uColor * (1.05 + uSurge * (0.12 + 0.58 * vWave));
+        vec3 whiteCore = vec3(1.12, 1.2, 1.28) * (1.0 + uSurge * 0.24);
+        vec3 col = mix(shell, whiteCore, clamp(hotCore * (0.82 + uSurge * 0.26) * uWhiteMix, 0.0, 1.0));
+        float energy = mix(flow, 0.86 + 0.33 * vWave, uSurge);
+        float alpha = (outerGlow * 0.56 + hotCore * 0.48) * energy * tipSoft * uFade;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
       }
     `,
@@ -371,7 +391,6 @@ export class BattleEffects {
   private readonly heroBeamGroup = new THREE.Group()
   private readonly heroBeamInner: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>
   private readonly heroBeamOuter: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>
-  private readonly heroBeamFilaments: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>[] = []
   private readonly beamLightningRibbons: RibbonArc[] = []
   private readonly impactArcRibbons: RibbonArc[] = []
   private readonly heroMuzzleSprite: THREE.Sprite
@@ -427,8 +446,7 @@ export class BattleEffects {
   private readonly tmpClashPt = new THREE.Vector3()
   private readonly tmpBeamEnd = new THREE.Vector3()
   private readonly tmpAlignDir = new THREE.Vector3()
-  private readonly tmpStartPt = new THREE.Vector3()
-  private readonly tmpFarPt = new THREE.Vector3()
+  private readonly tmpBeamImpact = new THREE.Vector3()
   private readonly tmpPerpA = new THREE.Vector3()
   private readonly tmpPerpB = new THREE.Vector3()
 
@@ -695,27 +713,15 @@ export class BattleEffects {
     }
 
     // 1. 英雄等离子光线 + 3D 粗电弧条带
-    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true)
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 32, true)
     this.heroBeamInner = new THREE.Mesh(cylGeo, createPlasmaBeamMaterial(0xffffff))
     this.heroBeamInner.material.uniforms.uCoreTightness!.value = 3.2
+    this.heroBeamInner.material.side = THREE.FrontSide
     this.heroBeamOuter = new THREE.Mesh(cylGeo, createPlasmaBeamMaterial(0x38d9ff))
     this.heroBeamOuter.material.uniforms.uCoreTightness!.value = 1.35
+    this.heroBeamOuter.material.uniforms.uWhiteMix!.value = 0.14
+    this.heroBeamOuter.material.side = THREE.FrontSide
     this.heroBeamGroup.add(this.heroBeamInner, this.heroBeamOuter)
-
-    for (let i = 0; i < 4; i++) {
-      const f = new THREE.Mesh(
-        cylGeo,
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? 0xe0f7ff : 0xfef08a,
-          transparent: true,
-          opacity: 0.65,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      )
-      this.heroBeamGroup.add(f)
-      this.heroBeamFilaments.push(f)
-    }
 
     const createRibbonArc = (segCount: number, colorHex: number, baseWidth: number): RibbonArc => {
       const geo = buildRibbonBufferGeometry(segCount)
@@ -740,12 +746,12 @@ export class BattleEffects {
 
     for (let i = 0; i < 4; i++) {
       this.beamLightningRibbons.push(
-        createRibbonArc(12, i % 2 === 0 ? 0xa5f3fc : 0xe879f9, 0.24),
+        createRibbonArc(18, i % 2 === 0 ? 0xf2faff : 0xa5f3fc, 0.14),
       )
     }
     for (let i = 0; i < 6; i++) {
       this.impactArcRibbons.push(
-        createRibbonArc(8, i % 2 === 0 ? 0xff2e63 : 0xfef08a, 0.34),
+        createRibbonArc(8, i % 2 === 0 ? 0xffeeab : 0xf9fdff, 0.22),
       )
     }
 
@@ -1308,8 +1314,13 @@ export class BattleEffects {
     const colorHex = isSuper ? this.themeBeamSuperColor : this.themeBeamColor
     this.heroBeamColorHex = colorHex
     this.heroBeamOuter.material.uniforms.uColor!.value.setHex(colorHex)
-    this.heroBeamInner.material.uniforms.uColor!.value.setHex(0xffffff)
-    this.heroImpactSprite.material.color.setHex(isSuper ? 0xfef08a : colorHex)
+    this.heroBeamInner.material.uniforms.uSurge!.value = isSuper ? 1 : 0.56
+    this.heroBeamOuter.material.uniforms.uSurge!.value = isSuper ? 1 : 0.56
+    const coreColor: THREE.Color = this.heroBeamInner.material.uniforms.uColor!.value
+    this.heroImpactSprite.material.color.setHex(colorHex).lerp(coreColor, 0.5)
+    for (const arc of this.beamLightningRibbons) {
+      arc.mesh.material.color.setHex(colorHex).lerp(coreColor, 0.48)
+    }
   }
 
   public stopHeroBeam() {
@@ -1735,12 +1746,13 @@ export class BattleEffects {
   private updateBeamLightningRibbons(
     from: THREE.Vector3,
     to: THREE.Vector3,
+    impact: THREE.Vector3 | null,
     radius: number,
     fade: number,
   ) {
     this.tmpAlignDir.subVectors(to, from)
-    const len = Math.max(0.5, this.tmpAlignDir.length())
-    this.tmpAlignDir.divideScalar(len)
+    const len = this.tmpAlignDir.length()
+    this.tmpAlignDir.normalize()
     this.tmpPerpA.crossVectors(this.tmpAlignDir, this.upAxis)
     if (this.tmpPerpA.lengthSq() < 0.01) this.tmpPerpA.set(1, 0, 0)
     this.tmpPerpA.normalize()
@@ -1749,15 +1761,17 @@ export class BattleEffects {
     const perpA = this.tmpPerpA
     const perpB = this.tmpPerpB
 
-    for (const arc of this.beamLightningRibbons) {
+    for (let i = 0; i < this.beamLightningRibbons.length; i++) {
+      const arc = this.beamLightningRibbons[i]!
       for (let j = 0; j < arc.segments; j++) {
         const t = j / (arc.segments - 1)
-        const jitter = t > 0 && t < 1 ? radius * (0.95 + Math.random() * 1.15) : 0
-        const ang = Math.random() * Math.PI * 2
+        const phase = t * len * 0.92 - this.heroBeamTime * 17 + i * Math.PI * 0.5
+        const ang = phase + Math.sin(phase * 3.0) * 0.22
+        const spread = radius * Math.sin(t * Math.PI) * (1.05 + 0.24 * Math.sin(phase * 2.4))
         arc.pts[j]!.set(
-          from.x + dir.x * len * t + (perpA.x * Math.cos(ang) + perpB.x * Math.sin(ang)) * jitter,
-          from.y + dir.y * len * t + (perpA.y * Math.cos(ang) + perpB.y * Math.sin(ang)) * jitter,
-          from.z + dir.z * len * t + (perpA.z * Math.cos(ang) + perpB.z * Math.sin(ang)) * jitter,
+          from.x + dir.x * len * t + (perpA.x * Math.cos(ang) + perpB.x * Math.sin(ang)) * spread,
+          from.y + dir.y * len * t + (perpA.y * Math.cos(ang) + perpB.y * Math.sin(ang)) * spread,
+          from.z + dir.z * len * t + (perpA.z * Math.cos(ang) + perpB.z * Math.sin(ang)) * spread,
         )
       }
       this.writeRibbonGeometry(
@@ -1766,27 +1780,26 @@ export class BattleEffects {
         arc.baseWidth * (this.heroBeamSuper ? 1.25 : 0.95) * (this.clashActive ? 0.78 : 1.0),
         this.tmpCam,
       )
-      arc.mesh.material.opacity = (this.clashActive ? 0.56 : 0.74) * fade
+      arc.mesh.material.opacity = 0.56 * fade
     }
 
-    const showImpactArcs = !this.clashActive || this.clashShowCore
     for (const arc of this.impactArcRibbons) {
-      arc.mesh.visible = showImpactArcs
-      if (!showImpactArcs) continue
+      arc.mesh.visible = impact !== null
+      if (!impact) continue
       const theta = Math.random() * Math.PI * 2
       const phi = (Math.random() - 0.5) * Math.PI * 0.85
       const ax = Math.cos(theta) * Math.cos(phi)
       const ay = Math.sin(phi)
       const az = Math.sin(theta) * Math.cos(phi)
-      const reach =
-        (this.clashActive ? 4.4 : this.heroBeamSuper ? 6.4 : 4.6) * (0.65 + Math.random() * 0.5)
+      const maxReach = this.clashActive ? 4.4 : Math.min(this.heroBeamSuper ? 5 : 3.8, len * 0.48)
+      const reach = maxReach * (0.65 + Math.random() * 0.35)
       for (let j = 0; j < arc.segments; j++) {
         const t = j / (arc.segments - 1)
         const jag = t > 0 ? 1.05 * (Math.random() - 0.5) : 0
         arc.pts[j]!.set(
-          to.x + ax * reach * t + jag,
-          to.y + ay * reach * t + jag,
-          to.z + az * reach * t + jag,
+          impact.x + ax * reach * t + jag,
+          impact.y + ay * reach * t + jag,
+          impact.z + az * reach * t + jag,
         )
       }
       this.writeRibbonGeometry(
@@ -1795,7 +1808,7 @@ export class BattleEffects {
         arc.baseWidth * (this.clashActive ? 0.82 : this.heroBeamSuper ? 1.18 : 0.95),
         this.tmpCam,
       )
-      arc.mesh.material.opacity = (this.clashActive ? 0.6 : 0.78) * fade
+      arc.mesh.material.opacity = (this.clashActive ? 0.6 : 0.43) * fade
     }
   }
 
@@ -1825,60 +1838,70 @@ export class BattleEffects {
 
     // 1. 英雄等离子必杀光线
     if (this.heroBeamActive) {
+      const prevBeamTime = this.heroBeamTime
       this.heroBeamTime += dt
       const progress = this.heroBeamTime / this.heroBeamDuration
       if (progress >= 1 && !this.clashActive) {
         this.heroBeamActive = false
         this.heroBeamGroup.visible = false
       } else {
-        const reveal = this.clashActive ? 1 : Math.min(1, this.heroBeamTime / 0.1)
+        const reveal = this.clashActive ? 1 : Math.min(1, this.heroBeamTime / BEAM_TRAVEL_TIME)
         const fade =
           this.clashActive || progress <= 0.8 ? 1 : Math.max(0, (1 - progress) / 0.2)
         const targetEnd = this.clashActive ? clashPoint : kaijuTarget
         const end = this.tmpBeamEnd.copy(heroOrigin).lerp(targetEnd, reveal)
-        const baseR = (this.heroBeamSuper ? 1.24 : 0.84) * (this.clashActive ? 0.72 : 1.0)
-        const pulse = 1 + Math.sin(elapsed * 46) * 0.08
+        const length = heroOrigin.distanceTo(end)
+        const baseR = (this.heroBeamSuper ? 1.52 : 0.94) * (this.clashActive ? 0.72 : 1.0)
+        const pulse = 0.76 + 0.24 * fade + Math.exp(-this.heroBeamTime * 10) * 0.28
 
-        this.heroBeamInner.material.uniforms.uTime!.value = elapsed
-        this.heroBeamInner.material.uniforms.uFade!.value = fade
-        this.heroBeamOuter.material.uniforms.uTime!.value = elapsed
-        this.heroBeamOuter.material.uniforms.uFade!.value = fade
+        const inner = this.heroBeamInner.material.uniforms
+        const outer = this.heroBeamOuter.material.uniforms
+        inner.uTime!.value = outer.uTime!.value = this.heroBeamTime
+        inner.uFade!.value = outer.uFade!.value = fade
+        inner.uLength!.value = outer.uLength!.value = length
+        this.alignCylinder(this.heroBeamInner, heroOrigin, end, baseR * 0.35 * pulse)
+        this.alignCylinder(this.heroBeamOuter, heroOrigin, end, baseR * pulse)
 
-        this.alignCylinder(this.heroBeamInner, heroOrigin, end, baseR * 0.4 * pulse)
-        this.alignCylinder(this.heroBeamOuter, heroOrigin, end, baseR * 1.02 * pulse)
+        // 光束到达后才在护甲表面前方点亮命中，发射途中只显示向前推进的光束。
+        const landed = !this.clashActive && reveal === 1
+        const impact = landed
+          ? this.tmpBeamImpact.copy(end).lerp(heroOrigin, 0.85 / Math.max(0.85, length))
+          : null
+        this.updateBeamLightningRibbons(
+          heroOrigin, end, this.clashActive && this.clashShowCore ? end : impact, baseR, fade,
+        )
 
-        for (let idx = 0; idx < this.heroBeamFilaments.length; idx++) {
-          const f = this.heroBeamFilaments[idx]!
-          const t = (idx + 0.5) / this.heroBeamFilaments.length
-          this.tmpStartPt.copy(heroBeamSegment[0]).lerp(heroBeamSegment[1], t)
-          const ang = elapsed * 20 + idx * 1.57
-          const rad = baseR * 0.48 * fade
-          this.tmpFarPt.set(end.x + Math.cos(ang) * rad, end.y + Math.sin(ang) * rad, end.z)
-          this.alignCylinder(f, this.tmpStartPt, this.tmpFarPt, baseR * 0.085 * fade)
-          f.material.opacity = 0.44 * fade
+        if (!this.clashActive && prevBeamTime === 0) {
+          this.spawnImpactRing(heroOrigin, this.heroBeamColorHex, this.heroBeamSuper ? 3.5 : 2.3)
+        }
+        if (impact && prevBeamTime < BEAM_TRAVEL_TIME) {
+          this.spawnImpactRing(impact, this.heroBeamColorHex, this.heroBeamSuper ? 6.6 : 4.6)
+          this.spawnHitFlash(impact, 0xfff7eb, this.heroBeamSuper ? 1.15 : 0.78)
+          this.spawnBurst(impact, this.heroBeamColorHex, this.heroBeamSuper ? 28 : 16, 30, 0.92)
+          this.flashDynamicLight(impact, this.heroBeamColorHex, this.heroBeamSuper ? 58 : 39, 0.32)
         }
 
-        this.updateBeamLightningRibbons(heroOrigin, end, baseR, fade)
-
         this.heroMuzzleSprite.position.copy(heroOrigin)
-        this.heroMuzzleSprite.material.rotation = elapsed * 8
-        const mScale = (baseR * 2.2 + Math.sin(elapsed * 32) * 0.24) * fade
+        this.heroMuzzleSprite.material.rotation = -this.heroBeamTime * 3.0
+        this.heroMuzzleSprite.material.opacity = (0.36 + Math.exp(-this.heroBeamTime * 12) * 0.32) * fade
+        const mScale = baseR * 1.8 * pulse * fade
         this.heroMuzzleSprite.scale.set(mScale, mScale, 1)
 
         // 对波时由唯一 clashGroup 渲染撞击奇点，避免在同一点重叠渲染多个巨大星芒导致泛白
-        this.heroImpactSprite.visible = !this.clashActive
-        if (!this.clashActive) {
-          this.heroImpactSprite.position.copy(end)
-          this.heroImpactSprite.material.rotation = -elapsed * 10
-          const iScale = (baseR * 3.8 + Math.cos(elapsed * 36) * 0.42) * fade
+        this.heroImpactSprite.visible = impact !== null
+        if (impact) {
+          this.heroImpactSprite.position.copy(impact)
+          this.heroImpactSprite.material.rotation = -this.heroBeamTime * 5.2
+          this.heroImpactSprite.material.opacity = 0.32 * fade
+          const iScale = baseR * (2.6 + Math.cos(this.heroBeamTime * 34) * 0.18) * fade
           this.heroImpactSprite.scale.set(iScale, iScale, 1)
         }
 
-        if (reveal > 0.8 && Math.random() < (this.clashActive ? 0.36 : 0.65)) {
+        if ((impact || this.clashActive) && Math.floor(this.heroBeamTime * 14) > Math.floor(prevBeamTime * 14)) {
           this.spawnBurst(
-            end,
-            Math.random() < 0.35 ? 0xff2e63 : this.heroBeamColorHex,
-            this.clashActive ? 2 : 3,
+            impact ?? end,
+            this.heroBeamColorHex,
+            this.heroBeamSuper ? 5 : 3,
             24,
             this.heroBeamSuper ? 1.05 : 0.82,
           )
@@ -2226,7 +2249,6 @@ export class BattleEffects {
     this.heroBeamInner.geometry.dispose()
     this.heroBeamInner.material.dispose()
     this.heroBeamOuter.material.dispose()
-    for (const f of this.heroBeamFilaments) f.material.dispose()
     for (const l of this.beamLightningRibbons) {
       l.mesh.geometry.dispose()
       l.mesh.material.dispose()

@@ -1518,6 +1518,11 @@ export class HeroController {
       return { z: 0, y: 0 }
     }
     const progress = THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1)
+    if (this.action === 'beam') {
+      const recoil = THREE.MathUtils.smoothstep(this.actionTime, 0, 0.24)
+      const release = 1 - THREE.MathUtils.smoothstep(progress, 0.83, 1)
+      return { z: -4.0 * recoil * release, y: 0 }
+    }
     const { extend } = evalStrikeCurve(progress, this.actionInstant)
     const burst = Math.max(0, extend)
 

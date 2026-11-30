@@ -10,6 +10,7 @@ import {
   subscribeAssetPreload,
 } from './assetCache'
 import { UltraAudio } from './audio'
+import { frameHeroBeam } from './beamCamera'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
@@ -198,6 +199,7 @@ export class UltramanGameEngine {
   private beamTickTimer = 0
   private beamDamagePerTick = 28
   private beamCooldown = 0
+  private beamCameraSide: 1 | -1 = 1
   private discCooldown = 0
   private punchCooldown = 0
   private kickCooldown = 0
@@ -1739,6 +1741,7 @@ export class UltramanGameEngine {
     }
 
     const dur = isSuper ? 1.8 : 1.25
+    this.beamCameraSide = this.hero.currentX > 0 ? -1 : 1
     this.hero.triggerAction('beam', dur)
     this.recordPlayerMove('beam')
     this.effects.startHeroBeam(isSuper, dur)
@@ -1750,7 +1753,7 @@ export class UltramanGameEngine {
     )
     this.audio.playBeam(isSuper)
     this.addTrauma(isSuper ? 0.65 : 0.42)
-    this.fovKick = isSuper ? -4.5 : -3.0
+    this.fovKick = isSuper ? -2.4 : -1.8
     this.beamDamageTicksRemaining = isSuper ? 5 : 4
     this.beamDamagePerTick = Math.round((isSuper ? 38 : 26) * this.totalDamageMul)
     this.beamTickTimer = 0.18
@@ -1895,13 +1898,12 @@ export class UltramanGameEngine {
     this.finisherBeamFired = false
     this.finisherBeamWaitTimer = 0
     this.finisherTickTimer = 0
+    this.beamCameraSide = 1
     this.effects.updateRainbowGather(false, new THREE.Vector3(), 0, this.elapsedTime)
     const burstPos = this.hero.root.position.clone().add(new THREE.Vector3(0, 9.6, 0))
     this.effects.spawnBurst(burstPos, 0xfacc15, 32, 28, 1.35)
     this.effects.spawnImpactRing(burstPos, 0x38e8ff, 10)
     this.effects.flashDynamicLight(burstPos, 0x38e8ff, 38, 0.4)
-    this.cameraAnchor.set(18.5, 18.2, 22.8)
-    this.lookAnchor.set(0, 8.4, -2.5)
     this.audio.playTransform('type')
     this.addTrauma(0.35)
     this.showBanner('bannerFinisherFire', 1.8)
@@ -1918,7 +1920,7 @@ export class UltramanGameEngine {
     this.effects.startHeroBeam(true, 2.3)
     this.audio.playBeam(true)
     this.addTrauma(0.75)
-    this.fovKick = -5.2
+    this.fovKick = -2.8
     this.triggerImpactFlash('heavy')
     this.showBanner(`bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
     this.emitHud()
@@ -2105,13 +2107,15 @@ export class UltramanGameEngine {
             ? 0xfacc15
             : this.heroProfile.beamColor
 
-    this.effects.spawnBurst(
-      hitPos,
-      sparkHex,
-      isCritical || res.guardBroken ? 28 : 16,
-      isCritical ? 30 : 22,
-      isCritical ? 1.32 : 0.98,
-    )
+    if (impact !== 'beam') {
+      this.effects.spawnBurst(
+        hitPos,
+        sparkHex,
+        isCritical || res.guardBroken ? 28 : 16,
+        isCritical ? 30 : 22,
+        isCritical ? 1.32 : 0.98,
+      )
+    }
 
     if (res.counterInterrupted) {
       this.gainEnergy(22)
@@ -2152,7 +2156,6 @@ export class UltramanGameEngine {
       this.effects.spawnHitFlash(hitPos, 0xffffff, 1.08)
     } else {
       this.addTrauma(0.14)
-      this.effects.spawnHitFlash(hitPos, this.heroProfile.beamColor, 1.05)
     }
 
     this.spawnFloatingAtWorld(
@@ -2900,7 +2903,7 @@ export class UltramanGameEngine {
       return
     }
 
-    // 3. 主动终结技：双臂展翼七彩聚能 -> 高空斜俯超级光线轰爆
+    // 3. 主动终结技：双臂展翼七彩聚能 → 侧前方低机位展示超级光线
     if (this.battleStage === 'finisher-spread') {
       const spreading =
         this.controlMode === 'camera' ? this.gestureSpreading : this.manualSpreadHeld
@@ -3201,30 +3204,23 @@ export class UltramanGameEngine {
       targetCam.set(0, THREE.MathUtils.lerp(10.15, 9.6, portraitFactor), camZ)
       targetLook.set(0, THREE.MathUtils.lerp(9.85, 8.8, portraitFactor), 12.0)
       desiredBaseFov = THREE.MathUtils.lerp(44, 52, portraitFactor)
-    } else if (this.battleStage === 'finisher-beam') {
-      const sideX = Math.min(22.2, THREE.MathUtils.lerp(14.5, 18.5, wideFactor) + portraitFactor * 4.5)
-      targetCam.set(
-        sideX,
-        THREE.MathUtils.lerp(18.2, 22.8, portraitFactor),
-        THREE.MathUtils.lerp(22.8, 31.2, portraitFactor),
-      )
-      targetLook.set(0, THREE.MathUtils.lerp(8.4, 7.4, portraitFactor), -2.5)
-      desiredBaseFov = 49 + portraitFactor * 5
     } else if (this.beamClashActive) {
       const sideX = Math.min(22.2, THREE.MathUtils.lerp(9.5, 15.2, wideFactor) + portraitFactor * 6.5)
       targetCam.set(sideX, 10.2 + portraitFactor * 1.8, 9.2 + portraitFactor * 6.5)
       targetLook.set(0, 9.2, 1.5)
       desiredBaseFov = 48 + portraitFactor * 5
-    } else if (this.effects.isHeroBeamActive()) {
-      const sideSign = this.gestureBeamArmSide === 'left' ? -1 : 1
-      const beamOffsetX = sideSign * THREE.MathUtils.lerp(4.2, 8.6, wideFactor)
-      targetCam.set(
-        this.hero.currentX * 0.45 + beamOffsetX,
-        11.4 + portraitFactor * 1.4,
-        this.hero.baseZ + THREE.MathUtils.lerp(8.6, 13.5, portraitFactor),
+    } else if (
+      this.phase === 'fighting' &&
+      (this.battleStage === 'finisher-beam' || this.effects.isHeroBeamActive())
+    ) {
+      desiredBaseFov = frameHeroBeam(
+        targetCam,
+        targetLook,
+        this.hero.root.position,
+        this.kaiju.getTargetCenter(),
+        this.viewportAspect,
+        this.beamCameraSide,
       )
-      targetLook.set(this.kaiju.currentX * 0.45, 9.2, this.kaiju.currentZ + 2.5)
-      desiredBaseFov = 48
     } else if (this.phase === 'fighting' && this.gameMode === 'mocap-test') {
       // 纯体感测试专属视角：支持一键切换正面检视（直观看手脚/手指/护盾跟手度）与背面实战视角
       const hx = this.hero.currentX * 0.42
