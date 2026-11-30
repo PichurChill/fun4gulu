@@ -38,34 +38,21 @@ interface MotionSample {
   x3: number
   y3: number
   z3: number
+  elbowDeg: number
 }
 
-/** 单臂速度 + 爆发加速度与有效击打行程动力学状态 */
+/** 单臂手腕速度与有效击打行程 */
 interface WristKinematics {
-  prev2: { x: number; y: number } | null
-  prev3: { x: number; y: number; z: number } | null
-  prevElbowDeg: number | null
-  prevRadial2D: number | null
   vx2: number
   vy2: number
   speed2D: number
   forwardVel3D: number
   speed3D: number
-  elbowVel: number
-  radialVel2D: number
   peakAccel2D: number
   peakAccel2DAt: number
-  peakUpAccel: number
-  peakUpAccelAt: number
-  peakDownAccel: number
-  peakDownAccelAt: number
-  peakFwdAccel: number
-  peakFwdAccelAt: number
-  peakSpeed3DAccel: number
-  peakSpeed3DAccelAt: number
-  peakElbowAccel: number
-  peakElbowAccelAt: number
   trail: MotionSample[]
+  punchLocked: boolean
+  restSince: number | null
 }
 
 interface KickKinematics {
@@ -79,30 +66,16 @@ interface KickKinematics {
 
 function createWristKinematics(): WristKinematics {
   return {
-    prev2: null,
-    prev3: null,
-    prevElbowDeg: null,
-    prevRadial2D: null,
     vx2: 0,
     vy2: 0,
     speed2D: 0,
     forwardVel3D: 0,
     speed3D: 0,
-    elbowVel: 0,
-    radialVel2D: 0,
     peakAccel2D: 0,
     peakAccel2DAt: -Infinity,
-    peakUpAccel: 0,
-    peakUpAccelAt: -Infinity,
-    peakDownAccel: 0,
-    peakDownAccelAt: -Infinity,
-    peakFwdAccel: 0,
-    peakFwdAccelAt: -Infinity,
-    peakSpeed3DAccel: 0,
-    peakSpeed3DAccelAt: -Infinity,
-    peakElbowAccel: 0,
-    peakElbowAccelAt: -Infinity,
     trail: [],
+    punchLocked: false,
+    restSince: null,
   }
 }
 
@@ -312,7 +285,7 @@ class SmoothHold {
 
 /**
  * 物理动力学与动作意图体感引擎：
- * - 自适应短窗动量积分 + 爆发加速度识别 5 种打击意图（直拳 / 摆拳 / 上勾 / 推掌 / 手刀劈）及发力强度/击打高度
+ * - 以相对肩部的挥击行程、速度和肘部姿态识别拳路、发力强度与击打高度
  * - 消除拳击抱架误开护盾，严格区分“胸前交叉静架护盾”与“活跃出拳备战”
  * - 完整输出横移速度、深蹲、起跳、客厅站距提示与雷达实时高亮反馈
  */
@@ -341,8 +314,6 @@ export class UltraGestureRecognizer {
     createWristKinematics(),
     createWristKinematics(),
   ]
-  private punchLast: [number, number] = [-Infinity, -Infinity]
-  private punchPeakLock: [boolean, boolean] = [false, false]
   private lastCue: GestureActiveCue = 'none'
   private lastCueUntil = -Infinity
 
@@ -373,8 +344,6 @@ export class UltraGestureRecognizer {
     this.discRaiseStart = [null, null]
     this.discArmed = [null, null]
     this.wristKin = [createWristKinematics(), createWristKinematics()]
-    this.punchLast = [-Infinity, -Infinity]
-    this.punchPeakLock = [false, false]
     this.kickLast = [-Infinity, -Infinity]
     this.kickKin = [createKickKinematics(), createKickKinematics()]
     this.smoothLean = 0
@@ -487,13 +456,11 @@ export class UltraGestureRecognizer {
     )
     const lsRaw = rawPts[11]
     const rsRaw = rawPts[12]
-    if (!isVisible(lsRaw, 0.34) || !isVisible(rsRaw, 0.34)) {
-      return out
-    }
-
-    const shoulderWidth = dist2D(lsRaw, rsRaw)
-    if (shoulderWidth < width * 0.036) {
-      out.distanceHint = 'too-far'
+    const shouldersVisible = isVisible(lsRaw, 0.34) && isVisible(rsRaw, 0.34)
+    const shoulderWidth = shouldersVisible ? dist2D(lsRaw, rsRaw) : 0
+    if (!shouldersVisible || shoulderWidth < width * 0.036) {
+      if (shouldersVisible) out.distanceHint = 'too-far'
+      this.wristKin = [createWristKinematics(), createWristKinematics()]
       return out
     }
     const scale = Math.max(shoulderWidth, height * 0.068)
@@ -650,7 +617,7 @@ export class UltraGestureRecognizer {
         this.holdCue('spread', now, 150)
       }
       if (!elbowsWideSpread && armScale > 0) {
-        this.evaluatePunchFromKinematics(pts, now, scale, livePose, out)
+        this.evaluatePunchFromKinematics(pts, now, livePose, out)
       }
       out.activeCue = now < this.lastCueUntil ? this.lastCue : out.activeCue
       out.hintKey = out.punch ? 'hintPunch' : 'hintShowArms'
@@ -874,7 +841,7 @@ export class UltraGestureRecognizer {
 
     // 招式 D：全向 5 种打击意图判定（直拳 / 摆拳 / 上勾 / 推掌 / 手刀劈）
     if (!isSpreadPose && armScale > 0) {
-      this.evaluatePunchFromKinematics(pts, now, scale, livePose, out)
+      this.evaluatePunchFromKinematics(pts, now, livePose, out)
     }
 
     out.activeCue = now < this.lastCueUntil ? this.lastCue : out.activeCue
@@ -1064,7 +1031,7 @@ export class UltraGestureRecognizer {
       const s3 = pts3D[side === 0 ? 11 : 12]
       const e3 = pts3D[side === 0 ? 13 : 14]
       const w3 = pts3D[side === 0 ? 15 : 16]
-      const kin = this.wristKin[side]!
+      let kin = this.wristKin[side]!
 
       if (
         scale3D <= 1e-4 ||
@@ -1074,112 +1041,68 @@ export class UltraGestureRecognizer {
         !isVisible(w3, 0.2)
       ) {
         this.wristKin[side] = createWristKinematics()
-        this.punchPeakLock[side] = false
         continue
       }
 
-      const relX2 = (w2.x - s2.x) / scale2D
-      const relY2 = (w2.y - s2.y) / scale2D
-      const relX3 = (w3.x - s3.x) / scale3D
-      const relY3 = (w3.y - s3.y) / scale3D
-      const relZ3 = (w3.z - s3.z) / scale3D
-      const radial2D = Math.hypot(relX2, relY2)
-      const elbowDeg = elbowAngleDeg(s3, e3, w3)
-
-      const lastSampleT = kin.trail.length > 0 ? kin.trail[kin.trail.length - 1]!.t : -Infinity
-      if (now - lastSampleT > 220) {
-        this.wristKin[side] = createWristKinematics()
-        const fresh = this.wristKin[side]!
-        fresh.prev2 = { x: relX2, y: relY2 }
-        fresh.prev3 = { x: relX3, y: relY3, z: relZ3 }
-        fresh.prevElbowDeg = elbowDeg
-        fresh.prevRadial2D = radial2D
-        fresh.trail.push({ t: now, x2: relX2, y2: relY2, x3: relX3, y3: relY3, z3: relZ3 })
-        continue
+      const sample: MotionSample = {
+        t: now,
+        x2: (w2.x - s2.x) / scale2D,
+        y2: (w2.y - s2.y) / scale2D,
+        x3: (w3.x - s3.x) / scale3D,
+        y3: (w3.y - s3.y) / scale3D,
+        z3: (w3.z - s3.z) / scale3D,
+        elbowDeg: elbowAngleDeg(s3, e3, w3),
       }
-
-      if (kin.prev2 && kin.prev3 && kin.prevElbowDeg !== null && kin.prevRadial2D !== null) {
-        const rawVx2 = (relX2 - kin.prev2.x) / dt
-        const rawVy2 = (relY2 - kin.prev2.y) / dt
+      const prev = kin.trail[kin.trail.length - 1]
+      if (prev && now - prev.t <= STROKE_WINDOW_MS) {
+        const rawVx2 = (sample.x2 - prev.x2) / dt
+        const rawVy2 = (sample.y2 - prev.y2) / dt
         const rawSpeed2D = Math.hypot(rawVx2, rawVy2)
-        const rawFwdVel3D = (kin.prev3.z - relZ3) / dt
+        const rawFwdVel3D = (prev.z3 - sample.z3) / dt
         const rawSpeed3D =
-          Math.hypot(relX3 - kin.prev3.x, relY3 - kin.prev3.y, relZ3 - kin.prev3.z) / dt
-        const rawElbowVel = (elbowDeg - kin.prevElbowDeg) / dt
-        const rawRadialVel = (radial2D - kin.prevRadial2D) / dt
+          Math.hypot(sample.x3 - prev.x3, sample.y3 - prev.y3, sample.z3 - prev.z3) / dt
 
         const prevSpeed2D = kin.speed2D
-        const prevVy2 = kin.vy2
-        const prevFwdVel = kin.forwardVel3D
-        const prevSpeed3D = kin.speed3D
-        const prevElbowVel = kin.elbowVel
-
         kin.vx2 += (rawVx2 - kin.vx2) * velAlpha
         kin.vy2 += (rawVy2 - kin.vy2) * velAlpha
         kin.speed2D += (rawSpeed2D - kin.speed2D) * velAlpha
         kin.forwardVel3D += (rawFwdVel3D - kin.forwardVel3D) * velAlpha
         kin.speed3D += (rawSpeed3D - kin.speed3D) * velAlpha
-        kin.elbowVel += (rawElbowVel - kin.elbowVel) * velAlpha
-        kin.radialVel2D += (rawRadialVel - kin.radialVel2D) * velAlpha
 
         const accel2D = (kin.speed2D - prevSpeed2D) / dt
-        const upAccel = (prevVy2 - kin.vy2) / dt
-        const downAccel = (kin.vy2 - prevVy2) / dt
-        const fwdAccel = (kin.forwardVel3D - prevFwdVel) / dt
-        const speed3DAccel = (kin.speed3D - prevSpeed3D) / dt
-        const elbowAccel = (kin.elbowVel - prevElbowVel) / dt
-
         if (accel2D >= kin.peakAccel2D || now - kin.peakAccel2DAt > ACCEL_WINDOW_MS) {
           kin.peakAccel2D = Math.max(0, accel2D)
           kin.peakAccel2DAt = now
         }
-        if (upAccel >= kin.peakUpAccel || now - kin.peakUpAccelAt > ACCEL_WINDOW_MS) {
-          kin.peakUpAccel = Math.max(0, upAccel)
-          kin.peakUpAccelAt = now
-        }
-        if (downAccel >= kin.peakDownAccel || now - kin.peakDownAccelAt > ACCEL_WINDOW_MS) {
-          kin.peakDownAccel = Math.max(0, downAccel)
-          kin.peakDownAccelAt = now
-        }
-        if (fwdAccel >= kin.peakFwdAccel || now - kin.peakFwdAccelAt > ACCEL_WINDOW_MS) {
-          kin.peakFwdAccel = Math.max(0, fwdAccel)
-          kin.peakFwdAccelAt = now
-        }
-        if (speed3DAccel >= kin.peakSpeed3DAccel || now - kin.peakSpeed3DAccelAt > ACCEL_WINDOW_MS) {
-          kin.peakSpeed3DAccel = Math.max(0, speed3DAccel)
-          kin.peakSpeed3DAccelAt = now
-        }
-        if (elbowAccel >= kin.peakElbowAccel || now - kin.peakElbowAccelAt > ACCEL_WINDOW_MS) {
-          kin.peakElbowAccel = Math.max(0, elbowAccel)
-          kin.peakElbowAccelAt = now
+      } else if (prev) {
+        kin = createWristKinematics()
+        this.wristKin[side] = kin
+      }
+
+      // 同一只手收稳后才开始记录新拳，回收轨迹不参与下一次判定。
+      if (kin.punchLocked) {
+        if (kin.speed2D < 0.9 && kin.speed3D < 0.9) {
+          kin.restSince ??= now
+          if (now - kin.restSince >= 60) {
+            kin.punchLocked = false
+            kin.trail.length = 0
+          }
+        } else {
+          kin.restSince = null
         }
       }
 
-      kin.prev2 = { x: relX2, y: relY2 }
-      kin.prev3 = { x: relX3, y: relY3, z: relZ3 }
-      kin.prevElbowDeg = elbowDeg
-      kin.prevRadial2D = radial2D
-
-      kin.trail.push({ t: now, x2: relX2, y2: relY2, x3: relX3, y3: relY3, z3: relZ3 })
+      kin.trail.push(sample)
       while (kin.trail.length > 1 && now - kin.trail[0]!.t > STROKE_WINDOW_MS) {
         kin.trail.shift()
-      }
-
-      const isRetracting = kin.forwardVel3D < -0.3 || kin.radialVel2D < -0.45
-      if ((kin.speed2D < 1.2 && kin.forwardVel3D < 0.45 && kin.elbowVel < 70) || isRetracting) {
-        this.punchPeakLock[side] = false
       }
     }
   }
 
-  /**
-   * 针对真实 24~30fps 摄像头优化的全向打击意图判定：
-   * 融合 2D/3D 有效行程、肘部伸展速度与挥击速度，确保正对镜头直拳、横摆拳、上勾拳与手刀一打必出且慢动绝不误触
-   */
+  /** 各拳路都要求手腕沿出招方向完成最小行程，并保持相应的挥击速度。 */
   private evaluatePunchFromKinematics(
     pts2D: Vec3[],
     now: number,
-    scale2D: number,
     livePose: LiveBodyPose,
     out: GestureSnapshot,
   ) {
@@ -1188,99 +1111,62 @@ export class UltraGestureRecognizer {
     let bestPower = 0.65
     let bestHeight: StrikeHeight = 'mid'
     let bestScore = -Infinity
-
-    const ACCEL_WINDOW_MS = 185
+    const leftToRight = Math.sign(pts2D[12]!.x - pts2D[11]!.x)
 
     for (let side = 0; side < 2; side++) {
-      const s2 = pts2D[side === 0 ? 11 : 12]!
-      const w2 = pts2D[side === 0 ? 15 : 16]
       const kin = this.wristKin[side]!
-      if (!isVisible(w2, 0.2) || kin.trail.length < 2 || kin.prevElbowDeg === null) continue
+      if (kin.punchLocked || kin.trail.length < 2) continue
 
-      const relX2 = (w2.x - s2.x) / scale2D
-      const relY2 = (w2.y - s2.y) / scale2D
       const latest = kin.trail[kin.trail.length - 1]!
       const oldest = kin.trail[0]!
+      const relY2 = latest.y2
+      if (relY2 <= -0.95 || relY2 >= 1.32) continue
 
-      const stroke2D = Math.hypot(latest.x2 - oldest.x2, latest.y2 - oldest.y2)
       const stroke3D = Math.hypot(
         latest.x3 - oldest.x3,
         latest.y3 - oldest.y3,
         latest.z3 - oldest.z3,
       )
       const forwardStroke3D = oldest.z3 - latest.z3
-      const horizStroke2D = Math.abs(latest.x2 - oldest.x2)
+      const horizontalStroke2D = latest.x2 - oldest.x2
       const upStroke2D = oldest.y2 - latest.y2
-      const downStroke2D = latest.y2 - oldest.y2
-      const elbowDeg = kin.prevElbowDeg
-
-      const inStrikeZone = relY2 > -0.95 && relY2 < 1.32
-      const cooldownOk = now - this.punchLast[side]! > 180 && !this.punchPeakLock[side]
-      if (!cooldownOk || !inStrikeZone) continue
-
-      // 宽松且稳健的爆发门控（适配 24~30fps 视频离散采样，避免被离散帧削峰吞拳）
-      const hasRecentFwdAccel =
-        now - kin.peakFwdAccelAt <= ACCEL_WINDOW_MS && kin.peakFwdAccel >= 4.2
-      const hasRecent3DAccel =
-        now - kin.peakSpeed3DAccelAt <= ACCEL_WINDOW_MS && kin.peakSpeed3DAccel >= 5.2
-      const hasRecent2DAccel =
-        now - kin.peakAccel2DAt <= ACCEL_WINDOW_MS && kin.peakAccel2D >= 6.5
-      const hasRecentUpAccel =
-        now - kin.peakUpAccelAt <= ACCEL_WINDOW_MS && kin.peakUpAccel >= 6.5
-      const hasRecentDownAccel =
-        now - kin.peakDownAccelAt <= ACCEL_WINDOW_MS && kin.peakDownAccel >= 7.5
-      const hasRecentElbowAccel =
-        now - kin.peakElbowAccelAt <= ACCEL_WINDOW_MS && kin.peakElbowAccel >= 420
-
-      const notDroppingSlowly = kin.vy2 < 1.85
-      const notPullingBack = kin.forwardVel3D > -0.55
+      const elbowDeg = latest.elbowDeg
+      const inward = side === 0 ? leftToRight : -leftToRight
 
       const fingers = side === 0 ? livePose.fingersL : livePose.fingersR
       const handIsOpenFlat =
         !!fingers &&
         (fingers.index + fingers.mid + fingers.ring + fingers.pinky) * 0.25 < 0.36
 
-      // 通道 1：正对镜头直拳 / 推掌（3D 前突速度 OR 肘部爆发伸直 OR 径向弹出三路协同，告别正打直拳哑火）
+      // 直拳 / 推掌同时要求向前推进和肘部伸展。
       const isForwardThrust =
-        elbowDeg > 88 &&
-        ((forwardStroke3D > 0.065 &&
-          stroke3D > 0.13 &&
-          kin.forwardVel3D > 0.72 &&
-          (kin.speed3D > 1.05 || hasRecentFwdAccel || hasRecent3DAccel)) ||
-          (kin.elbowVel > 115 &&
-            elbowDeg > 102 &&
-            (kin.forwardVel3D > 0.32 || kin.radialVel2D > 0.85 || hasRecentElbowAccel)) ||
-          (kin.radialVel2D > 1.45 && stroke2D > 0.2 && kin.forwardVel3D > 0.25 && hasRecent2DAccel))
+        forwardStroke3D >= 0.22 &&
+        kin.forwardVel3D >= 1.45 &&
+        elbowDeg >= 110 &&
+        elbowDeg - oldest.elbowDeg >= 18
 
-      // 通道 2：横摆勾拳（必须水平主行程主导，避免被轻微上扬误抢为上勾拳）
+      // 横摆以向身体中线的水平速度和位移为主。
       const isSwingHook =
-        notDroppingSlowly &&
-        notPullingBack &&
-        kin.speed2D > 1.75 &&
-        Math.abs(kin.vx2) > 1.25 &&
-        horizStroke2D > 0.18 &&
-        Math.abs(kin.vx2) >= Math.abs(kin.vy2) * 0.85 &&
-        (hasRecent2DAccel || kin.speed2D > 2.35) &&
-        elbowDeg > 45
+        horizontalStroke2D * inward >= 0.32 &&
+        kin.vx2 * inward >= 2.3 &&
+        Math.abs(kin.vx2) >= Math.abs(kin.vy2) &&
+        kin.forwardVel3D > -0.4 &&
+        elbowDeg >= 60
 
-      // 通道 3：上勾升龙拳（必须真实向上主行程主导，杜绝横摆拳误判成上勾拳）
       const isUppercut =
-        kin.speed2D > 1.75 &&
-        kin.vy2 < -1.55 &&
-        upStroke2D > 0.18 &&
-        -kin.vy2 > Math.abs(kin.vx2) * 0.9 &&
-        (hasRecentUpAccel || kin.vy2 < -2.1) &&
-        relY2 < 0.65
+        upStroke2D >= 0.34 &&
+        forwardStroke3D >= 0.08 &&
+        kin.vy2 <= -2.2 &&
+        -kin.vy2 > Math.abs(kin.vx2) &&
+        relY2 < 0.45
 
-      // 通道 4：奥特手刀斜劈斩（高速斜下劈，仍过滤自然垂手）
       const isChop =
-        notPullingBack &&
-        downStroke2D > 0.28 &&
-        kin.vy2 > 2.05 &&
-        kin.vy2 > Math.abs(kin.vx2) * 0.85 &&
-        (hasRecentDownAccel || kin.vy2 > 2.65) &&
-        Math.abs(kin.vx2) > 0.65 &&
-        elbowDeg > 92
+        upStroke2D <= -0.4 &&
+        forwardStroke3D >= 0.08 &&
+        Math.abs(horizontalStroke2D) >= 0.16 &&
+        kin.vy2 >= 2.45 &&
+        kin.vy2 > Math.abs(kin.vx2) &&
+        elbowDeg >= 105
 
       if (isForwardThrust || isSwingHook || isUppercut || isChop) {
         let style: PunchStyle = 'jab'
@@ -1289,8 +1175,6 @@ export class UltraGestureRecognizer {
         else if (isForwardThrust && handIsOpenFlat) style = 'palm'
         else if (isSwingHook && (!isForwardThrust || Math.abs(kin.vx2) > kin.forwardVel3D * 1.35)) {
           style = 'hook'
-        } else {
-          style = 'jab'
         }
 
         const power = clamp(
@@ -1301,11 +1185,7 @@ export class UltraGestureRecognizer {
         const height: StrikeHeight =
           style === 'uppercut' || relY2 < -0.18 ? 'high' : relY2 > 0.45 ? 'low' : 'mid'
 
-        const score =
-          kin.speed2D * 0.5 +
-          Math.max(0, kin.forwardVel3D) * 0.85 +
-          Math.max(0, kin.elbowVel) * 0.004 +
-          kin.peakAccel2D * 0.035
+        const score = kin.speed2D * 0.5 + Math.max(0, kin.forwardVel3D) * 0.85 + stroke3D
         if (score > bestScore) {
           bestScore = score
           bestSide = side === 0 ? 'left' : 'right'
@@ -1317,9 +1197,9 @@ export class UltraGestureRecognizer {
     }
 
     if (bestSide) {
-      const idx = bestSide === 'left' ? 0 : 1
-      this.punchLast[idx] = now
-      this.punchPeakLock[idx] = true
+      const kin = this.wristKin[bestSide === 'left' ? 0 : 1]
+      kin.punchLocked = true
+      kin.restSince = null
       out.punch = bestSide
       out.punchStyle = bestStyle
       out.punchPower = bestPower

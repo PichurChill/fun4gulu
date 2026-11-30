@@ -67,8 +67,6 @@ interface BufferedCombatInput {
   style: PunchStyle
   power: number
   height: StrikeHeight
-  jumping?: boolean
-  instant?: boolean
   expiresAt: number
 }
 
@@ -1249,60 +1247,22 @@ export class UltramanGameEngine {
       now,
       width / height,
     )
-    if (jumped) {
-      this.dispatchCombatAction({
-        kind: 'kick',
-        side: 'right',
-        style: 'jab',
-        power: 0.95,
-        height: 'high',
-        jumping: true,
-        instant: true,
-        expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
-      })
-    } else if (snap.typeTrigger) {
+    if (!jumped && snap.typeTrigger) {
       this.switchHeroForm()
+      return
+    }
+    // 体感招式只在识别当下执行，收招期间的动作不入队。
+    if (this.hero.isRecoveringFromCameraStrike()) return
+    if (jumped) {
+      this.executeKick('right', true, true)
     } else if (snap.beamTrigger) {
-      this.dispatchCombatAction({
-        kind: 'beam',
-        side: snap.beamArmSide,
-        style: 'palm',
-        power: 1,
-        height: 'mid',
-        instant: true,
-        expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
-      })
+      this.executeBeam()
     } else if (snap.discTrigger) {
-      this.dispatchCombatAction({
-        kind: 'disc',
-        side: snap.discTrigger,
-        style: 'chop',
-        power: 0.9,
-        height: 'mid',
-        instant: true,
-        expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
-      })
+      this.executeDisc(snap.discTrigger)
     } else if (physicalKick) {
-      this.dispatchCombatAction({
-        kind: 'kick',
-        side: physicalKick,
-        style: 'jab',
-        power: 0.92,
-        height: 'mid',
-        jumping: false,
-        instant: true,
-        expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
-      })
+      this.executeKick(physicalKick, false, true)
     } else if (snap.punch) {
-      this.dispatchCombatAction({
-        kind: 'punch',
-        side: snap.punch,
-        style: snap.punchStyle,
-        power: snap.punchPower,
-        height: snap.punchHeight,
-        instant: true,
-        expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
-      })
+      this.executePunch(snap.punch, snap.punchStyle, snap.punchPower, snap.punchHeight, true)
     }
   }
 
@@ -1406,7 +1366,6 @@ export class UltramanGameEngine {
       style: 'jab',
       power: 0.94,
       height: 'mid',
-      jumping: false,
       expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
     })
   }
@@ -1478,7 +1437,7 @@ export class UltramanGameEngine {
     })
   }
 
-  /** 160ms 输入缓冲调度器：若当前正在冷却则暂存，冷却完毕立即无缝衔接 */
+  /** 手动输入在冷却结束前最多暂存 160ms。 */
   private dispatchCombatAction(input: BufferedCombatInput) {
     if (this.tryExecuteInput(input)) {
       this.bufferedInput = null
@@ -1491,12 +1450,12 @@ export class UltramanGameEngine {
     if (this.effects.isHeroBeamActive()) return false
     if (input.kind === 'punch') {
       if (this.punchCooldown > 0) return false
-      this.executePunch(input.side, input.style, input.power, input.height, !!input.instant)
+      this.executePunch(input.side, input.style, input.power, input.height)
       return true
     }
     if (input.kind === 'kick') {
       if (this.kickCooldown > 0) return false
-      this.executeKick(input.side, !!input.jumping, !!input.instant)
+      this.executeKick(input.side)
       return true
     }
     if (input.kind === 'disc') {
@@ -1616,7 +1575,7 @@ export class UltramanGameEngine {
     const distZ = this.hero.root.position.z - this.kaiju.getFrontSurfaceZ()
     if (this.battleStage === 'ranged' || (style === 'palm' && distZ > 9.0)) {
       this.punchCooldown = RANGED_PALM_COOLDOWN
-      this.hero.triggerAction(side === 'left' ? 'palm-left' : 'palm-right', instant ? 0.24 : 0.32, instant)
+      this.hero.triggerAction(side === 'left' ? 'palm-left' : 'palm-right', 0.32, instant)
       if (this.deflectNearbyFireballs(6.8)) {
         this.emitHud()
         return
@@ -1631,8 +1590,8 @@ export class UltramanGameEngine {
       return
     }
 
-    // 近身真实 1:1 格斗出拳：体感出拳跳过反拉并压缩时长，打完瞬间交还实时动捕
-    this.punchCooldown = instant ? 0.19 : MELEE_PUNCH_COOLDOWN
+    // 体感出拳直接进入发力段，完整播放收拳。
+    this.punchCooldown = MELEE_PUNCH_COOLDOWN
     this.punchChain = this.chainTimeLeft > 0 && this.lastPunchSide !== side ? this.punchChain + 1 : 1
     const isFinisher = this.punchChain >= 3 || style === 'uppercut'
     if (this.punchChain >= 3) this.punchChain = 3
@@ -1640,7 +1599,7 @@ export class UltramanGameEngine {
     this.chainTimeLeft = isFinisher ? 0 : 1.85
 
     const mapped = this.mapPunchToHeroAction(side, style, isFinisher)
-    this.hero.triggerAction(mapped.action, instant ? mapped.dur * 0.76 : mapped.dur, instant)
+    this.hero.triggerAction(mapped.action, mapped.dur, instant)
     this.recordPlayerMove(style)
     if (isFinisher) this.fovKick = -2.8
 
@@ -1692,7 +1651,7 @@ export class UltramanGameEngine {
     if (this.effects.isHeroBeamActive() || this.kickCooldown > 0) return
     this.kickCooldown = KICK_MIN_COOLDOWN
     const action = jumping ? 'jump-kick' : side === 'left' ? 'kick-left' : 'kick-right'
-    const dur = jumping ? (instant ? 0.44 : 0.56) : instant ? 0.36 : 0.46
+    const dur = jumping ? 0.56 : 0.46
     this.hero.triggerAction(action, dur, instant)
     this.recordPlayerMove('kick')
     if (jumping) this.jumpDodgeGrace = 0.28

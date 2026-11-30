@@ -1051,10 +1051,13 @@ export class UltramanSplitPvpEngine {
       now,
       width / height,
     )
+    if (!jumped && snap.typeTrigger) {
+      this.switchFormInBattle(slot)
+      return
+    }
+    if (f.hero.isRecoveringFromCameraStrike()) return
     if (jumped) {
       this.executeKick(slot, 'right', true, true)
-    } else if (snap.typeTrigger) {
-      this.switchFormInBattle(slot)
     } else if (allowSpecials && snap.beamTrigger) {
       this.executeBeam(slot)
     } else if (allowSpecials && snap.discTrigger) {
@@ -1184,7 +1187,7 @@ export class UltramanSplitPvpEngine {
                 : 'punch-right'
 
     const baseDur = finisher ? 0.4 : 0.3
-    f.hero.triggerAction(action, instant ? baseDur * 0.78 : baseDur, instant)
+    f.hero.triggerAction(action, baseDur, instant)
     if (finisher) f.fovKick = -2.4
 
     const origin = f.hero.getFistOrigin(side)
@@ -1230,7 +1233,7 @@ export class UltramanSplitPvpEngine {
     const opp = this.fighters[(1 - slot) as PvpSlot]
     if (f.effects.isHeroBeamActive() || f.hp <= 0) return
 
-    const dur = jumping ? (instant ? 0.38 : 0.48) : instant ? 0.3 : 0.38
+    const dur = jumping ? 0.48 : 0.38
     f.hero.triggerAction(
       jumping ? 'jump-kick' : side === 'left' ? 'kick-left' : 'kick-right',
       dur,

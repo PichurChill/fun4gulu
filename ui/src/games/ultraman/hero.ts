@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { FingerChain, HeroFormSpec, HeroProfile, SuitRemapMode } from './heroes'
 import type { HeroAction, LiveBodyPose, LiveHandFingers, Vec3Like } from './types'
 
+const CAMERA_STRIKE_PAUSE = 0.18
 const tmpV1 = new THREE.Vector3()
 const tmpV2 = new THREE.Vector3()
 const tmpV3 = new THREE.Vector3()
@@ -225,6 +226,7 @@ export class HeroController {
   private actionTime = 0
   private actionDuration = 0.35
   private actionInstant = false
+  private cameraStrikeRecovery = 0
   private beamChargeVisual = 0
   private discChargeVisual = 0
   private discChargeSide: 'left' | 'right' = 'right'
@@ -1011,6 +1013,7 @@ export class HeroController {
     this.actionTime = 0
     this.actionDuration = duration
     this.actionInstant = instant
+    if (instant) this.cameraStrikeRecovery = duration + CAMERA_STRIKE_PAUSE
     if (action === 'victory') {
       this.victoryAscent = 0
     }
@@ -1023,6 +1026,7 @@ export class HeroController {
     this.action = 'idle'
     this.actionTime = 0
     this.actionInstant = false
+    this.cameraStrikeRecovery = 0
     this.arenaYawOffset = 0
     this.currentX = this.homeX
     this.targetX = this.homeX
@@ -1058,6 +1062,10 @@ export class HeroController {
 
   public getAction(): HeroAction {
     return this.action
+  }
+
+  public isRecoveringFromCameraStrike(): boolean {
+    return this.cameraStrikeRecovery > 0
   }
 
   private aimBoneWorld(
@@ -1585,6 +1593,7 @@ export class HeroController {
   ) {
     if (!this.model) return
 
+    this.cameraStrikeRecovery = Math.max(0, this.cameraStrikeRecovery - dt)
     if (
       this.action !== 'idle' &&
       this.action !== 'victory' &&
