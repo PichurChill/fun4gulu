@@ -2001,10 +2001,12 @@ onUnmounted(() => {
               {{ t(`message.ultramanView.reactions.${hud.monsterState}`) }}
             </span>
             <strong class="boss-title">{{ currentMonsterName }}</strong>
+            <span class="boss-health-value">{{ Math.ceil(monsterHpPercent) }}%</span>
           </div>
-          <div class="slim-bar-track segmented">
-            <div class="slim-bar-trail" :style="{ width: monsterHpPercent + '%' }" />
-            <div class="slim-bar-fill" :style="{ width: monsterHpPercent + '%' }" />
+          <div class="slim-bar-track segmented" role="meter" :aria-label="currentMonsterName"
+            :aria-valuenow="hud.monsterHp" :aria-valuemax="hud.monsterMaxHp" aria-valuemin="0">
+            <div class="slim-bar-trail" :style="{ transform: `scaleX(${monsterHpPercent / 100})` }" />
+            <div class="slim-bar-fill" :style="{ transform: `scaleX(${monsterHpPercent / 100})` }" />
             <div class="hp-seg-ticks" aria-hidden="true">
               <span /><span /><span />
             </div>
@@ -2020,6 +2022,7 @@ onUnmounted(() => {
               type="button"
               class="tac-btn icon-btn"
               :class="{ active: showBattleMenu }"
+              :aria-expanded="showBattleMenu" aria-controls="battle-settings"
               @click="showBattleMenu = !showBattleMenu"
             >
               <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2028,7 +2031,7 @@ onUnmounted(() => {
               </svg>
               <span>{{ t('message.ultramanView.settings') }}</span>
             </button>
-            <div v-show="showBattleMenu" class="battle-menu-popover">
+            <div id="battle-settings" v-show="showBattleMenu" class="battle-menu-popover">
               <button type="button" class="menu-item-btn" @click="cycleActiveArena">
                 <span class="inline-svg-label">
                   <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2258,11 +2261,11 @@ onUnmounted(() => {
               <span class="meter-val">{{ hud.heroHp }} / {{ hud.heroMaxHp }}</span>
             </div>
             <div class="armor-bar-shell hero">
-              <div class="armor-bar-trail" :style="{ width: heroHpPercent + '%' }" />
+              <div class="armor-bar-trail" :style="{ transform: `scaleX(${heroHpPercent / 100})` }" />
               <div
                 class="armor-bar-fill hero"
                 :class="{ danger: hud.timerDanger }"
-                :style="{ width: heroHpPercent + '%' }"
+                :style="{ transform: `scaleX(${heroHpPercent / 100})` }"
               />
             </div>
 
@@ -2281,7 +2284,7 @@ onUnmounted(() => {
                 <div
                   class="energy-bar-fill"
                   :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
-                  :style="{ width: hud.energy + '%' }"
+                  :style="{ transform: `scaleX(${hud.energy / 100})` }"
                 />
               </div>
             </template>
@@ -3458,6 +3461,12 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
+.boss-health-value {
+  font: 700 13px/1 monospace;
+  font-variant-numeric: tabular-nums;
+  color: #fff0db;
+}
+
 .boss-state-chip {
   padding: 1px 8px;
   font-size: 11px;
@@ -3481,9 +3490,9 @@ onUnmounted(() => {
 
 .slim-bar-trail {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   background: #fef08a;
-  transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.1s;
+  transform-origin: left; transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.1s;
 }
 
 .slim-bar-fill {
@@ -3491,7 +3500,7 @@ onUnmounted(() => {
   height: 100%;
   background: linear-gradient(90deg, #b91c1c 0%, #ef4444 55%, #ff7a45 100%);
   box-shadow: 0 0 14px rgba(239, 68, 68, 0.9);
-  transition: width 0.1s ease-out;
+  transform-origin: left; transition: transform 0.1s ease-out;
 }
 
 /* 视频 2 电视右侧标志性大号发光连击数 */
@@ -3871,8 +3880,8 @@ onUnmounted(() => {
   transform: skewX(-14deg);
   overflow: hidden;
 }
-.armor-bar-trail { position: absolute; inset: 0 auto 0 0; background: #fef08a; transition: width 0.65s ease 0.1s; }
-.armor-bar-fill { position: relative; height: 100%; transition: width 0.12s ease-out; }
+.armor-bar-trail { position: absolute; inset: 0; background: #fef08a; transform-origin: left; transition: transform 0.65s ease 0.1s; }
+.armor-bar-fill { position: relative; height: 100%; transform-origin: left; transition: transform 0.12s ease-out; }
 .armor-bar-fill.hero { background: linear-gradient(90deg, #0284c7, var(--hero-accent)); }
 .armor-bar-fill.hero.danger { background: linear-gradient(90deg, #dc2626, #f97316); }
 
@@ -3881,7 +3890,7 @@ onUnmounted(() => {
 .energy-status.full { color: #fde047; animation: timerDangerBlink 0.6s infinite alternate; }
 .energy-bar-shell { position: relative; height: 9px; background: rgba(2, 6, 23, 0.82); border: 1px solid rgba(255, 255, 255, 0.2); transform: skewX(-14deg); overflow: hidden; }
 .energy-threshold-tick { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(255, 255, 255, 0.65); z-index: 2; }
-.energy-bar-fill { height: 100%; background: #475569; transition: width 0.14s ease; }
+.energy-bar-fill { height: 100%; background: #475569; transform-origin: left; transition: transform 0.14s ease; }
 .energy-bar-fill.ready { background: linear-gradient(90deg, #0284c7, #38e8ff); }
 .energy-bar-fill.full { background: linear-gradient(90deg, #38e8ff, #facc15, #fb923c); box-shadow: 0 0 12px #facc15; }
 

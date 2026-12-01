@@ -17,6 +17,7 @@ const tmpV8 = new THREE.Vector3()
 const tmpV9 = new THREE.Vector3()
 const tmpV10 = new THREE.Vector3()
 const tmpElbowOut = new THREE.Vector3()
+const CAMERA_CONTACT_END = 0.34
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const tmpQ1 = new THREE.Quaternion()
 const tmpQ2 = new THREE.Quaternion()
@@ -243,12 +244,7 @@ export class HeroController {
 
   private livePose: LiveBodyPose | null = null
   private lastLivePoseTime = -Infinity
-  private smTorsoPitch = 0
-  private smTorsoRoll = 0
   private smTorsoYaw = 0
-  private smHeadYaw = 0
-  private smHeadPitch = 0
-  private smHeadRoll = 0
   private smJumpHeight = 0
   private smCrouchDepth = 0
   private smUpperL = new THREE.Vector3()
@@ -263,10 +259,6 @@ export class HeroController {
   private smShinR = new THREE.Vector3()
   private smPalmL = new THREE.Vector3()
   private smPalmR = new THREE.Vector3()
-  private prevLiveUpperL = new THREE.Vector3()
-  private prevLiveLowerL = new THREE.Vector3()
-  private prevLiveUpperR = new THREE.Vector3()
-  private prevLiveLowerR = new THREE.Vector3()
   private armLostTimeL = 0
   private armLostTimeR = 0
   private smFingersL = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
@@ -301,10 +293,6 @@ export class HeroController {
     this.smShinR.set(0.12 * s, -0.98, 0.18 * s).normalize()
     this.smPalmL.set(0.65 * s, -0.65, 0.35 * s).normalize()
     this.smPalmR.set(-0.65 * s, -0.65, 0.35 * s).normalize()
-    this.prevLiveUpperL.copy(this.smUpperL)
-    this.prevLiveLowerL.copy(this.smLowerL)
-    this.prevLiveUpperR.copy(this.smUpperR)
-    this.prevLiveLowerR.copy(this.smLowerR)
     this.armLostTimeL = 0
     this.armLostTimeR = 0
     this.smFingersL = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
@@ -353,9 +341,10 @@ export class HeroController {
   public getStrikeContactInfo(): StrikeContactInfo {
     if (this.actionDuration <= 0) return { active: false, limb: null, progress: 0 }
     const p = THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1)
-    const active = this.actionInstant ? p >= 0.08 && p <= 0.34 : p >= 0.22 && p <= 0.42
+    const active = this.actionInstant ? p >= 0.08 && p <= CAMERA_CONTACT_END : p >= 0.22 && p <= 0.42
     switch (this.action) {
       case 'punch-left':
+      case 'palm-left':
       case 'hook-left':
       case 'uppercut-left':
       case 'chop-left':
@@ -363,6 +352,7 @@ export class HeroController {
       case 'combo-4':
         return { active, limb: 'handL', progress: p }
       case 'punch-right':
+      case 'palm-right':
       case 'hook-right':
       case 'uppercut-right':
       case 'chop-right':
@@ -1041,12 +1031,7 @@ export class HeroController {
     this.heroHitFlash = 0
     this.livePose = null
     this.lastLivePoseTime = -Infinity
-    this.smTorsoPitch = 0
-    this.smTorsoRoll = 0
     this.smTorsoYaw = 0
-    this.smHeadYaw = 0
-    this.smHeadPitch = 0
-    this.smHeadRoll = 0
     this.smJumpHeight = 0
     this.smCrouchDepth = 0
     this.resetSmoothLimbs()
@@ -1694,7 +1679,11 @@ export class HeroController {
       return
     }
 
-    const useMartial = this.isMartialOverrideAction()
+    const liveActive = this.isLiveTracking(nowMs)
+    const contact = liveActive && this.actionInstant ? this.getStrikeContactInfo() : null
+    // 体感拳脚的接触段结束后，收招姿势交还玩家，招式计时继续推进。
+    const liveRecovery = contact?.limb != null && contact.progress > CAMERA_CONTACT_END
+    const useMartial = this.isMartialOverrideAction() && !liveRecovery
     if (this.wasMartial && !useMartial) {
       this.postMartialBlend = 0.12
     }
@@ -1703,7 +1692,6 @@ export class HeroController {
       this.postMartialBlend = Math.max(0, this.postMartialBlend - inputDt)
     }
 
-    const liveActive = this.isLiveTracking(nowMs) && !!this.livePose
     if (!useMartial && liveActive && this.livePose) {
       this.applyLiveBodyPose(this.livePose, inputDt, elapsedTime)
       this.applyBoneSmoothing(inputDt, false, this.postMartialBlend / 0.12, true)
@@ -1871,61 +1859,24 @@ export class HeroController {
   }
 
   /**
-   * 实时动捕手臂跟踪器（带微幅运动速度前瞻抵消摄像头延迟 + 短暂出镜优雅回架）
+   * 手臂使用已滤波的采样方向，由骨骼旋转在两个采样之间平滑跟随。
    */
   private syncLiveArmTrackers(pose: LiveBodyPose, dt: number) {
     const s = this.sideSign
-    const baseRate = 40
-    const alpha = 1 - Math.exp(-dt * baseRate)
-    const leadStep = (
-      cur: THREE.Vector3,
-      prev: THREE.Vector3,
-      target: Vec3Like,
-    ) => {
-      tmpV1.set(target.x * s, target.y, target.z * s)
-      if (tmpV1.lengthSq() < 1e-6) return
-      tmpV1.normalize()
-      // 一阶速度前瞻：快速挥臂时前推约 18ms，大幅改善镜面跟手直觉（幅度夹紧防止抖动过冲）
-      const change = 1 - Math.min(1, Math.max(-1, cur.dot(tmpV1)))
-      if (change > 0.002 && change < 0.35) {
-        tmpV2.subVectors(tmpV1, prev).multiplyScalar(0.24)
-        if (tmpV2.lengthSq() > 0.05) tmpV2.setLength(Math.sqrt(0.05))
-        tmpV1.add(tmpV2).normalize()
-      }
-      prev.copy(cur)
-      const rate = baseRate + Math.min(105, Math.max(0, change - 0.001) * 2000)
-      const a = 1 - Math.exp(-dt * rate)
-      cur.lerp(tmpV1, a)
-      if (cur.lengthSq() > 1e-6) cur.normalize()
-    }
+    const limitBackwardReach = (v: Vec3Like | null, maxZ: number) =>
+      v && v.z > maxZ ? { x: v.x, y: v.y, z: maxZ } : v
 
-    const beautifyUpperArm = (v: Vec3Like | null, side: 'L' | 'R'): Vec3Like | null => {
-      if (!v) return null
-      const safeZ = THREE.MathUtils.clamp(v.z, -1, 0.42)
-      const outX = side === 'L' ? -0.14 : 0.14
-      const relaxedDown = v.y < -0.78 && Math.abs(v.x) < 0.25
-      if (relaxedDown) {
-        return { x: v.x + outX, y: v.y * 0.92, z: Math.min(safeZ, -0.18) }
-      }
-      return safeZ === v.z ? v : { x: v.x, y: v.y, z: safeZ }
-    }
-    const clampLowerArm = (v: Vec3Like | null): Vec3Like | null => {
-      if (!v) return null
-      const safeZ = THREE.MathUtils.clamp(v.z, -1, 0.38)
-      return safeZ === v.z ? v : { x: v.x, y: v.y, z: safeZ }
-    }
-
-    const uL = beautifyUpperArm(pose.upperArmL, 'L')
-    const lL = clampLowerArm(pose.lowerArmL)
-    const uR = beautifyUpperArm(pose.upperArmR, 'R')
-    const lR = clampLowerArm(pose.lowerArmR)
+    const uL = limitBackwardReach(pose.upperArmL, 0.42)
+    const lL = limitBackwardReach(pose.lowerArmL, 0.38)
+    const uR = limitBackwardReach(pose.upperArmR, 0.42)
+    const lR = limitBackwardReach(pose.lowerArmR, 0.38)
 
     if (uL) {
       this.armLostTimeL = 0
-      leadStep(this.smUpperL, this.prevLiveUpperL, uL)
-      if (lL) leadStep(this.smLowerL, this.prevLiveLowerL, lL)
-      if (pose.handL) lerpArenaVec(this.smHandL, pose.handL, alpha, s)
-      else if (lL) lerpArenaVec(this.smHandL, lL, alpha, s)
+      lerpArenaVec(this.smUpperL, uL, 1, s)
+      if (lL) lerpArenaVec(this.smLowerL, lL, 1, s)
+      if (pose.handL) lerpArenaVec(this.smHandL, pose.handL, 1, s)
+      else if (lL) lerpArenaVec(this.smHandL, lL, 1, s)
     } else {
       this.armLostTimeL += dt
       // 手臂短暂移出摄像头边缘超过 220ms 后平滑收回格斗待机架，避免死僵悬空
@@ -1941,10 +1892,10 @@ export class HeroController {
 
     if (uR) {
       this.armLostTimeR = 0
-      leadStep(this.smUpperR, this.prevLiveUpperR, uR)
-      if (lR) leadStep(this.smLowerR, this.prevLiveLowerR, lR)
-      if (pose.handR) lerpArenaVec(this.smHandR, pose.handR, alpha, s)
-      else if (lR) lerpArenaVec(this.smHandR, lR, alpha, s)
+      lerpArenaVec(this.smUpperR, uR, 1, s)
+      if (lR) lerpArenaVec(this.smLowerR, lR, 1, s)
+      if (pose.handR) lerpArenaVec(this.smHandR, pose.handR, 1, s)
+      else if (lR) lerpArenaVec(this.smHandR, lR, 1, s)
     } else {
       this.armLostTimeR += dt
       if (this.armLostTimeR > 0.22) {
@@ -1960,7 +1911,7 @@ export class HeroController {
 
   /**
    * 实时全身动捕 + 英雄体态美化层：
-   * 速度前瞻抵消摄像头延迟、自动挺胸开肩、约束肘膝极角、叠加横向迈步与出镜优雅回架
+   * 自动挺胸开肩、约束肘膝极角、叠加横向迈步与出镜优雅回架
    */
   private applyLiveBodyPose(pose: LiveBodyPose, dt: number, elapsedTime: number) {
     if (!this.profile || !this.model) return
@@ -1968,38 +1919,24 @@ export class HeroController {
     const baseRate = 40
     const alpha = 1 - Math.exp(-dt * baseRate)
     const s = this.sideSign
-    const adaptiveAlpha = (cur: THREE.Vector3, target: Vec3Like | null, fallback: number) => {
-      if (!target) return fallback
-      tmpV1.set(target.x * s, target.y, target.z * s).normalize()
-      if (tmpV1.lengthSq() < 1e-6) return fallback
-      const change = 1 - Math.min(1, Math.max(-1, cur.dot(tmpV1)))
-      const rate = baseRate + Math.min(95, Math.max(0, change - 0.001) * 1900)
-      return 1 - Math.exp(-dt * rate)
-    }
-
     const heroPitchTarget = THREE.MathUtils.clamp(pose.torsoPitch * 0.85 + 0.04, -0.28, 0.42)
     const heroRollTarget = THREE.MathUtils.clamp(pose.torsoRoll * 0.78, -0.34, 0.34)
     const heroYawTarget = THREE.MathUtils.clamp(pose.torsoYaw * 0.92, -0.68, 0.68)
 
-    this.smTorsoPitch = THREE.MathUtils.lerp(this.smTorsoPitch, heroPitchTarget, alpha)
-    this.smTorsoRoll = THREE.MathUtils.lerp(this.smTorsoRoll, heroRollTarget, alpha)
     this.smTorsoYaw = THREE.MathUtils.lerp(this.smTorsoYaw, heroYawTarget, alpha)
-    this.smHeadYaw = THREE.MathUtils.lerp(this.smHeadYaw, pose.headYaw, alpha)
-    this.smHeadPitch = THREE.MathUtils.lerp(this.smHeadPitch, pose.headPitch, alpha)
-    this.smHeadRoll = THREE.MathUtils.lerp(this.smHeadRoll, pose.headRoll, alpha)
     this.smJumpHeight = THREE.MathUtils.lerp(this.smJumpHeight, pose.jumpHeight, alpha)
     this.smCrouchDepth = THREE.MathUtils.lerp(this.smCrouchDepth, pose.crouchDepth, alpha)
 
     this.syncLiveArmTrackers(pose, dt)
 
     if (pose.thighL)
-      lerpArenaVec(this.smThighL, pose.thighL, adaptiveAlpha(this.smThighL, pose.thighL, alpha), s)
+      lerpArenaVec(this.smThighL, pose.thighL, 1, s)
     if (pose.shinL)
-      lerpArenaVec(this.smShinL, pose.shinL, adaptiveAlpha(this.smShinL, pose.shinL, alpha), s)
+      lerpArenaVec(this.smShinL, pose.shinL, 1, s)
     if (pose.thighR)
-      lerpArenaVec(this.smThighR, pose.thighR, adaptiveAlpha(this.smThighR, pose.thighR, alpha), s)
+      lerpArenaVec(this.smThighR, pose.thighR, 1, s)
     if (pose.shinR)
-      lerpArenaVec(this.smShinR, pose.shinR, adaptiveAlpha(this.smShinR, pose.shinR, alpha), s)
+      lerpArenaVec(this.smShinR, pose.shinR, 1, s)
 
     const totalJumpY = Math.max(this.smJumpHeight, this.combatVaultY)
     this.model.position.y = this.modelBaseY
@@ -2017,8 +1954,8 @@ export class HeroController {
     const breath = Math.sin(elapsedTime * 2.5)
     const hipYaw = this.smTorsoYaw * 0.24
     const spineYaw = this.smTorsoYaw * 0.52
-    const totalPitch = this.smTorsoPitch + this.smCrouchDepth * 0.1 + breath * 0.015
-    const spineRoll = this.smTorsoRoll * 0.85
+    const totalPitch = heroPitchTarget + this.smCrouchDepth * 0.1 + breath * 0.015
+    const spineRoll = heroRollTarget * 0.85
 
     if (b.hip) this.applyArenaEulerDelta(b.hip, hipYaw, 0, 0)
     this.driveSpineChain(spineYaw, totalPitch, spineRoll)
@@ -2033,9 +1970,9 @@ export class HeroController {
       const w = nhWeights[i]!
       this.applyArenaEulerDelta(
         neckHeadChain[i],
-        this.smHeadYaw * 0.76 * w,
-        this.smHeadPitch * 0.78 * w,
-        this.smHeadRoll * 0.7 * w,
+        pose.headYaw * 0.76 * w,
+        pose.headPitch * 0.78 * w,
+        pose.headRoll * 0.7 * w,
       )
     }
     this.root.updateMatrixWorld(true)
@@ -2062,12 +1999,10 @@ export class HeroController {
     const computeElbowBackWorld = (
       upper: THREE.Vector3,
       lower: THREE.Vector3,
-      hasLower: boolean,
       side: 'L' | 'R',
     ): THREE.Vector3 => {
       const sideOut = side === 'L' ? -0.28 * s : 0.28 * s
       const fallback = new THREE.Vector3(sideOut, -0.45, 0.85 * s).normalize()
-      if (!hasLower) return fallback
       const bendBack = lower.clone().negate()
       bendBack.addScaledVector(upper, -bendBack.dot(upper))
       const sinLen = bendBack.length()
@@ -2093,25 +2028,18 @@ export class HeroController {
     if (handTrackR?.palmNormal) lerpArenaVec(this.smPalmR, handTrackR.palmNormal, palmAlpha, s)
     else this.smPalmR.lerp(defaultPalmR, palmAlpha).normalize()
 
-    // 即使单臂短暂出镜，也用优雅回架后的平滑向量驱动，不留下悬空僵尸姿态
-    if (pose.upperArmL || this.armLostTimeL > 0.22) {
-      this.driveCollarForArm(b.collarL, 'L', this.smUpperL)
-      const elbowBackL = computeElbowBackWorld(this.smUpperL, this.smLowerL, !!pose.lowerArmL || this.armLostTimeL > 0.22, 'L')
-      this.aimBoneWorld(b.upperArmL, this.smUpperL, 1, elbowBackL)
-      if (pose.lowerArmL || this.armLostTimeL > 0.22) {
-        this.aimBoneWorld(b.lowerArmL, this.smLowerL, 1, this.smPalmL)
-        this.aimBoneWorld(b.handL, this.smHandL, handTrackL ? 0.78 : 0.48, this.smPalmL)
-      }
-    }
-    if (pose.upperArmR || this.armLostTimeR > 0.22) {
-      this.driveCollarForArm(b.collarR, 'R', this.smUpperR)
-      const elbowBackR = computeElbowBackWorld(this.smUpperR, this.smLowerR, !!pose.lowerArmR || this.armLostTimeR > 0.22, 'R')
-      this.aimBoneWorld(b.upperArmR, this.smUpperR, 1, elbowBackR)
-      if (pose.lowerArmR || this.armLostTimeR > 0.22) {
-        this.aimBoneWorld(b.lowerArmR, this.smLowerR, 1, this.smPalmR)
-        this.aimBoneWorld(b.handR, this.smHandR, handTrackR ? 0.78 : 0.48, this.smPalmR)
-      }
-    }
+    // 每帧骨骼从绑定姿势开始求解；漏检时也要应用跟踪器保留的方向。
+    this.driveCollarForArm(b.collarL, 'L', this.smUpperL)
+    const elbowBackL = computeElbowBackWorld(this.smUpperL, this.smLowerL, 'L')
+    this.aimBoneWorld(b.upperArmL, this.smUpperL, 1, elbowBackL)
+    this.aimBoneWorld(b.lowerArmL, this.smLowerL, 1, this.smPalmL)
+    this.aimBoneWorld(b.handL, this.smHandL, handTrackL ? 0.78 : 0.48, this.smPalmL)
+
+    this.driveCollarForArm(b.collarR, 'R', this.smUpperR)
+    const elbowBackR = computeElbowBackWorld(this.smUpperR, this.smLowerR, 'R')
+    this.aimBoneWorld(b.upperArmR, this.smUpperR, 1, elbowBackR)
+    this.aimBoneWorld(b.lowerArmR, this.smLowerR, 1, this.smPalmR)
+    this.aimBoneWorld(b.handR, this.smHandR, handTrackR ? 0.78 : 0.48, this.smPalmR)
 
     const fallbackCurl = isBladeHand ? 0.0 : this.isGuarding ? 0.22 : 0.78
     const fingerAlpha = 1 - Math.exp(-dt * 28)

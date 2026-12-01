@@ -53,7 +53,6 @@ interface PendingMeleeStrike {
   damage: number
   impact: Impact
   style: PunchStyle
-  side: 'left' | 'right'
   height: StrikeHeight
   color: string
   isCritical: boolean
@@ -807,7 +806,6 @@ export class UltramanGameEngine {
           damage: Math.round(58 * this.totalDamageMul),
           impact: 'heavy',
           style: 'uppercut',
-          side: 'right',
           height: 'high',
           color: '#fb923c',
           isCritical: true,
@@ -1637,7 +1635,6 @@ export class UltramanGameEngine {
       damage: finalDmg,
       impact: mapped.impact,
       style,
-      side,
       height: style === 'uppercut' ? 'high' : height,
       color: isFinisher ? '#fef08a' : style === 'chop' ? '#67e8f9' : '#fde047',
       isCritical: isFinisher || this.counterBonusTimer > 0,
@@ -1683,7 +1680,6 @@ export class UltramanGameEngine {
         damage: Math.round((jumping ? 66 : 52) * this.totalDamageMul),
         impact: 'heavy',
         style: 'uppercut',
-        side,
         height: jumping ? 'high' : 'mid',
         color: '#fb923c',
         isCritical: true,
@@ -2138,7 +2134,7 @@ export class UltramanGameEngine {
 
     if (impact === 'heavy' || impact === 'disc' || res.guardBroken) {
       this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 5.8)
-      this.addHitStop(res.guardBroken ? 0.11 : 0.088)
+      this.addHitStop(res.guardBroken ? 0.042 : 0.036)
       this.addTrauma(0.46)
       this.fovKick = -3.2
       this.effects.spawnDebris(hitPos, 9, 16)
@@ -2148,7 +2144,7 @@ export class UltramanGameEngine {
       this.effects.flashDynamicLight(hitPos, sparkHex, 30, 0.28)
       this.triggerImpactFlash('heavy')
     } else if (impact === 'light') {
-      this.addHitStop(0.045)
+      this.addHitStop(0.018)
       this.addTrauma(0.24)
       this.fovKick = -1.5
       this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 3.6)
@@ -2688,36 +2684,7 @@ export class UltramanGameEngine {
     }
 
     // 同步拳脚真实骨骼动态拖尾丝带（高速出招段在拳/脚尖拉出流光气劲）
-    const strikeInfo = this.hero.getStrikeContactInfo()
-    const trailColor = this.heroProfile.accentColor
-    this.effects.updateLimbTrail(
-      'handL',
-      strikeInfo.limb === 'handL' && strikeInfo.progress >= 0.12 && strikeInfo.progress <= 0.56,
-      this.hero.getFistOrigin('left'),
-      trailColor,
-      rawDt,
-    )
-    this.effects.updateLimbTrail(
-      'handR',
-      strikeInfo.limb === 'handR' && strikeInfo.progress >= 0.12 && strikeInfo.progress <= 0.56,
-      this.hero.getFistOrigin('right'),
-      trailColor,
-      rawDt,
-    )
-    this.effects.updateLimbTrail(
-      'footL',
-      strikeInfo.limb === 'footL' && strikeInfo.progress >= 0.12 && strikeInfo.progress <= 0.62,
-      this.hero.getFootOrigin('left'),
-      0xf97316,
-      rawDt,
-    )
-    this.effects.updateLimbTrail(
-      'footR',
-      strikeInfo.limb === 'footR' && strikeInfo.progress >= 0.12 && strikeInfo.progress <= 0.62,
-      this.hero.getFootOrigin('right'),
-      0xf97316,
-      rawDt,
-    )
+    this.effects.updateLimbTrails(this.hero, this.heroProfile.accentColor, rawDt)
 
     const beamSeg = this.hero.getBeamOriginSegment()
     const kaijuTarget = this.kaiju.getTargetCenter()
@@ -2817,18 +2784,19 @@ export class UltramanGameEngine {
     // 1. 真实物理接触帧近战结算（拳/脚进入 Active Hit Frame 瞬间引爆接触点！）
     if (this.pendingMeleeStrike && !this.pendingMeleeStrike.settled) {
       const info = this.hero.getStrikeContactInfo()
-      if (info.active) {
+      if (info.active && info.limb) {
         const st = this.pendingMeleeStrike
         st.settled = true
         this.pendingMeleeStrike = null
 
+        const side = info.limb === 'handL' || info.limb === 'footL' ? 'left' : 'right'
         const limbPos = st.isKick
-          ? this.hero.getFootOrigin(st.side)
-          : this.hero.getFistOrigin(st.side)
+          ? this.hero.getFootOrigin(side)
+          : this.hero.getFistOrigin(side)
         const targetPos = this.kaiju.getTargetCenter(st.height)
         // 接触火花点精准落在拳/脚与怪兽表皮之间（70% 贴近怪兽面）
         const contactPos = limbPos.clone().lerp(targetPos, 0.58)
-        const pan = st.side === 'left' ? -0.35 : 0.35
+        const pan = side === 'left' ? -0.35 : 0.35
 
         this.gainEnergy(st.isFinisher ? 16 : 11)
         this.audio.playImpact(spec.armorMaterial, st.impact === 'heavy', this.combo + 1, pan)
@@ -2840,7 +2808,7 @@ export class UltramanGameEngine {
           st.color,
           st.isCritical,
           st.impact,
-          st.side,
+          side,
           st.height,
           contactPos,
           st.style,

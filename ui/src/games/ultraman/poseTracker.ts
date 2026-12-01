@@ -297,7 +297,6 @@ export class UltraPoseTracker {
   private vfcId = 0
   private lastVideoTime = -1
   private lastDetectTimestamp = 0
-  private lastInferAt = -Infinity
   private smoothInferMs = 8
   private filterBanks: [PoseLandmarkFilterBank, PoseLandmarkFilterBank] = [
     new PoseLandmarkFilterBank(),
@@ -305,7 +304,6 @@ export class UltraPoseTracker {
   ]
   private handFilterL = new HandLandmarkFilterBank()
   private handFilterR = new HandLandmarkFilterBank()
-  private lastValidPoses: TrackedPose[] = []
   private lastValidTime = -Infinity
   private lastLeftHand: { lm: PoseLandmark[]; world: PoseLandmark[]; time: number } | null = null
   private lastRightHand: { lm: PoseLandmark[]; world: PoseLandmark[]; time: number } | null = null
@@ -327,11 +325,9 @@ export class UltraPoseTracker {
     this.filterBanks[1].reset()
     this.handFilterL.reset()
     this.handFilterR.reset()
-    this.lastValidPoses = []
     this.lastValidTime = -Infinity
     this.lastLeftHand = null
     this.lastRightHand = null
-    this.lastInferAt = -Infinity
     this.smoothInferMs = 8
 
     const isPortraitViewport =
@@ -408,21 +404,23 @@ export class UltraPoseTracker {
     await video.play()
     if (session !== this.session) return
 
-    this.detectOnce(video)
-
+    let nextSampleMs = -Infinity
     const vfcVideo = video as VideoFrameCallbackVideo
-    const runFrame = () => {
+    const runFrame = (_now: number, metadata?: VideoFrameCallbackMetadata) => {
       if (session !== this.session) return
       scheduleNext()
       if (!this.landmarker || video.readyState < 2) return
-      if (!vfcVideo.requestVideoFrameCallback && video.currentTime === this.lastVideoTime) return
-      const now = performance.now()
-      // 动态推理间隔预算：保证单帧 AI 耗时绝不压死 WebGL 渲染主循环
-      const baseFloor = this.highIntensityCombat ? 32 : 28
-      const budgetInterval = Math.min(80, Math.max(baseFloor, this.smoothInferMs * 2.15))
-      if (now - this.lastInferAt < budgetInterval) return
-      this.lastVideoTime = video.currentTime
-      this.lastInferAt = now
+      const videoTime = metadata?.mediaTime ?? video.currentTime
+      if (videoTime === this.lastVideoTime) return
+      if (videoTime < this.lastVideoTime) nextSampleMs = -Infinity
+      this.lastVideoTime = videoTime
+      const sampleMs = videoTime * 1000
+      if (sampleMs < nextSampleMs) return
+      const interval = Math.min(80, Math.max(this.highIntensityCombat ? 32 : 28, this.smoothInferMs * 2.15))
+      // 按视频时间累计预算，跳过错过的时隙，每次只识别最新画面。
+      nextSampleMs = Number.isFinite(nextSampleMs)
+        ? nextSampleMs + (Math.floor((sampleMs - nextSampleMs) / interval) + 1) * interval
+        : sampleMs + interval
       try {
         this.detectOnce(video)
       } catch (err) {
@@ -482,10 +480,7 @@ export class UltraPoseTracker {
     rawPoses.sort((a, b) => a.mirroredCenterX - b.mirroredCenterX)
 
     if (rawPoses.length === 0) {
-      if (this.lastValidPoses.length > 0 && now - this.lastValidTime <= 180) {
-        this.onPoses?.(this.lastValidPoses, now, video.videoWidth, video.videoHeight)
-        return
-      }
+      if (now - this.lastValidTime <= 180) return
       this.onPoses?.([], now, video.videoWidth, video.videoHeight)
       return
     }
@@ -502,7 +497,6 @@ export class UltraPoseTracker {
       }
     })
 
-    this.lastValidPoses = filteredPoses
     this.lastValidTime = now
     this.onPoses?.(filteredPoses, now, video.videoWidth, video.videoHeight)
   }
@@ -525,7 +519,6 @@ export class UltraPoseTracker {
       this.vfcId = 0
     }
     this.lastVideoTime = -1
-    this.lastValidPoses = []
     this.lastLeftHand = null
     this.lastRightHand = null
     this.filterBanks[0].reset()

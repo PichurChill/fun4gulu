@@ -2264,35 +2264,7 @@ export class UltramanSplitPvpEngine {
       f.hero.update(dt, this.elapsedTime, danger, nowMs, rawDt)
 
       // 拳脚动态拖尾丝带
-      const info = f.hero.getStrikeContactInfo()
-      f.effects.updateLimbTrail(
-        'handL',
-        info.limb === 'handL' && info.progress >= 0.12 && info.progress <= 0.56,
-        f.hero.getFistOrigin('left'),
-        f.profile.accentColor,
-        rawDt,
-      )
-      f.effects.updateLimbTrail(
-        'handR',
-        info.limb === 'handR' && info.progress >= 0.12 && info.progress <= 0.56,
-        f.hero.getFistOrigin('right'),
-        f.profile.accentColor,
-        rawDt,
-      )
-      f.effects.updateLimbTrail(
-        'footL',
-        info.limb === 'footL' && info.progress >= 0.12 && info.progress <= 0.62,
-        f.hero.getFootOrigin('left'),
-        0xf97316,
-        rawDt,
-      )
-      f.effects.updateLimbTrail(
-        'footR',
-        info.limb === 'footR' && info.progress >= 0.12 && info.progress <= 0.62,
-        f.hero.getFootOrigin('right'),
-        0xf97316,
-        rawDt,
-      )
+      f.effects.updateLimbTrails(f.hero, f.profile.accentColor, rawDt)
     }
 
     if (this.splitMode === 'coop' && this.kaiju.root.visible) {

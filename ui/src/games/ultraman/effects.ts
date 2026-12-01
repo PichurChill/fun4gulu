@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { HeroController } from './hero'
 import type { HeroProfile } from './heroes'
 
 interface PooledSpark {
@@ -101,6 +102,7 @@ const SHOCKWAVE_POOL_SIZE = 10
 const SPHERE_POOL_SIZE = 8
 const SLASH_POOL_SIZE = 8
 const FLARE_POOL_SIZE = 12
+const TRAIL_SLOTS = ['handL', 'handR', 'footL', 'footR'] as const
 const TRAIL_POINTS = 10
 const BEAM_TRAVEL_TIME = 0.14
 
@@ -667,7 +669,7 @@ export class BattleEffects {
     this.group.add(this.debrisMesh)
 
     // 预分配 4 条拳脚动态拖尾丝带
-    for (const slot of ['handL', 'handR', 'footL', 'footR']) {
+    for (const slot of TRAIL_SLOTS) {
       const geo = buildRibbonBufferGeometry(TRAIL_POINTS)
       const mat = new THREE.ShaderMaterial({
         transparent: true,
@@ -1127,36 +1129,37 @@ export class BattleEffects {
   }
 
   /** 更新单肢拳脚运动拖尾丝带（高速出拳/飞踢阶段于骨骼尖端拉出流光残影） */
-  public updateLimbTrail(
-    slot: 'handL' | 'handR' | 'footL' | 'footR',
-    active: boolean,
-    worldPos: THREE.Vector3,
-    colorHex: number,
-    dt: number,
-  ) {
-    const tr = this.limbTrails.get(slot)
-    if (!tr) return
-    if (active) {
-      if (!tr.active) {
-        for (const p of tr.history) p.copy(worldPos)
-      } else {
-        for (let i = tr.history.length - 1; i > 0; i--) {
-          tr.history[i]!.copy(tr.history[i - 1]!)
+  public updateLimbTrails(hero: HeroController, handColor: number, dt: number) {
+    const { limb, progress } = hero.getStrikeContactInfo()
+    for (const slot of TRAIL_SLOTS) {
+      const tr = this.limbTrails.get(slot)!
+      const hand = slot === 'handL' || slot === 'handR'
+      const active = limb === slot && progress >= 0.12 && progress <= (hand ? 0.56 : 0.62)
+      if (!active && tr.fade === 0) continue
+      if (active) {
+        const side = slot === 'handL' || slot === 'footL' ? 'left' : 'right'
+        const worldPos = hand ? hero.getFistOrigin(side) : hero.getFootOrigin(side)
+        if (!tr.active) {
+          for (const p of tr.history) p.copy(worldPos)
+        } else {
+          for (let i = tr.history.length - 1; i > 0; i--) {
+            tr.history[i]!.copy(tr.history[i - 1]!)
+          }
+          tr.history[0]!.copy(worldPos)
         }
-        tr.history[0]!.copy(worldPos)
+        tr.active = true
+        tr.fade = Math.min(1, tr.fade + dt * 16)
+        tr.mesh.material.uniforms.uColor!.value.setHex(hand ? handColor : 0xf97316)
+      } else {
+        tr.active = false
+        tr.fade = Math.max(0, tr.fade - dt * 9)
       }
-      tr.active = true
-      tr.fade = Math.min(1, tr.fade + dt * 16)
-      tr.mesh.material.uniforms.uColor!.value.setHex(colorHex)
-    } else {
-      tr.active = false
-      tr.fade = Math.max(0, tr.fade - dt * 9)
-    }
 
-    tr.mesh.visible = tr.fade > 0.02
-    if (!tr.mesh.visible) return
-    tr.mesh.material.uniforms.uFade!.value = tr.fade
-    this.writeRibbonGeometry(tr.mesh.geometry, tr.history, 0.55, this.tmpCam)
+      tr.mesh.visible = tr.fade > 0.02
+      if (!tr.mesh.visible) continue
+      tr.mesh.material.uniforms.uFade!.value = tr.fade
+      this.writeRibbonGeometry(tr.mesh.geometry, tr.history, 0.55, this.tmpCam)
+    }
   }
 
   private writeRibbonGeometry(
