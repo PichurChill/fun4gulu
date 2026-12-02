@@ -278,11 +278,6 @@ class HandLandmarkFilterBank {
   }
 }
 
-type VideoFrameCallbackVideo = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: () => void) => number
-  cancelVideoFrameCallback?: (handle: number) => void
-}
-
 /**
  * 低延迟全身姿态追踪器：
  * - 单人同步采集人体和双手关键点，双人采集两组人体关键点
@@ -295,7 +290,6 @@ export class UltraPoseTracker {
   private session = 0
   private rafId = 0
   private vfcId = 0
-  private lastVideoTime = -1
   private lastDetectTimestamp = 0
   private smoothInferMs = 8
   private filterBanks: [PoseLandmarkFilterBank, PoseLandmarkFilterBank] = [
@@ -395,23 +389,22 @@ export class UltraPoseTracker {
     }
     if (session !== this.session) return
 
+    let lastFrame = -1
     let nextSampleMs = -Infinity
-    const vfcVideo = video as VideoFrameCallbackVideo
-    const runFrame = (_now: number, metadata?: VideoFrameCallbackMetadata) => {
+    const runFrame = (now: number, metadata?: VideoFrameCallbackMetadata) => {
       if (session !== this.session) return
       scheduleNext()
       if (!this.landmarker || video.readyState < 2) return
-      const videoTime = metadata?.mediaTime ?? video.currentTime
-      if (videoTime === this.lastVideoTime) return
-      if (videoTime < this.lastVideoTime) nextSampleMs = -Infinity
-      this.lastVideoTime = videoTime
-      const sampleMs = videoTime * 1000
-      if (sampleMs < nextSampleMs) return
+      // 实时摄像头的 mediaTime 可以始终为 0，使用已提交的帧计数判断新帧。
+      const frame = metadata ? metadata.presentedFrames : video.currentTime
+      if (frame === lastFrame) return
+      lastFrame = frame
+      if (now < nextSampleMs) return
       const interval = Math.min(80, Math.max(this.highIntensityCombat ? 32 : 28, this.smoothInferMs * 2.15))
-      // 按视频时间累计预算，跳过错过的时隙，每次只识别最新画面。
+      // 按单调时钟累计预算，跳过错过的时隙，每次只识别最新画面。
       nextSampleMs = Number.isFinite(nextSampleMs)
-        ? nextSampleMs + (Math.floor((sampleMs - nextSampleMs) / interval) + 1) * interval
-        : sampleMs + interval
+        ? nextSampleMs + (Math.floor((now - nextSampleMs) / interval) + 1) * interval
+        : now + interval
       try {
         this.detectOnce(video)
       } catch (err) {
@@ -420,8 +413,8 @@ export class UltraPoseTracker {
       }
     }
     const scheduleNext = () => {
-      if (typeof vfcVideo.requestVideoFrameCallback === 'function') {
-        this.vfcId = vfcVideo.requestVideoFrameCallback(runFrame)
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        this.vfcId = video.requestVideoFrameCallback(runFrame)
       } else {
         this.rafId = requestAnimationFrame(runFrame)
       }
@@ -527,17 +520,15 @@ export class UltraPoseTracker {
       this.rafId = 0
     }
     if (this.vfcId && video) {
-      const vfcVideo = video as VideoFrameCallbackVideo
-      if (typeof vfcVideo.cancelVideoFrameCallback === 'function') {
+      if (typeof video.cancelVideoFrameCallback === 'function') {
         try {
-          vfcVideo.cancelVideoFrameCallback(this.vfcId)
+          video.cancelVideoFrameCallback(this.vfcId)
         } catch {
           // 忽略已失效的回调句柄
         }
       }
       this.vfcId = 0
     }
-    this.lastVideoTime = -1
     this.filterBanks[0].reset()
     this.filterBanks[1].reset()
     this.handFilterL.reset()
