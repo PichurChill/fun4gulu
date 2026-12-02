@@ -1117,27 +1117,91 @@ export class HeroController {
     }
   }
 
-  /** 根据肘弯平面构造大臂肘背法线（零 GC 复用临时向量，杜绝肩膀三角肌拧扯） */
+  /** 根据肘弯平面与掌心朝向构造无拧扯大臂肘背法线（兼顾解剖顺畅与零麻花扭曲） */
   private computeElbowBackNormalArena(
     upperArena: THREE.Vector3,
     lowerArena: THREE.Vector3,
+    palmArena: THREE.Vector3,
     side: 'L' | 'R',
     out: THREE.Vector3,
   ): THREE.Vector3 {
     tmpV8.copy(upperArena).normalize()
     tmpV9.copy(lowerArena).normalize()
-    const sideOut = side === 'L' ? -0.32 : 0.32
-    out.set(sideOut, -0.45, 0.82).normalize()
+    const sideDir = side === 'L' ? -1 : 1
+    // 基础三头肌自然朝向（手臂高举时顺势转向外后方，跟随肩袖自然外旋）
+    const highLift = THREE.MathUtils.smoothstep(tmpV8.y, 0.25, 0.85)
+    out
+      .set(
+        sideDir * THREE.MathUtils.lerp(0.32, 0.62, highLift),
+        THREE.MathUtils.lerp(-0.44, -0.18, highLift),
+        THREE.MathUtils.lerp(0.83, 0.76, highLift),
+      )
+      .normalize()
+
+    // 1. 若肘部存在明显弯曲，大臂肘背必须对准弯曲平面外侧（-lower 投影）
     tmpV10.copy(tmpV9).negate()
     tmpV10.addScaledVector(tmpV8, -tmpV10.dot(tmpV8))
     const sinLen = tmpV10.length()
-    if (sinLen < 0.16) return out
-    tmpV10.divideScalar(sinLen)
-    const blend = THREE.MathUtils.clamp((sinLen - 0.16) / 0.34, 0, 1)
-    return out.lerp(tmpV10, blend).normalize()
+    if (sinLen >= 0.2) {
+      tmpV10.divideScalar(sinLen)
+      const bendBlend = THREE.MathUtils.clamp((sinLen - 0.2) / 0.32, 0, 1)
+      out.lerp(tmpV10, bendBlend).normalize()
+    } else {
+      // 2. 手臂接近伸直（如高举神光棒/举光轮/直拳极点）：顺应掌心期望反推零拧转肘背，防止肩/肘拧麻花
+      if (side === 'R') {
+        tmpV10.crossVectors(palmArena, tmpV8)
+      } else {
+        tmpV10.crossVectors(tmpV8, palmArena)
+      }
+      if (tmpV10.lengthSq() > 0.04) {
+        tmpV10.normalize()
+        // 仅在推算出的肘背不反向翻到胸前时混合，保持肩膀自然外旋
+        if (tmpV10.dot(out) > -0.25) {
+          out.lerp(tmpV10, 0.72).normalize()
+        }
+      }
+    }
+    return out
   }
 
-  /** 统一驱动完整单侧臂链（锁骨联动 → 大臂含肘背法线防拧 → 前臂含掌心旋正 → 顺手腕） */
+  /** 将前臂掌心法线约束在相对大臂零扭转基准的 ±52° 解剖安全区，避免单骨前臂在肘部拧出细腰麻花 */
+  private clampForearmPalmToElbow(
+    upperArena: THREE.Vector3,
+    lowerArena: THREE.Vector3,
+    elbowBackArena: THREE.Vector3,
+    desiredPalmArena: THREE.Vector3,
+    side: 'L' | 'R',
+    out: THREE.Vector3,
+  ): THREE.Vector3 {
+    const lDir = tmpV9.copy(lowerArena).normalize()
+    // 依据静息 A-pose 不变量推导当前肘背对应的零扭转基准掌心方向
+    if (side === 'R') {
+      tmpV8.crossVectors(upperArena, elbowBackArena)
+    } else {
+      tmpV8.crossVectors(elbowBackArena, upperArena)
+    }
+    // 投影到垂直于前臂的方向平面
+    tmpV8.addScaledVector(lDir, -tmpV8.dot(lDir))
+    if (tmpV8.lengthSq() < 1e-5) {
+      return out.copy(desiredPalmArena).normalize()
+    }
+    tmpV8.normalize()
+
+    tmpV10.copy(desiredPalmArena)
+    tmpV10.addScaledVector(lDir, -tmpV10.dot(lDir))
+    if (tmpV10.lengthSq() < 1e-5) {
+      return out.copy(tmpV8)
+    }
+    tmpV10.normalize()
+
+    const cross = tmpV1.crossVectors(tmpV8, tmpV10)
+    const twist = Math.atan2(lDir.dot(cross), tmpV8.dot(tmpV10))
+    const maxForearmTwist = 0.92 // ~52°：足够表现立掌/反拳/手刀，绝不把肘窝蒙皮拧成细腰
+    const clampedTwist = THREE.MathUtils.clamp(twist, -maxForearmTwist, maxForearmTwist)
+    return out.copy(tmpV8).applyAxisAngle(lDir, clampedTwist).normalize()
+  }
+
+  /** 统一驱动完整单侧臂链（锁骨肩肱联动 → 大臂含肘背法线防拧 → 前臂限扭防麻花 → 手腕旋正掌心） */
   private driveArenaArmChain(
     side: 'L' | 'R',
     upperArena: THREE.Vector3,
@@ -1148,15 +1212,21 @@ export class HeroController {
   ) {
     if (!this.profile) return
     const b = this.profile.bones
-    const s = this.sideSign
     const uNorm = tmpV8.copy(upperArena).normalize()
-    tmpV6.set(uNorm.x * s, uNorm.y, uNorm.z * s)
-    this.driveCollarForArm(side === 'L' ? b.collarL : b.collarR, side, tmpV6)
+    this.driveCollarForArm(side === 'L' ? b.collarL : b.collarR, side, uNorm)
 
-    const elbowBack = this.computeElbowBackNormalArena(upperArena, lowerArena, side, tmpElbowOut)
+    const elbowBack = this.computeElbowBackNormalArena(upperArena, lowerArena, palmArena, side, tmpElbowOut)
+    const forearmPalm = this.clampForearmPalmToElbow(
+      upperArena,
+      lowerArena,
+      elbowBack,
+      palmArena,
+      side,
+      tmpPoseV4,
+    )
     this.aimBoneArena(side === 'L' ? b.upperArmL : b.upperArmR, upperArena, 1, elbowBack)
-    this.aimBoneArena(side === 'L' ? b.lowerArmL : b.lowerArmR, lowerArena, 1, palmArena)
-    this.aimBoneArena(side === 'L' ? b.handL : b.handR, lowerArena, 0.55, palmArena)
+    this.aimBoneArena(side === 'L' ? b.lowerArmL : b.lowerArmR, lowerArena, 1, forearmPalm)
+    this.aimBoneArena(side === 'L' ? b.handL : b.handR, lowerArena, 0.65, palmArena)
     this.curlHandFingers(side, {
       thumb: curlAmount,
       index: curlAmount,
@@ -1245,14 +1315,15 @@ export class HeroController {
     }
   }
 
-  private driveCollarForArm(collarName: string | undefined, side: 'L' | 'R', armDirWorld: THREE.Vector3) {
+  /** 肩肱节律锁骨联动（全部基于英雄自身朝向系，转身 180°/360° 与高举手臂零反压） */
+  private driveCollarForArm(collarName: string | undefined, side: 'L' | 'R', armDirArena: THREE.Vector3) {
     if (!collarName) return
-    const s = this.sideSign
-    const lift = THREE.MathUtils.clamp((armDirWorld.y + 0.32) / 1.12, -0.18, 1)
-    const reach = THREE.MathUtils.clamp((-armDirWorld.z * s - 0.12) / 0.85, -0.22, 1)
+    const lift = THREE.MathUtils.clamp((armDirArena.y + 0.28) / 1.16, -0.15, 1)
+    const highBoost = THREE.MathUtils.smoothstep(armDirArena.y, 0.35, 0.95) * 0.16
+    const reach = THREE.MathUtils.clamp((-armDirArena.z - 0.12) / 0.85, -0.18, 1)
     const sideDir = side === 'R' ? 1 : -1
-    const collarRoll = sideDir * lift * 0.24
-    const collarYaw = sideDir * reach * 0.2
+    const collarRoll = sideDir * (lift * 0.24 + highBoost)
+    const collarYaw = sideDir * reach * 0.18
     this.applyArenaEulerDelta(collarName, collarYaw, 0, collarRoll)
   }
 
@@ -1807,73 +1878,79 @@ export class HeroController {
     )
     this.root.updateMatrixWorld(true)
 
-    // 2. 下肢驱动与强制贴地（非腾空状态始终用脚底贴地校正锁死地面，绝不半悬浮）
-    const strideAmp = THREE.MathUtils.clamp(Math.abs(this.lateralSpeed) / 7.5, 0, 1) * pose.strideWeight
-    if (pose.legMode === 'custom' && pose.customLegs) {
-      const legs = pose.customLegs
-      this.aimBoneArena(
-        b.thighL,
-        setVec3FromTuple(tmpPoseV1, legs.thighL),
-        1,
-        setVec3FromTuple(tmpPoseV2, legs.normL),
-      )
-      this.aimBoneArena(
-        b.shinL,
-        setVec3FromTuple(tmpPoseV1, legs.shinL),
-        1,
-        setVec3FromTuple(tmpPoseV2, legs.normL),
-      )
-      this.aimBoneArena(
-        b.thighR,
-        setVec3FromTuple(tmpPoseV1, legs.thighR),
-        1,
-        setVec3FromTuple(tmpPoseV2, legs.normR),
-      )
-      this.aimBoneArena(
-        b.shinR,
-        setVec3FromTuple(tmpPoseV1, legs.shinR),
-        1,
-        setVec3FromTuple(tmpPoseV2, legs.normR),
-      )
-      // 地面单腿支撑踢腿/角力/变身时依然校准支腿脚底贴地
-      if (this.combatVaultY <= 0.05 && this.action !== 'backflip-land') {
-        this.alignStandingFeetAndGround(0)
+    // 同步整体转身偏移至局部驱动系，确保变身转身 180° / 360° 旋风踢全程锁骨、大臂、脊柱、双腿顺向旋转零反拧
+    this.arenaYawOffset = pose.rootYaw
+    try {
+      // 2. 下肢驱动与强制贴地（非腾空状态始终用脚底贴地校正锁死地面，绝不半悬浮）
+      const strideAmp = THREE.MathUtils.clamp(Math.abs(this.lateralSpeed) / 7.5, 0, 1) * pose.strideWeight
+      if (pose.legMode === 'custom' && pose.customLegs) {
+        const legs = pose.customLegs
+        this.aimBoneArena(
+          b.thighL,
+          setVec3FromTuple(tmpPoseV1, legs.thighL),
+          1,
+          setVec3FromTuple(tmpPoseV2, legs.normL),
+        )
+        this.aimBoneArena(
+          b.shinL,
+          setVec3FromTuple(tmpPoseV1, legs.shinL),
+          1,
+          setVec3FromTuple(tmpPoseV2, legs.normL),
+        )
+        this.aimBoneArena(
+          b.thighR,
+          setVec3FromTuple(tmpPoseV1, legs.thighR),
+          1,
+          setVec3FromTuple(tmpPoseV2, legs.normR),
+        )
+        this.aimBoneArena(
+          b.shinR,
+          setVec3FromTuple(tmpPoseV1, legs.shinR),
+          1,
+          setVec3FromTuple(tmpPoseV2, legs.normR),
+        )
+        // 地面单腿支撑踢腿/角力/变身时依然校准支腿脚底贴地
+        if (this.combatVaultY <= 0.05 && this.action !== 'backflip-land') {
+          this.alignStandingFeetAndGround(0)
+        }
+      } else if (pose.legMode === 'relaxed') {
+        this.applyRelaxedStandingLegs(pose.crouchFlex, strideAmp)
+        this.alignStandingFeetAndGround(this.combatVaultY)
+      } else {
+        this.applyAthleticStanceLegs(pose.crouchFlex, pose.jumpTuck, strideAmp)
+        this.alignStandingFeetAndGround(this.combatVaultY)
       }
-    } else if (pose.legMode === 'relaxed') {
-      this.applyRelaxedStandingLegs(pose.crouchFlex, strideAmp)
-      this.alignStandingFeetAndGround(this.combatVaultY)
-    } else {
-      this.applyAthleticStanceLegs(pose.crouchFlex, pose.jumpTuck, strideAmp)
-      this.alignStandingFeetAndGround(this.combatVaultY)
-    }
 
-    // 3. 骨盆 + 多节脊柱分级扭转 + 头部锁视目标
-    if (b.hip && Math.abs(pose.hipYaw) > 1e-4) {
-      this.applyArenaEulerDelta(b.hip, pose.hipYaw, 0, 0)
-    }
-    this.driveSpineChain(pose.spineYaw, pose.spinePitch, pose.spineRoll)
-    if (pose.lockHead) {
-      this.driveHeadLookLock(pose.hipYaw + pose.spineYaw, pose.spinePitch, pose.spineRoll, 0.85)
-    }
-    this.root.updateMatrixWorld(true)
+      // 3. 骨盆 + 多节脊柱分级扭转 + 头部锁视目标
+      if (b.hip && Math.abs(pose.hipYaw) > 1e-4) {
+        this.applyArenaEulerDelta(b.hip, pose.hipYaw, 0, 0)
+      }
+      this.driveSpineChain(pose.spineYaw, pose.spinePitch, pose.spineRoll)
+      if (pose.lockHead) {
+        this.driveHeadLookLock(pose.hipYaw + pose.spineYaw, pose.spinePitch, pose.spineRoll, 0.85)
+      }
+      this.root.updateMatrixWorld(true)
 
-    // 4. 左右上肢解剖动力链（锁骨联动 + 肘背极向量防拧 + 掌心旋正 + 五指握拳/手刀）
-    this.driveArenaArmChain(
-      'L',
-      setVec3FromTuple(tmpPoseV1, pose.armL.upper),
-      setVec3FromTuple(tmpPoseV2, pose.armL.lower),
-      setVec3FromTuple(tmpPoseV3, pose.armL.palm),
-      pose.armL.curl,
-      pose.armL.splay,
-    )
-    this.driveArenaArmChain(
-      'R',
-      setVec3FromTuple(tmpPoseV1, pose.armR.upper),
-      setVec3FromTuple(tmpPoseV2, pose.armR.lower),
-      setVec3FromTuple(tmpPoseV3, pose.armR.palm),
-      pose.armR.curl,
-      pose.armR.splay,
-    )
+      // 4. 左右上肢解剖动力链（锁骨肩肱联动 + 肘背极向量防拧 + 掌心旋正 + 五指握拳/手刀）
+      this.driveArenaArmChain(
+        'L',
+        setVec3FromTuple(tmpPoseV1, pose.armL.upper),
+        setVec3FromTuple(tmpPoseV2, pose.armL.lower),
+        setVec3FromTuple(tmpPoseV3, pose.armL.palm),
+        pose.armL.curl,
+        pose.armL.splay,
+      )
+      this.driveArenaArmChain(
+        'R',
+        setVec3FromTuple(tmpPoseV1, pose.armR.upper),
+        setVec3FromTuple(tmpPoseV2, pose.armR.lower),
+        setVec3FromTuple(tmpPoseV3, pose.armR.palm),
+        pose.armR.curl,
+        pose.armR.splay,
+      )
+    } finally {
+      this.arenaYawOffset = 0
+    }
 
     this.root.updateMatrixWorld(true)
   }

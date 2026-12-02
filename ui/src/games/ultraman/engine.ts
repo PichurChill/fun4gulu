@@ -1271,8 +1271,8 @@ export class UltramanGameEngine {
 
     if (this.phase !== 'fighting') return
 
-    // 主动触发残血终结技：残血就绪窗期间双臂展开即可切入七彩棱镜必杀演出！
-    if (this.isFinisherReady() && snap.spreadProgress >= 0.45) {
+    // 主动触发残血终结技：残血就绪窗期间双臂稳展蓄力达标即可切入七彩棱镜必杀演出
+    if (this.isFinisherReady() && snap.spreadProgress >= 0.72) {
       this.beginFinisherSpread()
       return
     }

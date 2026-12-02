@@ -619,14 +619,14 @@ export function evaluateStancePose(stance: HeroStance, ctx: StanceEvalContext): 
     }
 
     case 'disc-ready': {
-      // 单手高举凝聚八分光轮姿态
+      // 单手高举凝聚八分光轮姿态（保留自然外展弧度，避免大臂贴耳挤压腋下）
       const isLeft = ctx.discChargeSide === 'left'
       const sx = isLeft ? -1 : 1
-      const pulse = Math.sin(ctx.elapsedTime * 14) * 0.03
+      const pulse = Math.sin(ctx.elapsedTime * 14) * 0.025
       const activeArm: ArmPose = {
-        upper: [sx * 0.35, 0.92 + pulse, -0.18],
-        lower: [sx * 0.12, 0.98, -0.15],
-        palm: [-sx * 0.95, 0, 0.25],
+        upper: [sx * 0.42, 0.88 + pulse, -0.2],
+        lower: [sx * 0.2, 0.96, -0.18],
+        palm: [-sx * 0.38, -0.16, -0.91],
         curl: 0,
         splay: 0,
       }
@@ -676,17 +676,17 @@ export function evaluateStancePose(stance: HeroStance, ctx: StanceEvalContext): 
     }
 
     case 'transform-ready': {
-      // 单臂擎天举变身器姿态
+      // 单臂擎天举变身器姿态（自然斜上举起，锁骨与三角肌顺滑延展）
       return {
         ...combatBase,
         hipYaw: 0.12,
         spineYaw: 0.1,
-        spinePitch: -0.08,
-        crouchFlex: 0.08,
+        spinePitch: -0.06,
+        crouchFlex: 0.06,
         armR: {
-          upper: [0.18, 0.95, -0.24],
-          lower: [0.06, 0.99, -0.12],
-          palm: [-0.9, 0, 0.35],
+          upper: [0.34, 0.9, -0.26],
+          lower: [0.16, 0.97, -0.18],
+          palm: [-0.36, -0.18, -0.91],
           curl: 0.95,
           splay: 0,
         },
@@ -1752,7 +1752,7 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
           spinePitch: -0.06,
           crouchFlex: 0.14,
           lungeZ: 0,
-          ...makeArms(activeArm([0.36, 0.92, -0.18], [0.14, 0.98, -0.14])),
+          ...makeArms(activeArm([0.42, 0.88, -0.2], [0.2, 0.96, -0.18])),
         },
       },
       {
@@ -1803,23 +1803,18 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
   }
 
   if (action === 'transform') {
-    const frontLegs: CustomLegsPose = {
-      thighL: [0.12, -0.97, 0.14],
-      shinL: [0.1, -0.98, -0.1],
-      normL: [0.12, 0, 1],
-      thighR: [-0.14, -0.97, 0.08],
-      shinR: [-0.12, -0.98, -0.12],
-      normR: [-0.14, 0, 1],
-    }
+    // 全部使用英雄自身局部朝向系（由 HeroController 自动同步 arenaYawOffset = rootYaw，杜绝锁骨反压与大臂反拧）
     return {
       ...combatBase,
       rootYaw: Math.PI - 0.16,
-      spinePitch: -0.06,
+      hipYaw: 0.08,
+      spineYaw: 0.06,
+      spinePitch: -0.05,
       lockHead: false,
-      legMode: 'custom',
-      customLegs: frontLegs,
-      armR: { upper: [-0.16, 0.96, 0.22], lower: [-0.06, 0.99, 0.12], palm: [0.9, 0, -0.35], curl: 0.95, splay: 0 },
-      armL: { upper: [0.46, -0.62, 0.56], lower: [-0.18, 0.18, 0.94], palm: [-0.7, -0.55, -0.45], curl: 0.9, splay: 0 },
+      legMode: 'relaxed',
+      crouchFlex: 0.04,
+      armR: { upper: [0.34, 0.9, -0.26], lower: [0.16, 0.97, -0.18], palm: [-0.36, -0.18, -0.91], curl: 0.95, splay: 0 },
+      armL: { upper: [-0.46, -0.6, -0.56], lower: [0.22, 0.24, -0.92], palm: GUARD_PALM_L, curl: 0.9, splay: 0 },
     }
   }
 

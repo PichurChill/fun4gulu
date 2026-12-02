@@ -320,13 +320,14 @@ export class UltraGestureRecognizer {
   private candidateStanceSince = -Infinity
   private stanceInitialized = false
 
-  private beamHold = new SmoothHold(240)
+  private beamHold = new SmoothHold(110)
   private beamFired = false
-  private spreadHold = new SmoothHold(220)
+  private spreadHold = new SmoothHold(130)
   private transformHold = new SmoothHold(240)
   private transformFired = false
   private typeHold = new SmoothHold(240)
   private typeFired = false
+  private lastPunchAt = -Infinity
 
   private discRaiseStart: [number | null, number | null] = [null, null]
   private discArmed: [DiscArmedState | null, DiscArmedState | null] = [null, null]
@@ -376,6 +377,7 @@ export class UltraGestureRecognizer {
     this.transformFired = false
     this.typeHold.reset()
     this.typeFired = false
+    this.lastPunchAt = -Infinity
     this.discRaiseStart = [null, null]
     this.discArmed = [null, null]
     this.wristKin = [createWristKinematics(), createWristKinematics()]
@@ -836,12 +838,19 @@ export class UltraGestureRecognizer {
     const forearmsCross = segmentsCross(le, lw, re, rw)
     const crossedWrists = (lw.x - rw.x) * (ls.x - rs.x) < 0
 
-    // 招式 S：双臂水平展翼蓄力（T 字平展）
+    // 实时手速与出拳活跃窗口：高速出拳与连击期间屏蔽大招蓄力，杜绝出拳误触发必杀光线/光轮/展翼
+    const maxWristSpd = Math.max(this.wristKin[0].speed2D, this.wristKin[1].speed2D)
+    const maxWristSpd3D = Math.max(this.wristKin[0].speed3D, this.wristKin[1].speed3D)
+    const inPunchLockout = now - this.lastPunchAt < 380
+    const armsCalmForSpecial = !inPunchLockout && maxWristSpd < 1.95 && maxWristSpd3D < 2.25
+
+    // 招式 S：双臂水平展翼蓄力（T 字平展，要求双臂平稳非大摆拳挥过）
     const wristSpan = Math.abs(lw.x - rw.x) / scale
     const elbowSpan = elbowSpanRaw
     const wristsShoulderBand =
       Math.abs(lw.y - centerY) < scale * 0.58 && Math.abs(rw.y - centerY) < scale * 0.58
     const isSpreadPose =
+      armsCalmForSpecial &&
       elbowsAtShoulderLevel &&
       elbowSpan > 1.52 &&
       wristSpan > 2.2 &&
@@ -850,40 +859,43 @@ export class UltraGestureRecognizer {
       !crossedWrists &&
       !forearmsCross
     const spreadElapsed = this.spreadHold.update(isSpreadPose, now)
-    if (isSpreadPose || this.spreadHold.isRecent(now)) {
+    if (isSpreadPose || (spreadElapsed > 60 && this.spreadHold.isRecent(now) && armsCalmForSpecial)) {
       out.isSpreading = isSpreadPose
       out.spreadProgress = clamp(spreadElapsed / 380, 0, 1)
       this.holdCue('spread', now, 150)
     }
 
-    // 招式 B：必杀光线优先于护盾判定！经典 L / 十字(+) 手势：一臂竖直向上(>50°)，一臂近水平横置(<40°)，纯格斗模式下跳过
-    const forearmGap =
-      Math.min(
-        segmentDistance(lw, re, rw),
-        segmentDistance(rw, le, lw),
-        segmentDistance(le, re, rw),
-        segmentDistance(re, le, lw),
-      ) / scale
-    const leftUpward = angles[0]! > 50 && lw.y < le.y - scale * 0.1
-    const rightUpward = angles[1]! > 50 && rw.y < re.y - scale * 0.1
-    const leftFlat = angles[0]! < 40
-    const rightFlat = angles[1]! < 40
+    // 招式 B：必杀光线判定——严格要求“双手平稳定架 + 一臂明显竖举 + 一臂真实横向搭接/交叉”，彻底杜绝护颌+直拳/摆拳误触
+    const leftUpward = angles[0]! > 56 && lw.y < le.y - scale * 0.24
+    const rightUpward = angles[1]! > 56 && rw.y < re.y - scale * 0.24
+    const leftFlat = angles[0]! < 34 && Math.abs(lw.x - le.x) > scale * 0.34
+    const rightFlat = angles[1]! < 34 && Math.abs(rw.x - re.x) > scale * 0.34
     const isClassicLOrCross = (leftUpward && rightFlat) || (rightUpward && leftFlat)
     const beamSide: 'left' | 'right' = leftUpward && !rightUpward ? 'left' : 'right'
     out.beamArmSide = beamSide
     livePose.beamArmSide = beamSide
 
+    // 校验横臂确实向竖臂方向搭靠或与竖臂前臂相交（避免一臂外甩打拳误命中）
+    const vertE = beamSide === 'left' ? le : re
+    const vertW = beamSide === 'left' ? lw : rw
+    const flatE = beamSide === 'left' ? re : le
+    const flatW = beamSide === 'left' ? rw : lw
+    const flatWristToVert = segmentDistance(flatW, vertE, vertW) / scale
+    const flatPointsToVert = (flatW.x - flatE.x) * (vertE.x - flatE.x) > 0
+    const beamJoined = forearmsCross || (flatWristToVert < 0.44 && flatPointsToVert)
+
     const isBeamPose =
       allowSpecials &&
+      armsCalmForSpecial &&
       isClassicLOrCross &&
-      maxAngle - minAngle > 24 &&
-      (forearmGap < 0.92 || forearmsCross) &&
+      maxAngle - minAngle > 32 &&
+      beamJoined &&
       inChestZone
 
     if (allowSpecials) {
       const beamElapsed = this.beamHold.update(isBeamPose, now)
-      const beamRequiredMs = 230
-      if (isBeamPose || (beamElapsed > 0 && this.beamHold.isRecent(now))) {
+      const beamRequiredMs = 420
+      if (isBeamPose || (beamElapsed > 80 && this.beamHold.isRecent(now) && armsCalmForSpecial)) {
         this.discRaiseStart = [null, null]
         this.discArmed = [null, null]
         this.guardSince = null
@@ -909,7 +921,6 @@ export class UltraGestureRecognizer {
     }
 
     // 招式 A：胸前双臂交叉 / 并拢竖盾防御（各模式通用，纯格斗/体感测试下任意胸前交叉均可秒出盾，同时保持拳击抱架零误触）
-    const maxWristSpd = Math.max(this.wristKin[0].speed2D, this.wristKin[1].speed2D)
     const armsCalmForGuard = maxWristSpd < 2.8
     const wristDist = dist2D(lw, rw) / scale
     const symmetricX = Math.abs(angles[0]! - angles[1]!) < 42
@@ -975,7 +986,7 @@ export class UltraGestureRecognizer {
     }
     this.typeFired = false
 
-    // 招式 C：光轮斩（单手高举凝聚 → 发力向下/向前挥劈；纯格斗模式下跳过）
+    // 招式 C：光轮斩（单手稳举过头凝聚 >=320ms → 发力向下/向前挥劈；出拳活跃期及高速上勾挥拳绝不误蓄）
     if (allowSpecials)
     for (let side = 0; side < 2; side++) {
       const wrist = side === 0 ? lw : rw
@@ -984,8 +995,9 @@ export class UltraGestureRecognizer {
       const relX = (wrist.x - shoulder.x) / scale
       const relY = (wrist.y - shoulder.y) / scale
       const relZ = (wrist.z - shoulder.z) / scale
-      const isHigh = wrist.y < headTopY && angles[side]! > 44
       const kin = this.wristKin[side]!
+      const isHigh = wrist.y < headTopY - scale * 0.08 && angles[side]! > 56
+      const armCalmForDisc = !inPunchLockout && kin.speed2D < 2.2 && kin.vy2 > -1.9
 
       const armed = this.discArmed[side]
       if (armed) {
@@ -1024,19 +1036,22 @@ export class UltraGestureRecognizer {
         if (isHigh && relY < armed.relY) {
           armed.relY = relY
         }
-      } else if (isHigh) {
+      } else if (isHigh && armCalmForDisc) {
         if (this.discRaiseStart[side] === null) this.discRaiseStart[side] = now
-        const progress = clamp((now - this.discRaiseStart[side]!) / 210, 0, 1)
+        const heldMs = now - this.discRaiseStart[side]!
+        const progress = clamp(heldMs / 320, 0, 1)
         out.discSide = sideName
         out.discCharge = progress
-        out.hintKey = 'hintDiscCharge'
-        out.stance = this.commitStance('disc-ready', now)
-        this.holdCue('disc', now, 150)
-        out.activeCue = 'disc'
-        if (progress >= 1) {
-          this.discArmed[side] = { time: now, relX, relY, relZ }
+        if (heldMs >= 110) {
+          out.hintKey = 'hintDiscCharge'
+          out.stance = this.commitStance('disc-ready', now)
+          this.holdCue('disc', now, 150)
+          out.activeCue = 'disc'
+          if (progress >= 1) {
+            this.discArmed[side] = { time: now, relX, relY, relZ }
+          }
+          return out
         }
-        return out
       } else {
         this.discRaiseStart[side] = null
       }
@@ -1088,8 +1103,8 @@ export class UltraGestureRecognizer {
     wristSpan: number,
     out: GestureSnapshot,
   ): HeroStance {
-    if (out.isSpreading || out.spreadProgress > 0.16) return 'spread-ready'
-    if (out.transformProgress > 0.22) return 'transform-ready'
+    if (out.isSpreading || out.spreadProgress > 0.24) return 'spread-ready'
+    if (out.transformProgress > 0.45) return 'transform-ready'
     if (out.crouching) return 'crouch'
 
     // 双拳高位护头抱架：双腕抬至肩/下颌两侧，横向收拢且双肘低于手腕
@@ -1504,6 +1519,9 @@ export class UltraGestureRecognizer {
     if (bestSide) {
       const kin = this.wristKin[bestSide === 'left' ? 0 : 1]
       kin.punchRetraction = bestRetraction
+      this.lastPunchAt = now
+      this.beamHold.reset()
+      this.discRaiseStart = [null, null]
       out.punch = bestSide
       out.punchStyle = bestStyle
       out.punchPower = bestPower
