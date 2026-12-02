@@ -1003,7 +1003,14 @@ export class HeroController {
     this.actionTime = 0
     this.actionDuration = duration
     this.actionInstant = instant
-    if (instant) this.cameraStrikeRecovery = duration + CAMERA_STRIKE_PAUSE
+    if (instant) {
+      const { limb } = this.getStrikeContactInfo()
+      // 拳击接触段结束即交还实时手臂控制，下一拳可以接续。
+      this.cameraStrikeRecovery =
+        limb === 'handL' || limb === 'handR'
+          ? duration * CAMERA_CONTACT_END
+          : duration + CAMERA_STRIKE_PAUSE
+    }
     if (action === 'victory') {
       this.victoryAscent = 0
     }

@@ -41,6 +41,13 @@ interface MotionSample {
   elbowDeg: number
 }
 
+interface PunchRetraction {
+  axis: 'x2' | 'y2' | 'z3'
+  direction: number
+  start: number
+  peak: number
+}
+
 /** 单臂手腕速度与有效击打行程 */
 interface WristKinematics {
   vx2: number
@@ -51,8 +58,7 @@ interface WristKinematics {
   peakAccel2D: number
   peakAccel2DAt: number
   trail: MotionSample[]
-  punchLocked: boolean
-  restSince: number | null
+  punchRetraction: PunchRetraction | null
 }
 
 interface KickKinematics {
@@ -74,8 +80,7 @@ function createWristKinematics(): WristKinematics {
     peakAccel2D: 0,
     peakAccel2DAt: -Infinity,
     trail: [],
-    punchLocked: false,
-    restSince: null,
+    punchRetraction: null,
   }
 }
 
@@ -1079,16 +1084,14 @@ export class UltraGestureRecognizer {
         this.wristKin[side] = kin
       }
 
-      // 同一只手收稳后才开始记录新拳，回收轨迹不参与下一次判定。
-      if (kin.punchLocked) {
-        if (kin.speed2D < 0.9 && kin.speed3D < 0.9) {
-          kin.restSince ??= now
-          if (now - kin.restSince >= 60) {
-            kin.punchLocked = false
-            kin.trail.length = 0
-          }
-        } else {
-          kin.restSince = null
+      // 沿实际出拳方向收回至少一半行程后，允许同一只手继续出拳。
+      const retraction = kin.punchRetraction
+      if (retraction) {
+        const position = sample[retraction.axis] * retraction.direction
+        retraction.peak = Math.max(retraction.peak, position)
+        if (position <= (retraction.start + retraction.peak) * 0.5) {
+          kin.punchRetraction = null
+          kin.trail.length = 0
         }
       }
 
@@ -1111,11 +1114,12 @@ export class UltraGestureRecognizer {
     let bestPower = 0.65
     let bestHeight: StrikeHeight = 'mid'
     let bestScore = -Infinity
+    let bestRetraction: PunchRetraction | null = null
     const leftToRight = Math.sign(pts2D[12]!.x - pts2D[11]!.x)
 
     for (let side = 0; side < 2; side++) {
       const kin = this.wristKin[side]!
-      if (kin.punchLocked || kin.trail.length < 2) continue
+      if (kin.punchRetraction || kin.trail.length < 2) continue
 
       const latest = kin.trail[kin.trail.length - 1]!
       const oldest = kin.trail[0]!
@@ -1192,14 +1196,21 @@ export class UltraGestureRecognizer {
           bestStyle = style
           bestPower = power
           bestHeight = height
+          const axis = style === 'hook' ? 'x2' : style === 'uppercut' || style === 'chop' ? 'y2' : 'z3'
+          const direction = style === 'hook' ? inward : style === 'chop' ? 1 : -1
+          bestRetraction = {
+            axis,
+            direction,
+            start: oldest[axis] * direction,
+            peak: latest[axis] * direction,
+          }
         }
       }
     }
 
     if (bestSide) {
       const kin = this.wristKin[bestSide === 'left' ? 0 : 1]
-      kin.punchLocked = true
-      kin.restSince = null
+      kin.punchRetraction = bestRetraction
       out.punch = bestSide
       out.punchStyle = bestStyle
       out.punchPower = bestPower
