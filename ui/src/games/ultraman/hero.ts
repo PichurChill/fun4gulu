@@ -1811,7 +1811,12 @@ export class HeroController {
     const stepLiftR = Math.max(0, -step) * 0.6
 
     // 差异化格斗下盘宽窄（戴拿宽步刚猛，迪迦前后错步优雅）
-    const stanceSpread = this.profile.id === 'dyna' ? 0.19 : this.profile.id === 'zero' ? 0.17 : 0.14
+    const stanceSpread =
+      this.profile.id === 'dyna' || this.profile.id === 'gaia'
+        ? 0.19
+        : this.profile.id === 'zero' || this.profile.id === 'blazar'
+          ? 0.17
+          : 0.14
 
     const normL = new THREE.Vector3(-stanceSpread, 0, -1)
     const normR = new THREE.Vector3(stanceSpread, 0, -1)
@@ -2120,6 +2125,74 @@ export class HeroController {
         new THREE.Vector3(-0.34, 0.36 - sway, -0.86),
         guardPalmR,
         0.98,
+      )
+    } else if (this.profile.id === 'gaia') {
+      // 盖亚招牌：沉稳大地重心低架，双拳厚重蓄势
+      this.driveArenaArmChain(
+        'L',
+        new THREE.Vector3(-0.5, -0.44 + sway, -0.74),
+        new THREE.Vector3(0.24, 0.34 + sway, -0.9),
+        guardPalmL,
+        0.98,
+      )
+      this.driveArenaArmChain(
+        'R',
+        new THREE.Vector3(0.54, -0.48 - sway, -0.68),
+        new THREE.Vector3(-0.28, 0.3 - sway, -0.9),
+        guardPalmR,
+        0.98,
+      )
+    } else if (this.profile.id === 'blazar') {
+      // 布莱泽招牌：原始猎手前倾低伏，双爪微张随时扑击
+      this.driveArenaArmChain(
+        'L',
+        new THREE.Vector3(-0.52, -0.26 + sway, -0.8),
+        new THREE.Vector3(0.18, 0.38 + sway, -0.9),
+        new THREE.Vector3(0.75, -0.5, 0.42),
+        0.42,
+        0.38,
+      )
+      this.driveArenaArmChain(
+        'R',
+        new THREE.Vector3(0.56, -0.34 - sway, -0.75),
+        new THREE.Vector3(-0.22, 0.32 - sway, -0.92),
+        new THREE.Vector3(-0.75, -0.5, 0.42),
+        0.45,
+        0.38,
+      )
+    } else if (this.profile.id === 'rosso') {
+      // 罗索招牌：烈火前攻高拳架势
+      this.driveArenaArmChain(
+        'L',
+        new THREE.Vector3(-0.44, -0.24 + sway, -0.86),
+        new THREE.Vector3(0.28, 0.56 + sway, -0.78),
+        guardPalmL,
+        0.96,
+      )
+      this.driveArenaArmChain(
+        'R',
+        new THREE.Vector3(0.5, -0.38 - sway, -0.78),
+        new THREE.Vector3(-0.26, 0.42 - sway, -0.86),
+        guardPalmR,
+        0.96,
+      )
+    } else if (this.profile.id === 'blu') {
+      // 布鲁招牌：跃水灵动半掌游斗架势
+      this.driveArenaArmChain(
+        'L',
+        new THREE.Vector3(-0.36, -0.18 + sway, -0.9),
+        new THREE.Vector3(0.22, 0.52 + sway, -0.82),
+        new THREE.Vector3(0.84, -0.2, 0.48),
+        0.22,
+        0.22,
+      )
+      this.driveArenaArmChain(
+        'R',
+        new THREE.Vector3(0.46, -0.34 - sway, -0.82),
+        new THREE.Vector3(-0.2, 0.44 - sway, -0.86),
+        new THREE.Vector3(-0.82, -0.25, 0.48),
+        0.35,
+        0.2,
       )
     } else {
       // 泽塔招牌：前倾灵活双刀防反架势

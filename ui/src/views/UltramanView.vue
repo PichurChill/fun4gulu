@@ -30,10 +30,19 @@ const poseCanvasRef = ref<HTMLCanvasElement | null>(null)
 
 // ---- 主机分步菜单与配置状态 ----
 type ConsoleMenuStep = 'mode' | 'hero' | 'stage'
-type MainEntryId = 'solo-kaiju' | 'coop-kaiju' | 'versus' | 'dojo' | 'mocap'
+const mainEntries = [
+  { id: 'solo-kaiju', title: 'onePlayer', desc: 'onePlayerDesc', players: '1P' },
+  { id: 'coop-kaiju', title: 'twoPlayerCoop', desc: 'twoPlayerCoopDesc', players: '2P' },
+  { id: 'versus', title: 'versusTitle', desc: 'versusDesc', players: '2P' },
+  { id: 'dojo', title: 'dojoTitle', desc: 'dojoDesc', players: '1P' },
+  { id: 'mocap', title: 'mocapTitle', desc: 'mocapDesc', players: '1P' },
+] as const
+type MainEntryId = typeof mainEntries[number]['id']
+const modeNav = ref<HTMLElement | null>(null)
 
 const menuStep = ref<ConsoleMenuStep>('mode')
 const focusedMainEntry = ref<MainEntryId>('solo-kaiju')
+const currentEntry = computed(() => mainEntries.find(entry => entry.id === focusedMainEntry.value)!)
 const playerCount = ref<1 | 2>(1)
 const activeRosterSlot = ref<1 | 2>(1)
 const selectedSplitMode = ref<SplitMatchMode>('pvp')
@@ -144,6 +153,10 @@ const HERO_STATS: Record<HeroId, { atk: number; spd: number; eng: number }> = {
   zero: { atk: 95, spd: 92, eng: 80 },
   dyna: { atk: 90, spd: 82, eng: 84 },
   zeta: { atk: 86, spd: 90, eng: 96 },
+  gaia: { atk: 94, spd: 78, eng: 88 },
+  blazar: { atk: 96, spd: 94, eng: 82 },
+  rosso: { atk: 92, spd: 84, eng: 86 },
+  blu: { atk: 82, spd: 95, eng: 94 },
 }
 
 const PRACTICE_MOVES = ['jab', 'hook', 'uppercut', 'kick', 'guard', 'disc', 'beam'] as const
@@ -886,21 +899,25 @@ function onKeyDown(e: KeyboardEvent) {
   // 主机风格菜单键盘导航（上下方向键切模式 / Enter 确认 / Esc 返回上一步）
   if (hud.phase === 'menu') {
     if (e.code === 'Escape') {
-      if (menuStep.value !== 'mode') {
-        e.preventDefault()
-        goPrevMenuStep()
-      }
+      e.preventDefault()
+      if (!e.repeat) goPrevMenuStep()
       return
     }
+    if (e.code === 'Enter' && e.repeat) {
+      e.preventDefault()
+      return
+    }
+    const focusedButton = e.target instanceof Element && e.target.closest('button')
+    if (e.code === 'Enter' && focusedButton) return
     if (menuStep.value === 'mode') {
-      const order: MainEntryId[] = ['solo-kaiju', 'coop-kaiju', 'versus', 'dojo', 'mocap']
+      const order: MainEntryId[] = mainEntries.map(entry => entry.id)
       const idx = order.indexOf(focusedMainEntry.value)
-      if (e.code === 'ArrowDown') {
+      if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
         e.preventDefault()
-        focusMainEntry(order[(idx + 1) % order.length]!)
-      } else if (e.code === 'ArrowUp') {
-        e.preventDefault()
-        focusMainEntry(order[(idx - 1 + order.length) % order.length]!)
+        const delta = e.code === 'ArrowDown' ? 1 : -1
+        const next = (idx + delta + order.length) % order.length
+        modeNav.value?.querySelectorAll('button')[next]?.focus()
+        focusMainEntry(order[next]!)
       } else if (e.code === 'Enter') {
         e.preventDefault()
         enterMainEntry(focusedMainEntry.value)
@@ -1137,7 +1154,7 @@ onUnmounted(() => {
 <template>
   <div class="ultra-cockpit" :style="{ '--hero-accent': activeHeroHex }">
     <!-- 3D 实景特摄战场全屏画布 + 轻质特摄暗角层 -->
-    <div ref="stageRef" class="stage-canvas-wrap" />
+    <div ref="stageRef" class="stage-canvas-wrap" :class="{ 'programme-stage': hud.phase === 'menu' }" />
     <div class="cinema-vignette" aria-hidden="true" />
 
     <!-- 拍照闪光幕 -->
@@ -1312,22 +1329,11 @@ onUnmounted(() => {
 
         <div class="topbar-right">
           <div
-            v-if="hud.preloadTotal > 0"
+            v-if="hud.preloadTotal > 0 && !preloadAllDone"
             class="preload-status-pill"
-            :class="{ done: preloadAllDone }"
           >
-            <span v-if="!preloadAllDone" class="mini-spinner" />
-            <span v-else class="ready-dot" />
-            <span>
-              {{
-                preloadAllDone
-                  ? t('message.ultramanView.assetAllReady')
-                  : t('message.ultramanView.assetPreloading', {
-                      loaded: hud.preloadLoaded,
-                      total: hud.preloadTotal,
-                    })
-              }}
-            </span>
+            <span class="mini-spinner" />
+            {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
           <UltraSoundtrack inline :playing="false" :muted="muted" />
           <button type="button" class="tac-btn" @click="toggleMute">
@@ -1346,113 +1352,30 @@ onUnmounted(() => {
       <div v-if="menuStep === 'mode'" class="console-main-screen">
         <div class="main-menu-rail">
           <div class="main-brand-block">
-            <span class="tpc-tag">{{ t('message.ultramanView.consoleMenu.kickerMain') }}</span>
-            <h1 class="console-hero-title">{{ t('message.ultramanView.title') }}</h1>
-            <p class="console-hero-sub">{{ t('message.ultramanView.subtitle') }}</p>
+            <span class="poster-series" lang="ja">ウルトラマン</span>
+            <h1 class="console-hero-title">
+              <span>{{ t('message.ultramanView.consoleMenu.posterTitle') }}</span>
+              <b>{{ t('message.ultramanView.consoleMenu.posterSubtitle') }}</b>
+            </h1>
           </div>
 
-          <nav class="main-mode-stack" aria-label="Main Game Modes">
-            <!-- 01 单人打怪兽（1P 常驻直进） -->
+          <nav ref="modeNav" class="main-mode-stack" :aria-label="t('message.ultramanView.consoleMenu.stepMode')">
             <button
+              v-for="entry in mainEntries"
+              :key="entry.id"
               type="button"
-              class="main-mode-btn solo"
-              :class="{ active: focusedMainEntry === 'solo-kaiju' }"
-              @mouseenter="focusMainEntry('solo-kaiju')"
-              @click="enterMainEntry('solo-kaiju')"
+              class="main-mode-btn"
+              :class="{ active: focusedMainEntry === entry.id }"
+              @focus="focusMainEntry(entry.id)"
+              @mouseenter="focusMainEntry(entry.id)"
+              @click="enterMainEntry(entry.id)"
             >
-              <span class="mode-bar" />
-              <span class="mode-player-pill p1">1P</span>
-              <div class="mode-text">
-                <div class="mode-row-top">
-                  <strong>{{ t('message.ultramanView.consoleMenu.onePlayer') }}</strong>
-                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.onePlayerEn') }}</span>
-                </div>
-                <small>{{ t('message.ultramanView.consoleMenu.onePlayerDesc') }}</small>
-              </div>
-              <span class="mode-enter-arrow">›</span>
-            </button>
-
-            <!-- 02 双人打怪兽（2P 单屏合战常驻直进） -->
-            <button
-              type="button"
-              class="main-mode-btn coop"
-              :class="{ active: focusedMainEntry === 'coop-kaiju' }"
-              @mouseenter="focusMainEntry('coop-kaiju')"
-              @click="enterMainEntry('coop-kaiju')"
-            >
-              <span class="mode-bar" />
-              <span class="mode-player-pill p2-coop">2P</span>
-              <div class="mode-text">
-                <div class="mode-row-top">
-                  <strong>{{ t('message.ultramanView.consoleMenu.twoPlayerCoop') }}</strong>
-                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.twoPlayerCoopEn') }}</span>
-                </div>
-                <small>{{ t('message.ultramanView.consoleMenu.twoPlayerCoopDesc') }}</small>
-              </div>
-              <span class="mode-enter-arrow">›</span>
-            </button>
-
-            <!-- 03 双人分屏对打 -->
-            <button
-              type="button"
-              class="main-mode-btn versus"
-              :class="{ active: focusedMainEntry === 'versus' }"
-              @mouseenter="focusMainEntry('versus')"
-              @click="enterMainEntry('versus')"
-            >
-              <span class="mode-bar" />
-              <span class="mode-player-pill p2-pvp">2P</span>
-              <div class="mode-text">
-                <div class="mode-row-top">
-                  <strong>{{ t('message.ultramanView.consoleMenu.versusTitle') }}</strong>
-                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.versusEn') }}</span>
-                </div>
-                <small>{{ t('message.ultramanView.consoleMenu.versusDesc') }}</small>
-              </div>
-              <span class="mode-enter-arrow">›</span>
-            </button>
-
-            <!-- 04 试招靶场 -->
-            <button
-              type="button"
-              class="main-mode-btn dojo"
-              :class="{ active: focusedMainEntry === 'dojo' }"
-              @mouseenter="focusMainEntry('dojo')"
-              @click="enterMainEntry('dojo')"
-            >
-              <span class="mode-bar" />
-              <span class="mode-player-pill p1">1P</span>
-              <div class="mode-text">
-                <div class="mode-row-top">
-                  <strong>{{ t('message.ultramanView.consoleMenu.dojoTitle') }}</strong>
-                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.dojoEn') }}</span>
-                </div>
-                <small>{{ t('message.ultramanView.consoleMenu.dojoDesc') }}</small>
-              </div>
-              <span class="mode-enter-arrow">›</span>
-            </button>
-
-            <!-- 05 体感测试 -->
-            <button
-              type="button"
-              class="main-mode-btn mocap"
-              :class="{ active: focusedMainEntry === 'mocap' }"
-              @mouseenter="focusMainEntry('mocap')"
-              @click="enterMainEntry('mocap')"
-            >
-              <span class="mode-bar" />
-              <span class="mode-player-pill p1-lab">1P</span>
-              <div class="mode-text">
-                <div class="mode-row-top">
-                  <strong>{{ t('message.ultramanView.consoleMenu.mocapTitle') }}</strong>
-                  <span class="mode-en">{{ t('message.ultramanView.consoleMenu.mocapEn') }}</span>
-                </div>
-                <small>{{ t('message.ultramanView.consoleMenu.mocapDesc') }}</small>
-              </div>
-              <span class="mode-enter-arrow">›</span>
+              <strong>{{ t(`message.ultramanView.consoleMenu.${entry.title}`) }}</strong>
+              <span class="mode-players">{{ entry.players }}</span>
+              <span class="mode-enter-arrow" aria-hidden="true">↗</span>
             </button>
           </nav>
-
+          <p class="mode-description">{{ t(`message.ultramanView.consoleMenu.${currentEntry.desc}`) }}</p>
           <div class="console-foot-hint">{{ t('message.ultramanView.consoleMenu.pressHint') }}</div>
         </div>
       </div>
@@ -1580,11 +1503,11 @@ onUnmounted(() => {
           <!-- 共享 4 人核心花名册 + 右侧确认主按钮（单双人统一 4 格，绝不撑破屏幕） -->
           <div class="roster-main-row">
             <div class="roster-strip-4 shared">
-              <div
+              <button
                 v-for="id in HERO_IDS"
                 :key="'shared-' + id"
-                role="button"
-                tabindex="0"
+                type="button"
+                :aria-pressed="(activeRosterSlot === 1 ? selectedHero : selectedHero2) === id"
                 class="roster-tile shared"
                 :class="[
                   id,
@@ -1598,20 +1521,19 @@ onUnmounted(() => {
                   },
                 ]"
                 @click="pickRosterHero(id)"
-                @keydown.enter.prevent="pickRosterHero(id)"
               >
-                <span class="tile-accent" />
+                <img class="roster-portrait" :src="`/images/ultraman/roster/${id}.webp`" alt="" />
                 <!-- 街霸/马里奥赛车式双色角标（左 P1 冰蓝 · 右 P2 烈焰橙） -->
-                <div class="tile-cursor-badges">
+                <span class="tile-cursor-badges">
                   <span v-if="selectedHero === id" class="cursor-pin p1">
                     {{ playerCount === 2 ? 'P1' : '★' }}
                   </span>
                   <span v-if="playerCount === 2 && selectedHero2 === id" class="cursor-pin p2">
                     P2
                   </span>
-                </div>
+                </span>
 
-                <div class="tile-top">
+                <span class="tile-top">
                   <strong>{{ t(`message.ultramanView.heroNames.${id}`) }}</strong>
                   <span
                     v-if="
@@ -1621,48 +1543,21 @@ onUnmounted(() => {
                     class="mini-spinner"
                   />
                   <span v-else class="tile-code">{{ id.toUpperCase() }}</span>
-                </div>
-                <small>{{ t(`message.ultramanView.heroRoles.${id}`) }}</small>
-
-                <!-- 2P 快捷直选双钮：不用切换焦点也能一键指定 P1 或 P2 -->
-                <div v-if="playerCount === 2" class="tile-quick-assign">
-                  <button
-                    type="button"
-                    class="quick-assign-btn p1"
-                    :class="{ picked: selectedHero === id }"
-                    @click.stop="
-                      activeRosterSlot = 1;
-                      selectHero(id)
-                    "
-                  >
-                    P1
-                  </button>
-                  <button
-                    type="button"
-                    class="quick-assign-btn p2"
-                    :class="{ picked: selectedHero2 === id }"
-                    @click.stop="
-                      activeRosterSlot = 2;
-                      selectHero2(id)
-                    "
-                  >
-                    P2
-                  </button>
-                </div>
-              </div>
+                </span>
+              </button>
             </div>
 
             <button
               type="button"
               class="console-next-cta"
-              :class="{ mocap: selectedGameMode === 'mocap-test' }"
+              :class="{ mocap: playerCount === 1 && selectedGameMode === 'mocap-test' }"
               :disabled="startingCamera || startingBattle"
               @click="goMenuStep('stage')"
             >
               <span v-if="startingCamera || startingBattle" class="mini-spinner dark" />
               <span>
                 {{
-                  selectedGameMode === 'mocap-test'
+                  playerCount === 1 && selectedGameMode === 'mocap-test'
                     ? primaryStartLabel
                     : t('message.ultramanView.consoleMenu.nextStage')
                 }}
@@ -1682,7 +1577,6 @@ onUnmounted(() => {
             class="deck-section"
           >
             <div class="deck-section-head">
-              <span class="wing-index">TARGET</span>
               <span>{{ t('message.ultramanView.selectStage') }}</span>
             </div>
             <div class="kaiju-gallery-5">
@@ -1806,7 +1700,6 @@ onUnmounted(() => {
               :disabled="startingCamera || startingBattle"
               @click="handleConsoleLaunch()"
             >
-              <span class="sortie-cta-glow" />
               <span class="sortie-cta-label">
                 <span v-if="startingCamera || startingBattle" class="mini-spinner dark" />
                 <span>{{ primaryStartLabel }}</span>
@@ -3855,6 +3748,10 @@ onUnmounted(() => {
 .color-timer-core { width: 18px; height: 18px; border-radius: 50%; background: #e0f7ff; box-shadow: 0 0 12px #38e8ff; }
 .color-timer.zero { background: radial-gradient(circle, #ccfbf1 0%, #14b8a6 58%, #0f172a 100%); }
 .color-timer.dyna { background: radial-gradient(circle, #dbeafe 0%, #2563eb 58%, #0f172a 100%); border-color: #fde68a; }
+.color-timer.gaia { background: radial-gradient(circle, #fef3c7 0%, #0284c7 55%, #1c1917 100%); border-color: #f59e0b; }
+.color-timer.blazar { background: radial-gradient(circle, #e0f2fe 0%, #0ea5e9 56%, #1e1b4b 100%); border-color: #f43f5e; }
+.color-timer.rosso { background: radial-gradient(circle, #ffedd5 0%, #0284c7 55%, #450a0a 100%); border-color: #fb923c; }
+.color-timer.blu { background: radial-gradient(circle, #cffafe 0%, #06b6d4 58%, #0c4a6e 100%); border-color: #38bdf8; }
 .color-timer.danger {
   background: radial-gradient(circle, #fecaca 0%, #dc2626 62%, #450a0a 100%);
   box-shadow: 0 0 24px rgba(239, 68, 68, 0.95);
@@ -5318,991 +5215,6 @@ onUnmounted(() => {
   background: linear-gradient(95deg, #38e8ff 0%, #facc15 50%, #fb923c 100%);
 }
 
-/* ================= 正统 3A 主机游戏分步大厅样式 ================= */
-.console-shell {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 16px 26px 22px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    rgba(4, 10, 22, 0.86) 0%,
-    rgba(4, 10, 22, 0.56) 28%,
-    rgba(4, 10, 22, 0.08) 54%,
-    rgba(4, 10, 22, 0.02) 100%
-  );
-}
-.console-shell.step-hero,
-.console-shell.step-stage {
-  background: linear-gradient(
-    180deg,
-    rgba(4, 10, 22, 0.62) 0%,
-    rgba(4, 10, 22, 0.04) 20%,
-    rgba(4, 10, 22, 0.06) 62%,
-    rgba(4, 10, 22, 0.9) 100%
-  );
-}
-
-.console-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  pointer-events: auto;
-}
-
-.console-steps-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: 8px;
-}
-.step-crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  background: rgba(10, 20, 38, 0.68);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 800;
-  cursor: pointer;
-}
-.step-crumb b {
-  color: #64748b;
-}
-.step-crumb.done {
-  color: #cbd5e1;
-  border-color: rgba(56, 232, 255, 0.35);
-}
-.step-crumb.done b {
-  color: #38e8ff;
-}
-.step-crumb.active {
-  background: rgba(14, 65, 98, 0.88);
-  border-color: #38e8ff;
-  color: #ffffff;
-}
-.step-crumb.active b {
-  color: #fde047;
-}
-.step-sep {
-  color: #475569;
-  font-size: 13px;
-  font-weight: 900;
-}
-.active-mode-chip {
-  margin-left: 6px;
-  padding: 3px 10px;
-  background: rgba(250, 204, 21, 0.16);
-  border: 1px solid rgba(250, 204, 21, 0.6);
-  color: #fef08a;
-  font-size: 11px;
-  font-weight: 900;
-  font-style: italic;
-}
-
-.console-loading-toast {
-  position: fixed;
-  top: 62px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 46;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 16px;
-  background: rgba(6, 16, 32, 0.86);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(250, 204, 21, 0.65);
-  border-radius: 99px;
-  color: #fef08a;
-  font-size: 12px;
-  font-weight: 800;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-/* STEP 1: 主机主菜单 */
-.console-main-screen {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  min-height: 0;
-}
-.main-menu-rail {
-  pointer-events: auto;
-  width: min(440px, 92vw);
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.main-brand-block {
-  padding-left: 6px;
-}
-.console-hero-title {
-  margin: 4px 0 6px;
-  font-size: clamp(28px, 3.2vw, 42px);
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 2px;
-  line-height: 1.08;
-  color: #ffffff;
-  text-shadow: 0 4px 18px rgba(56, 232, 255, 0.45);
-}
-.console-hero-sub {
-  margin: 0;
-  font-size: 12px;
-  color: #cbd5e1;
-  letter-spacing: 0.5px;
-}
-
-.main-mode-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.main-mode-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 11px 14px 11px 12px;
-  background: rgba(8, 18, 34, 0.74);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-  color: #e2e8f0;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
-}
-.main-mode-btn .mode-bar {
-  width: 5px;
-  align-self: stretch;
-  background: #475569;
-  transition: background 0.18s ease, box-shadow 0.18s ease;
-}
-.mode-player-pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 34px;
-  height: 26px;
-  padding: 0 6px;
-  font-size: 12px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.6px;
-  color: #050d1a;
-  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
-}
-.mode-player-pill.p1 {
-  background: linear-gradient(135deg, #38e8ff, #60a5fa);
-}
-.mode-player-pill.p2-coop {
-  background: linear-gradient(135deg, #4ade80, #2dd4bf);
-}
-.mode-player-pill.p2-pvp {
-  background: linear-gradient(135deg, #fb923c, #facc15);
-}
-.mode-player-pill.p1-lab {
-  background: linear-gradient(135deg, #34d399, #38bdf8);
-}
-.main-mode-btn .mode-text {
-  flex: 1;
-  min-width: 0;
-}
-.mode-row-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.mode-row-top strong {
-  font-size: 17px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 1px;
-  color: #ffffff;
-}
-.mode-en {
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 1.2px;
-  color: #64748b;
-  white-space: nowrap;
-}
-.main-mode-btn small {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  color: #94a3b8;
-}
-.mode-enter-arrow {
-  font-size: 22px;
-  font-weight: 900;
-  color: #64748b;
-  transition: transform 0.18s ease, color 0.18s ease;
-}
-.main-mode-btn.active,
-.main-mode-btn:hover {
-  transform: translateX(8px);
-  border-color: #38e8ff;
-  background: linear-gradient(95deg, rgba(14, 78, 118, 0.88), rgba(8, 18, 34, 0.82));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(56, 232, 255, 0.25);
-}
-.main-mode-btn.active .mode-bar,
-.main-mode-btn:hover .mode-bar {
-  background: #38e8ff;
-  box-shadow: 0 0 12px #38e8ff;
-}
-.main-mode-btn.active .mode-en {
-  color: #7dd3fc;
-}
-.main-mode-btn.active small {
-  color: #e2f1ff;
-}
-.main-mode-btn.active .mode-enter-arrow {
-  color: #fde047;
-  transform: translateX(3px);
-}
-.main-mode-btn.coop.active,
-.main-mode-btn.coop:hover {
-  border-color: #4ade80;
-  background: linear-gradient(95deg, rgba(6, 95, 70, 0.84), rgba(8, 18, 34, 0.84));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(74, 222, 128, 0.26);
-}
-.main-mode-btn.coop.active .mode-bar,
-.main-mode-btn.coop:hover .mode-bar {
-  background: #4ade80;
-  box-shadow: 0 0 12px #4ade80;
-}
-.main-mode-btn.coop.active .mode-en {
-  color: #86efac;
-}
-.main-mode-btn.versus.active,
-.main-mode-btn.versus:hover {
-  border-color: #fb923c;
-  background: linear-gradient(95deg, rgba(154, 52, 18, 0.82), rgba(8, 18, 34, 0.84));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(251, 146, 60, 0.26);
-}
-.main-mode-btn.versus.active .mode-bar,
-.main-mode-btn.versus:hover .mode-bar {
-  background: #fb923c;
-  box-shadow: 0 0 12px #fb923c;
-}
-.main-mode-btn.versus.active .mode-en {
-  color: #fdba74;
-}
-.main-mode-btn.mocap.active,
-.main-mode-btn.mocap:hover {
-  border-color: #34d399;
-  background: linear-gradient(95deg, rgba(13, 110, 100, 0.78), rgba(8, 18, 34, 0.84));
-}
-.main-mode-btn.mocap.active .mode-bar,
-.main-mode-btn.mocap:hover .mode-bar {
-  background: #34d399;
-  box-shadow: 0 0 12px #34d399;
-}
-
-/* 1P / 2P 人数二选一分支卡 */
-.player-branch-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding-left: 14px;
-}
-.branch-card {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  background: rgba(12, 26, 48, 0.86);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(56, 232, 255, 0.55);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
-  color: #f1f5f9;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-}
-.branch-card:hover {
-  transform: translateY(-2px);
-  background: rgba(14, 78, 118, 0.92);
-  border-color: #fde047;
-}
-.branch-card.p2 {
-  border-color: rgba(74, 222, 128, 0.62);
-}
-.branch-card.p2:hover {
-  background: rgba(20, 83, 45, 0.9);
-  border-color: #fde047;
-}
-.branch-tag {
-  padding: 3px 7px;
-  background: #38e8ff;
-  color: #050d1a;
-  font-size: 11px;
-  font-weight: 900;
-  font-style: italic;
-}
-.branch-card.p2 .branch-tag {
-  background: #4ade80;
-}
-.branch-copy {
-  flex: 1;
-  min-width: 0;
-}
-.branch-copy strong {
-  display: block;
-  font-size: 13px;
-  font-weight: 900;
-  color: #ffffff;
-}
-.branch-copy small {
-  display: block;
-  font-size: 10px;
-  color: #cbd5e1;
-  margin-top: 2px;
-  line-height: 1.25;
-}
-.branch-arrow {
-  font-size: 18px;
-  font-weight: 900;
-  color: #fde047;
-}
-.console-foot-hint {
-  padding-left: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  color: rgba(203, 213, 225, 0.72);
-}
-
-/* STEP 2: 街霸 / 拳皇 / 马里奥赛车式共享中央花名册选角（严控视口边界，绝不溢出） */
-.console-hero-screen {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 0;
-  min-width: 0;
-  padding-top: 12px;
-  gap: 10px;
-}
-.hero-showcase-plates {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  pointer-events: none;
-  width: 100%;
-  min-width: 0;
-}
-.hero-versus-crest {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  margin-top: 6px;
-  padding: 5px 16px;
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 58, 138, 0.82));
-  border: 1.5px solid rgba(250, 204, 21, 0.85);
-  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
-  box-shadow: 0 0 22px rgba(250, 204, 21, 0.35);
-}
-.hero-versus-crest span {
-  font-size: 16px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 2px;
-  color: #fef08a;
-}
-.hero-versus-crest.coop {
-  border-color: rgba(74, 222, 128, 0.9);
-  box-shadow: 0 0 22px rgba(74, 222, 128, 0.35);
-}
-.hero-versus-crest.coop span {
-  color: #86efac;
-}
-.showcase-plate {
-  pointer-events: auto;
-  width: clamp(195px, 24vw, 272px);
-  max-width: calc(50% - 28px);
-  min-width: 0;
-  padding: 11px 14px;
-  background: rgba(7, 16, 30, 0.72);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-left: 4px solid #38e8ff;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
-}
-.hero-showcase-plates.dual .showcase-plate {
-  cursor: pointer;
-}
-.showcase-plate.p1.slot-focused {
-  border-color: rgba(56, 232, 255, 0.85);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(56, 232, 255, 0.32);
-}
-.showcase-plate.p2 {
-  border-left: 1px solid rgba(148, 163, 184, 0.22);
-  border-right: 4px solid #fb923c;
-  align-items: flex-end;
-  text-align: right;
-}
-.showcase-plate.p2.slot-focused {
-  border-color: rgba(251, 146, 60, 0.9);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 22px rgba(251, 146, 60, 0.34);
-}
-.plate-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-}
-.plate-head-row.p2 {
-  justify-content: flex-end;
-}
-.slot-live-pill {
-  padding: 1px 7px;
-  font-size: 9px;
-  font-weight: 900;
-  letter-spacing: 0.6px;
-  border-radius: 2px;
-  white-space: nowrap;
-}
-.slot-live-pill.p1 {
-  background: rgba(56, 232, 255, 0.22);
-  border: 1px solid #38e8ff;
-  color: #7dd3fc;
-}
-.slot-live-pill.p2 {
-  background: rgba(251, 146, 60, 0.22);
-  border: 1px solid #fb923c;
-  color: #fdba74;
-}
-.plate-slot-tag {
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 2px;
-  color: #38e8ff;
-}
-.plate-slot-tag.p2 {
-  color: #fb923c;
-}
-.plate-name-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.plate-name-line strong {
-  font-size: clamp(20px, 2.2vw, 26px);
-  font-weight: 900;
-  font-style: italic;
-  color: #ffffff;
-  line-height: 1.05;
-}
-.plate-role {
-  font-size: 11px;
-  color: #cbd5e1;
-}
-.plate-stats-row {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 2px;
-}
-.stat-bar-mini {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 9px;
-  font-weight: 900;
-  color: #94a3b8;
-}
-.stat-bar-mini i {
-  flex: 1;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-  display: block;
-}
-.stat-bar-mini b {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #fde047);
-}
-.stat-bar-mini.spd b {
-  background: linear-gradient(90deg, #34d399, #38e8ff);
-}
-.stat-bar-mini.eng b {
-  background: linear-gradient(90deg, #a855f7, #f472b6);
-}
-
-/* 底部正中：共享中央角色花名册甲板（始终约束在视口宽度内，绝不横向溢出） */
-.console-roster-dock {
-  pointer-events: auto;
-  width: min(980px, 100%);
-  max-width: 100%;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.roster-cursor-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px;
-  background: rgba(7, 16, 30, 0.82);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 100%, 0 100%);
-}
-.cursor-slot-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  background: rgba(15, 28, 48, 0.72);
-  border: 1.5px solid rgba(148, 163, 184, 0.3);
-  color: #cbd5e1;
-  font-size: 12px;
-  font-weight: 900;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-.cursor-slot-btn strong {
-  color: #ffffff;
-  font-size: 13px;
-}
-.cursor-slot-btn em {
-  font-style: normal;
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 2px;
-}
-.cursor-slot-btn.p1.active {
-  border-color: #38e8ff;
-  background: rgba(14, 78, 118, 0.88);
-  box-shadow: 0 0 16px rgba(56, 232, 255, 0.32);
-}
-.cursor-slot-btn.p1.active em {
-  background: #38e8ff;
-  color: #050d1a;
-}
-.cursor-slot-btn.p2.active {
-  border-color: #fb923c;
-  background: rgba(154, 52, 18, 0.82);
-  box-shadow: 0 0 16px rgba(251, 146, 60, 0.34);
-}
-.cursor-slot-btn.p2.active em {
-  background: #fb923c;
-  color: #050d1a;
-}
-.cursor-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px 7px;
-  font-size: 11px;
-  font-weight: 900;
-  font-style: italic;
-  color: #050d1a;
-}
-.cursor-badge.p1 {
-  background: #38e8ff;
-}
-.cursor-badge.p2 {
-  background: #fb923c;
-}
-.roster-key-hint {
-  font-size: 11px;
-  font-weight: 800;
-  color: #94a3b8;
-  letter-spacing: 0.6px;
-  white-space: nowrap;
-}
-
-.roster-main-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-}
-.roster-strip-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  min-width: 0;
-}
-.roster-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 22px 12px 10px;
-  background: rgba(10, 22, 40, 0.84);
-  backdrop-filter: blur(8px);
-  border: 2px solid rgba(148, 163, 184, 0.3);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
-  color: #e2e8f0;
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
-}
-.roster-tile:hover {
-  transform: translateY(-3px);
-  border-color: rgba(125, 211, 252, 0.85);
-}
-.roster-tile .tile-accent {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: #475569;
-}
-.roster-tile.p1-selected {
-  border-color: #38e8ff;
-  background: linear-gradient(180deg, rgba(56, 232, 255, 0.24), rgba(10, 22, 40, 0.94));
-  box-shadow: 0 0 22px rgba(56, 232, 255, 0.32);
-}
-.roster-tile.p1-selected .tile-accent {
-  background: #38e8ff;
-}
-.roster-tile.p2-selected {
-  border-color: #fb923c;
-  background: linear-gradient(180deg, rgba(251, 146, 60, 0.24), rgba(10, 22, 40, 0.94));
-  box-shadow: 0 0 22px rgba(251, 146, 60, 0.32);
-}
-.roster-tile.p2-selected .tile-accent {
-  background: #fb923c;
-}
-.roster-tile.both-selected {
-  border-color: #facc15;
-  background: linear-gradient(135deg, rgba(56, 232, 255, 0.26) 0%, rgba(10, 22, 40, 0.94) 50%, rgba(251, 146, 60, 0.28) 100%);
-  box-shadow: -6px 0 18px rgba(56, 232, 255, 0.32), 6px 0 18px rgba(251, 146, 60, 0.32);
-}
-.roster-tile.both-selected .tile-accent {
-  background: linear-gradient(90deg, #38e8ff 0%, #38e8ff 50%, #fb923c 50%, #fb923c 100%);
-}
-.roster-tile.loading {
-  border-color: #facc15 !important;
-}
-.tile-cursor-badges {
-  position: absolute;
-  top: 4px;
-  left: 6px;
-  right: 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  pointer-events: none;
-}
-.cursor-pin {
-  padding: 1px 6px;
-  font-size: 10px;
-  font-weight: 900;
-  font-style: italic;
-  line-height: 1.25;
-  color: #050d1a;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-}
-.cursor-pin.p1 {
-  background: #38e8ff;
-}
-.cursor-pin.p2 {
-  margin-left: auto;
-  background: #fb923c;
-}
-.tile-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-.roster-tile strong {
-  font-size: 16px;
-  font-weight: 900;
-  color: #ffffff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tile-code {
-  font-size: 10px;
-  font-weight: 900;
-  color: #94a3b8;
-  letter-spacing: 0.8px;
-  flex-shrink: 0;
-}
-.roster-tile small {
-  font-size: 10px;
-  color: #cbd5e1;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tile-quick-assign {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  margin-top: 4px;
-}
-.quick-assign-btn {
-  padding: 3px 0;
-  font-size: 10px;
-  font-weight: 900;
-  font-style: italic;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  color: #94a3b8;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-.quick-assign-btn.p1:hover,
-.quick-assign-btn.p1.picked {
-  background: #38e8ff;
-  border-color: #38e8ff;
-  color: #050d1a;
-}
-.quick-assign-btn.p2:hover,
-.quick-assign-btn.p2.picked {
-  background: #fb923c;
-  border-color: #fb923c;
-  color: #050d1a;
-}
-
-.console-next-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 24px;
-  min-height: 62px;
-  border: none;
-  clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
-  background: linear-gradient(95deg, #38e8ff 0%, #facc15 55%, #fb923c 100%);
-  color: #050d1a;
-  font-size: 15px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 1px;
-  cursor: pointer;
-  box-shadow: 0 10px 28px rgba(56, 232, 255, 0.36);
-  white-space: nowrap;
-}
-.console-next-cta.mocap {
-  background: linear-gradient(95deg, #0ea5e9 0%, #34d399 100%);
-}
-.cta-chevron {
-  font-size: 22px;
-  line-height: 1;
-}
-
-/* STEP 3: 战场、怪兽与出击甲板 */
-.console-stage-screen {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: 0;
-}
-.console-launch-deck {
-  pointer-events: auto;
-  width: min(1040px, 100%);
-  padding: 14px 18px 16px;
-  background: rgba(7, 16, 30, 0.84);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(56, 232, 255, 0.38);
-  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%, 0 16px);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-.deck-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.deck-section-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 1.2px;
-  color: #94a3b8;
-}
-.kaiju-gallery-5 {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-.kaiju-gallery-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  background: rgba(15, 28, 48, 0.8);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #e2e8f0;
-  text-align: left;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.kaiju-gallery-card:hover {
-  border-color: rgba(250, 204, 21, 0.7);
-}
-.kaiju-gallery-card.active {
-  border-color: #facc15;
-  background: linear-gradient(135deg, rgba(250, 204, 21, 0.22), rgba(15, 28, 48, 0.92));
-  box-shadow: 0 0 16px rgba(250, 204, 21, 0.24);
-}
-.kaiju-gallery-card.loading {
-  border-color: #38e8ff !important;
-}
-.kg-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.kg-name {
-  font-size: 13px;
-  font-weight: 900;
-  color: #ffffff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.launch-options-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 8px 12px;
-  background: rgba(5, 11, 22, 0.62);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-}
-.opt-cluster {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.opt-lbl {
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.8px;
-  color: #94a3b8;
-  white-space: nowrap;
-}
-.opt-pills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-.opt-pill {
-  padding: 5px 11px;
-  background: rgba(15, 28, 48, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.32);
-  color: #cbd5e1;
-  font-size: 11px;
-  font-weight: 800;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.opt-pill.active {
-  background: linear-gradient(95deg, #38e8ff, #60a5fa);
-  border-color: #38e8ff;
-  color: #050d1a;
-}
-.opt-pill.melee.active {
-  background: linear-gradient(95deg, #f97316, #facc15);
-  border-color: #fde047;
-  color: #050d1a;
-}
-.opt-pill.arena.active {
-  background: rgba(250, 204, 21, 0.2);
-  border-color: #facc15;
-  color: #fef08a;
-}
-.opt-pill.ghost {
-  border-style: dashed;
-}
-.opt-pill.ghost.active {
-  background: rgba(14, 65, 98, 0.85);
-  color: #7dd3fc;
-}
-
-.launch-footer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-.console-launch-cta {
-  flex: 1;
-  max-width: 420px;
-}
-.inline-alert {
-  margin: 0;
-}
-.split-keys-preview {
-  margin: 0;
-  padding: 10px 14px;
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #e2e8f0;
-  white-space: pre-wrap;
-  text-align: center;
-}
-
-@media (max-width: 960px) {
-  .console-shell {
-    padding: 12px 14px 14px;
-  }
-  .console-steps-bar {
-    display: none;
-  }
-  .roster-key-hint,
-  .hero-versus-crest {
-    display: none;
-  }
-  .roster-main-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .roster-strip-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .kaiju-gallery-5 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 </style>
+
+<style scoped src="./ultraman-programme.css"></style>

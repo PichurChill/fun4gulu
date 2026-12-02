@@ -2,7 +2,8 @@
 
 本目录内所有 3D 模型仅用于个人非商业学习与家庭娱乐体验。
 
-- **迪迦、赛罗、戴拿、泽塔奥特曼（`tiga.glb`、`zero.glb`、`dyna.glb`、`zeta.glb`）**：均基于 MMD 创作者 鏑木リンドウ 公开分享的非商用模型系列（*リンドウ式ウルトラマンティガ Ver3.1*、*リンドウ式ゼロ 2.0*、*リンドウ式ダイナ Ver2.1*、*リンドウ式ゼットオリジナル*），经 Blender 统一标准化骨骼映射至 `ultraBones`（51 根骨骼含双锁骨、双脚尖与 30 根 3 节指骨）、保留原模锐边法线并校色重制全通道 PBR 材质及独立发光复眼/彩色计时器后导出为网页 GLB 资源。
+- **迪迦、赛罗、戴拿、泽塔、盖亚奥特曼（`tiga.glb`、`zero.glb`、`dyna.glb`、`zeta.glb`、`gaia.glb`）**：均基于 MMD 创作者 鏑木リンドウ 公开分享的非商用模型系列（*リンドウ式ウルトラマンティガ Ver3.1*、*リンドウ式ゼロ 2.0*、*リンドウ式ダイナ Ver2.1*、*リンドウ式ゼットオリジナル*、*リンドウ式ガイア V2*），经 Blender 统一标准化骨骼映射至 `ultraBones`（51 根骨骼含双锁骨、双脚尖与 30 根 3 节指骨）、保留原模锐边法线并校色重制全通道 PBR 材质及独立发光复眼/彩色计时器后导出为网页 GLB 资源。
+- **布莱泽、罗索、布鲁奥特曼（`blazar.glb`、`rosso.glb`、`blu.glb`）**：基于 MMD 创作者 れもんしばい 公开分享的非商用模型系列（*れもんしばい式ウルトラマンブレーザー 2.0*、*れもんしばい式ウルトラマンロッソ＆ブル 1.7*），经 Blender 无头转换脚本统一映射至 51 根 `ultraBones` 标准骨架并重制 PBR 材质与独立发光复眼/彩色计时器后导出为网页 GLB 资源。
 - **经典怪兽 (`baltan.glb`, `ganq.glb`, `zetton.glb`, `gomora-mecha.glb`, `gatanothor.glb`)**：源自公开社区非商用粉丝 MMD / Sketchfab 模型转换产物（源自 `adoin/IAmUltraman` 开源仓库）。
 - **城市建筑 (`city/*.glb`, `city/Textures/colormap.png`)**：Kenney City Kit Commercial（CC0 公共领域许可，见 `city/License.txt`）。
 

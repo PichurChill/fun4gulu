@@ -1441,13 +1441,16 @@ onBeforeUnmount(() => {
 .roster-grid {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  max-height: min(56vh, 460px);
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .fighter-card {
   display: flex;
   align-items: stretch;
-  padding: 9px 11px;
+  padding: 7px 10px;
   background: rgba(15, 28, 48, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.25);
   color: #e2e8f0;
@@ -2342,6 +2345,26 @@ onBeforeUnmount(() => {
 
 .self-color-timer.zero {
   background: radial-gradient(circle, #ccfbf1 0%, #14b8a6 62%, #0f172a 100%);
+}
+
+.self-color-timer.gaia {
+  background: radial-gradient(circle, #fef3c7 0%, #0284c7 56%, #1c1917 100%);
+  border-color: #f59e0b;
+}
+
+.self-color-timer.blazar {
+  background: radial-gradient(circle, #e0f2fe 0%, #0ea5e9 56%, #1e1b4b 100%);
+  border-color: #f43f5e;
+}
+
+.self-color-timer.rosso {
+  background: radial-gradient(circle, #ffedd5 0%, #0284c7 56%, #450a0a 100%);
+  border-color: #fb923c;
+}
+
+.self-color-timer.blu {
+  background: radial-gradient(circle, #cffafe 0%, #06b6d4 58%, #0c4a6e 100%);
+  border-color: #38bdf8;
 }
 
 .self-color-timer.danger {
