@@ -18,13 +18,14 @@ const TASKS_VISION_URL =
 const TASKS_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm'
 const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
+const HAND_MODEL_URL = `${import.meta.env.BASE_URL}models/hand-landmarker/hand-landmarker-v1.task`
 
 interface TasksVisionModule {
   FilesetResolver: { forVisionTasks(path: string): Promise<unknown> }
   PoseLandmarker: {
     createFromOptions(fileset: unknown, opts: Record<string, unknown>): Promise<PoseLandmarkerLike>
   }
-  HandLandmarker?: {
+  HandLandmarker: {
     createFromOptions(fileset: unknown, opts: Record<string, unknown>): Promise<HandLandmarkerLike>
   }
 }
@@ -45,9 +46,9 @@ interface HandLandmarkerLike {
     video: HTMLVideoElement,
     timestamp: number,
   ): {
-    landmarks?: { x: number; y: number; z?: number }[][]
-    worldLandmarks?: { x: number; y: number; z?: number }[][]
-    handednesses?: { categoryName?: string; score?: number }[][]
+    landmarks: PoseLandmark[][]
+    worldLandmarks: PoseLandmark[][]
+    handedness: { categoryName: string; score: number }[][]
   }
   close(): void
 }
@@ -284,9 +285,8 @@ type VideoFrameCallbackVideo = HTMLVideoElement & {
 
 /**
  * 低延迟全身姿态追踪器：
- * - 专注单模型 MediaPipe PoseLandmarker (lite) 避免双神经网络争夺 WebGL GPU 导致主线程卡顿
- * - 优先使用 requestVideoFrameCallback 随真实摄像头新帧触发，彻底告别 60Hz rAF 空轮询与同帧竞争
- * - 自适应推理帧预算调度：按单次推理耗时动态节流，把 70%+ 主线程时间留给 3D 渲染
+ * - 单人同步采集人体和双手关键点，双人采集两组人体关键点
+ * - 按摄像头新帧采样，推理时长决定采样间隔
  */
 export class UltraPoseTracker {
   private landmarker: PoseLandmarkerLike | null = null
@@ -305,8 +305,6 @@ export class UltraPoseTracker {
   private handFilterL = new HandLandmarkFilterBank()
   private handFilterR = new HandLandmarkFilterBank()
   private lastValidTime = -Infinity
-  private lastLeftHand: { lm: PoseLandmark[]; world: PoseLandmark[]; time: number } | null = null
-  private lastRightHand: { lm: PoseLandmark[]; world: PoseLandmark[]; time: number } | null = null
   private highIntensityCombat = false
 
   public onPoses: ((poses: TrackedPose[], now: number, width: number, height: number) => void) | null =
@@ -326,82 +324,75 @@ export class UltraPoseTracker {
     this.handFilterL.reset()
     this.handFilterR.reset()
     this.lastValidTime = -Infinity
-    this.lastLeftHand = null
-    this.lastRightHand = null
     this.smoothInferMs = 8
 
-    const isPortraitViewport =
-      typeof window !== 'undefined' && window.innerHeight > window.innerWidth
-    // 480x360 @ 30fps 足以喂饱 pose_landmarker_lite(256x256)，大幅减轻视频上传与 GPU 争抢
-    const idealW = isPortraitViewport ? 360 : 480
-    const idealH = isPortraitViewport ? 480 : 360
-
-    const openCameraStream = async (): Promise<MediaStream> => {
-      try {
-        return await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'user' },
-            width: { ideal: idealW, max: 640 },
-            height: { ideal: idealH, max: 480 },
-            frameRate: { ideal: 30, max: 30 },
-          },
-          audio: false,
-        })
-      } catch {
-        return await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user' },
-          audio: false,
-        })
-      }
-    }
-
-    const [{ vision, fileset }, stream] = await Promise.all([
-      loadVisionRuntime(),
-      openCameraStream(),
-    ])
+    const isPortraitViewport = window.innerHeight > window.innerWidth
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'user' },
+        width: { ideal: isPortraitViewport ? 480 : 640 },
+        height: { ideal: isPortraitViewport ? 640 : 480 },
+        frameRate: { ideal: 30 },
+      },
+      audio: false,
+    })
 
     if (session !== this.session) {
       stream.getTracks().forEach((t) => t.stop())
       return
     }
 
-    const baseOpts = {
-      runningMode: 'VIDEO',
-      numPoses: maxPoses,
-      minPoseDetectionConfidence: 0.34,
-      minPosePresenceConfidence: 0.34,
-      minTrackingConfidence: 0.34,
-    }
-
-    const createPose = async () => {
-      try {
-        return await vision.PoseLandmarker.createFromOptions(fileset, {
-          ...baseOpts,
-          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: 'GPU' },
-        })
-      } catch {
-        return await vision.PoseLandmarker.createFromOptions(fileset, {
-          ...baseOpts,
-          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: 'CPU' },
-        })
-      }
-    }
-
-    // 停用昂贵的第二套 HandLandmarker 模型，消除双模型同步阻塞与 WebGL 管线卡顿
-    const landmarker = await createPose()
-    const handLandmarker: HandLandmarkerLike | null = null
-
-    if (session !== this.session) {
-      landmarker.close()
-      stream.getTracks().forEach((t) => t.stop())
-      return
-    }
-
-    this.landmarker = landmarker
-    this.handLandmarker = handLandmarker
     this.stream = stream
-    video.srcObject = stream
-    await video.play()
+    try {
+      const { vision, fileset } = await loadVisionRuntime()
+      if (session !== this.session) return
+
+      const poseOptions = {
+        runningMode: 'VIDEO',
+        numPoses: maxPoses,
+        minPoseDetectionConfidence: 0.34,
+        minPosePresenceConfidence: 0.34,
+        minTrackingConfidence: 0.34,
+      }
+
+      let delegate: 'GPU' | 'CPU' = 'GPU'
+      const landmarker = await vision.PoseLandmarker.createFromOptions(fileset, {
+        ...poseOptions,
+        baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+      }).catch(() => {
+        if (session !== this.session) return null
+        delegate = 'CPU'
+        return vision.PoseLandmarker.createFromOptions(fileset, {
+          ...poseOptions,
+          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+        })
+      })
+      if (session !== this.session) {
+        landmarker?.close()
+        return
+      }
+      this.landmarker = landmarker
+
+      if (maxPoses === 1) {
+        const handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+          runningMode: 'VIDEO',
+          numHands: 2,
+          baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
+        })
+        if (session !== this.session) {
+          handLandmarker.close()
+          return
+        }
+        this.handLandmarker = handLandmarker
+      }
+
+      video.srcObject = stream
+      await video.play()
+    } catch (err) {
+      if (session !== this.session) return
+      this.stop(video)
+      throw err
+    }
     if (session !== this.session) return
 
     let nextSampleMs = -Infinity
@@ -446,10 +437,11 @@ export class UltraPoseTracker {
     this.lastDetectTimestamp = ts
 
     const res = lm.detectForVideo(video, ts)
-    const inferMs = performance.now() - now
-    this.smoothInferMs = this.smoothInferMs * 0.78 + inferMs * 0.22
     const lmSets = res.landmarks ?? []
     const worldSets = res.worldLandmarks ?? []
+    const hands = lmSets.length > 0 ? this.handLandmarker?.detectForVideo(video, ts) : undefined
+    const inferMs = performance.now() - now
+    this.smoothInferMs = this.smoothInferMs * 0.78 + inferMs * 0.22
     const rawPoses: TrackedPose[] = []
 
     for (let i = 0; i < lmSets.length; i++) {
@@ -497,6 +489,33 @@ export class UltraPoseTracker {
       }
     })
 
+    if (hands) {
+      const primary = filteredPoses[0]!
+      const detected = hands.handedness
+        .flatMap(([category], i) => (category ? [{ ...category, i }] : []))
+        .sort((a, b) => b.score - a.score)
+      const left = detected.find((hand) => hand.categoryName === 'Left')
+      const right = detected.find((hand) => hand.categoryName === 'Right')
+      if (left) {
+        const hand = this.handFilterL.apply(
+          hands.landmarks[left.i]!,
+          hands.worldLandmarks[left.i]!,
+          now,
+        )
+        primary.leftHandLandmarks = hand.landmarks
+        primary.leftHandWorldLandmarks = hand.worldLandmarks
+      }
+      if (right) {
+        const hand = this.handFilterR.apply(
+          hands.landmarks[right.i]!,
+          hands.worldLandmarks[right.i]!,
+          now,
+        )
+        primary.rightHandLandmarks = hand.landmarks
+        primary.rightHandWorldLandmarks = hand.worldLandmarks
+      }
+    }
+
     this.lastValidTime = now
     this.onPoses?.(filteredPoses, now, video.videoWidth, video.videoHeight)
   }
@@ -519,8 +538,6 @@ export class UltraPoseTracker {
       this.vfcId = 0
     }
     this.lastVideoTime = -1
-    this.lastLeftHand = null
-    this.lastRightHand = null
     this.filterBanks[0].reset()
     this.filterBanks[1].reset()
     this.handFilterL.reset()

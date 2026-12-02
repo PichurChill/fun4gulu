@@ -1880,8 +1880,6 @@ export class HeroController {
       this.armLostTimeL = 0
       lerpArenaVec(this.smUpperL, uL, 1, s)
       if (lL) lerpArenaVec(this.smLowerL, lL, 1, s)
-      if (pose.handL) lerpArenaVec(this.smHandL, pose.handL, 1, s)
-      else if (lL) lerpArenaVec(this.smHandL, lL, 1, s)
     } else {
       this.armLostTimeL += dt
       // 手臂短暂移出摄像头边缘超过 220ms 后平滑收回格斗待机架，避免死僵悬空
@@ -1899,8 +1897,6 @@ export class HeroController {
       this.armLostTimeR = 0
       lerpArenaVec(this.smUpperR, uR, 1, s)
       if (lR) lerpArenaVec(this.smLowerR, lR, 1, s)
-      if (pose.handR) lerpArenaVec(this.smHandR, pose.handR, 1, s)
-      else if (lR) lerpArenaVec(this.smHandR, lR, 1, s)
     } else {
       this.armLostTimeR += dt
       if (this.armLostTimeR > 0.22) {
@@ -1912,6 +1908,10 @@ export class HeroController {
         this.smHandR.copy(this.smLowerR)
       }
     }
+
+    // 掌面方向由手部关键点独立求解，肘部出画时仍可跟随。
+    if (pose.handL) lerpArenaVec(this.smHandL, pose.handL, 1, s)
+    if (pose.handR) lerpArenaVec(this.smHandR, pose.handR, 1, s)
   }
 
   /**

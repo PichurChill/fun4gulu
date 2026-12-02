@@ -263,9 +263,6 @@ export class UltramanGameEngine {
 
   private paused = false
   private viewportAspect = 16 / 9
-  private useBloom = true
-  private smoothFrameMs = 16.7
-  private slowFrameTime = 0
   private readonly resizeObserver: ResizeObserver
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
@@ -286,10 +283,7 @@ export class UltramanGameEngine {
       alpha: false,
       powerPreference: 'high-performance',
     })
-    const isTouchDevice =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
-    const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.15 : 1.25)
+    const dpr = Math.min(window.devicePixelRatio, 2)
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h)
     this.renderer.shadowMap.enabled = true
@@ -313,6 +307,7 @@ export class UltramanGameEngine {
     )
     this.composer.addPass(this.bloomPass)
     this.composer.addPass(new OutputPass())
+    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
 
     this.arena = new ArenaManager(this.scene, this.renderer)
     this.hero = new HeroController(this.scene, { baseZ: 7.4 })
@@ -338,8 +333,7 @@ export class UltramanGameEngine {
   }
 
   public getSnapshotCanvas(): HTMLCanvasElement {
-    if (this.useBloom) this.composer.render()
-    else this.renderer.render(this.scene, this.camera)
+    this.composer.render()
     return this.renderer.domElement
   }
 
@@ -2450,22 +2444,6 @@ export class UltramanGameEngine {
     if (this.paused) return
     this.elapsedTime += rawDt
 
-    // 自适应帧率护航：若连续 1.5s 帧率跌破 ~32fps，自动降级为直出渲染并收敛 DPR 至 1.0，杜绝卡顿
-    if (deltaMs > 1 && deltaMs < 180) {
-      this.smoothFrameMs = this.smoothFrameMs * 0.9 + deltaMs * 0.1
-      if (this.useBloom && this.smoothFrameMs > 31) {
-        this.slowFrameTime += rawDt
-        if (this.slowFrameTime > 1.5) {
-          this.useBloom = false
-          this.renderer.setPixelRatio(1)
-          // 关闭 Bloom 直出时微提曝光补偿画面通透感
-          this.renderer.toneMappingExposure = 1.02
-        }
-      } else {
-        this.slowFrameTime = Math.max(0, this.slowFrameTime - rawDt * 0.5)
-      }
-    }
-
     // 分层顿帧与完美闪避子弹时间流速调度
     if (this.hitStopCooldown > 0) {
       this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
@@ -2482,11 +2460,7 @@ export class UltramanGameEngine {
     }
 
     this.stepSimulation(dt, rawDt, now)
-    if (this.useBloom) {
-      this.composer.render()
-    } else {
-      this.renderer.render(this.scene, this.camera)
-    }
+    this.composer.render()
   }
 
   private stepSimulation(dt: number, rawDt: number, nowMs: number) {

@@ -262,11 +262,7 @@ export class UltramanSplitPvpEngine {
 
   private fullWidth = 1280
   private fullHeight = 720
-  private dpr = 1.15
   private portraitSplit = false
-  private useBloom = true
-  private smoothFrameMs = 16.7
-  private slowFrameTime = 0
   private readonly tmpZeroVec = new THREE.Vector3()
   private readonly tmpOppEmit = new THREE.Vector3()
   private readonly tmpBeamMid = new THREE.Vector3()
@@ -295,11 +291,8 @@ export class UltramanSplitPvpEngine {
       alpha: false,
       powerPreference: 'high-performance',
     })
-    const isTouch =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
-    this.dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.05 : 1.15)
-    this.renderer.setPixelRatio(this.dpr)
+    const dpr = Math.min(window.devicePixelRatio, 2)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(this.fullWidth, this.fullHeight)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
@@ -313,7 +306,7 @@ export class UltramanSplitPvpEngine {
 
     // 整备菜单半分辨率 Bloom 管线
     this.menuComposer = new EffectComposer(this.renderer)
-    this.menuComposer.setPixelRatio(this.dpr)
+    this.menuComposer.setPixelRatio(dpr)
     this.menuComposer.setSize(this.fullWidth, this.fullHeight)
     this.menuComposer.addPass(new RenderPass(this.scene, this.cameras[0]))
     this.menuBloom = new UnrealBloomPass(
@@ -334,7 +327,7 @@ export class UltramanSplitPvpEngine {
       const sh = Math.max(2, this.fullHeight)
       const comp = new EffectComposer(this.renderer)
       comp.renderToScreen = false
-      comp.setPixelRatio(this.dpr)
+      comp.setPixelRatio(dpr)
       comp.setSize(sw, sh)
       comp.addPass(new RenderPass(this.scene, cam))
       const bloom = new UnrealBloomPass(
@@ -2162,21 +2155,6 @@ export class UltramanSplitPvpEngine {
     if (this.paused) return
     this.elapsedTime += rawDt
 
-    // 分屏自适应性能护航：若持续掉帧（>31ms），自动切换直接视口渲染并收敛 DPR 至 1.0
-    if (deltaMs > 1 && deltaMs < 180) {
-      this.smoothFrameMs = this.smoothFrameMs * 0.9 + deltaMs * 0.1
-      if (this.useBloom && this.smoothFrameMs > 31) {
-        this.slowFrameTime += rawDt
-        if (this.slowFrameTime > 1.4) {
-          this.useBloom = false
-          this.renderer.setPixelRatio(1)
-          this.renderer.toneMappingExposure = 1.02
-        }
-      } else {
-        this.slowFrameTime = Math.max(0, this.slowFrameTime - rawDt * 0.5)
-      }
-    }
-
     if (this.hitStopCooldown > 0) {
       this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
     }
@@ -2665,7 +2643,7 @@ export class UltramanSplitPvpEngine {
     }
   }
 
-  /** 双视口渲染（每帧单次 ShadowMap 更新 + 支持高画质双路半分辨率 Bloom 与低负载直出无缝切换） */
+  /** 双视口共用同一帧阴影贴图，各自完成 Bloom 后合成。 */
   private renderSplitViews() {
     const w = this.fullWidth
     const h = this.fullHeight
@@ -2675,40 +2653,7 @@ export class UltramanSplitPvpEngine {
     if (this.isSingleViewport()) {
       this.renderer.setScissorTest(false)
       this.renderer.setViewport(0, 0, w, h)
-      if (this.useBloom) this.menuComposer.render()
-      else this.renderer.render(this.scene, this.cameras[0])
-      return
-    }
-
-    if (!this.useBloom) {
-      this.renderer.setRenderTarget(null)
-      this.renderer.setScissorTest(true)
-      const prevAutoClear = this.renderer.autoClear
-      this.renderer.autoClear = false
-      this.renderer.clear()
-      if (this.portraitSplit) {
-        const halfH = Math.floor(h * 0.5)
-        const topH = h - halfH
-        this.renderer.setViewport(0, halfH, w, topH)
-        this.renderer.setScissor(0, halfH, w, topH)
-        this.renderer.render(this.scene, this.cameras[0])
-
-        this.renderer.setViewport(0, 0, w, halfH)
-        this.renderer.setScissor(0, 0, w, halfH)
-        this.renderer.render(this.scene, this.cameras[1])
-      } else {
-        const halfW = Math.floor(w * 0.5)
-        const rightW = w - halfW
-        this.renderer.setViewport(0, 0, halfW, h)
-        this.renderer.setScissor(0, 0, halfW, h)
-        this.renderer.render(this.scene, this.cameras[0])
-
-        this.renderer.setViewport(halfW, 0, rightW, h)
-        this.renderer.setScissor(halfW, 0, rightW, h)
-        this.renderer.render(this.scene, this.cameras[1])
-      }
-      this.renderer.setScissorTest(false)
-      this.renderer.autoClear = prevAutoClear
+      this.menuComposer.render()
       return
     }
 
