@@ -36,6 +36,7 @@ import type {
   GamePhase,
   GestureActiveCue,
   HeroAction,
+  HeroStance,
   MenuStagePreset,
   MonsterAttackKind,
   PoseLandmark,
@@ -212,6 +213,8 @@ export class UltramanGameEngine {
   private manualCrouch = false
   private manualJumpTimer = 0
   private manualSpreadHeld = false
+  private manualStanceOverride: HeroStance | null = null
+  private kickAltCount = 0
   private guardStartedAt = -Infinity
   private wasGuarding = false
 
@@ -781,16 +784,36 @@ export class UltramanGameEngine {
   }
 
   public setManualCrouch(active: boolean) {
-    if (this.gameMode === 'mocap-test') return
     if (active && !this.manualCrouch && this.phase === 'fighting') {
       this.hero.triggerAction('crouch-dodge', 0.42)
       this.audio.playDodge()
+      this.recordPlayerMove('crouch')
     }
     this.manualCrouch = active
+    if (this.controlMode === 'keyboard' || this.gameMode === 'mocap-test') {
+      this.hero.setStance(active ? 'crouch' : this.manualStanceOverride ?? 'combat', active ? 0.85 : 0)
+    }
+  }
+
+  /** 在体感实验室或调试态切换持续预设姿态（垂手 / 战斗架 / 高抱架等） */
+  public setPreviewStance(stance: HeroStance) {
+    this.manualStanceOverride = stance
+    this.hero.setStance(stance, stance === 'crouch' ? 0.85 : 0)
+    this.emitHud()
   }
 
   public triggerManualJump() {
-    if (this.phase !== 'fighting' || this.gameMode === 'mocap-test') return
+    if (this.phase !== 'fighting') return
+    if (this.gameMode === 'mocap-test') {
+      if (this.manualJumpTimer <= 0) {
+        this.manualJumpTimer = 0.56
+        this.hero.triggerAction('jump', 0.56)
+        this.audio.playDodge()
+        this.recordPlayerMove('jump')
+        this.emitHud()
+      }
+      return
+    }
     if (this.manualJumpTimer <= 0) {
       this.manualJumpTimer = 0.56
       this.hero.triggerAction('jump-kick', 0.56)
@@ -891,6 +914,8 @@ export class UltramanGameEngine {
     this.manualCrouch = false
     this.manualJumpTimer = 0
     this.manualSpreadHeld = false
+    this.manualStanceOverride = null
+    this.kickAltCount = 0
     this.wasGuarding = false
     this.guardStartedAt = -Infinity
     this.gestureLean = 0
@@ -913,13 +938,14 @@ export class UltramanGameEngine {
     this.hero.resetPose()
     this.audio.setDangerAlarm(false)
 
-    // 纯体感测试模式：直入主舞台，隐藏怪兽、跳过变身与校准，1:1 实时验证模型动捕跟随与摆姿势防御
+    // 动作匹配实验室：直入主舞台，隐藏怪兽、跳过变身与校准，实时测试全部预设姿态与招式匹配
     if (gameMode === 'mocap-test') {
       await this.arena.setTheme(this.resolveThemeForWave(this.waveIndex))
       if (this.disposed) return
       this.arena.setCosmicMode(false)
       this.kaiju.root.visible = false
       this.hero.resetPose()
+      this.hero.setStance('relaxed', 0)
       this.hero.setLookTarget(null)
       this.hero.setMinSafeWorldZ(-Infinity)
       this.hero.setStageBaseZ(10.6, true)
@@ -1126,14 +1152,14 @@ export class UltramanGameEngine {
     hands?: HandLandmarksInput | null,
   ) {
     if (this.controlMode !== 'camera') return
-    const allowSpecials = this.gameMode !== 'mocap-test' && this.combatStyle === 'full'
+    const allowSpecials = this.gameMode === 'mocap-test' || this.combatStyle === 'full'
     const snap = this.gesture.update(
       landmarks,
       now,
       width,
       height,
       worldLandmarks,
-      !!this.heroProfile.forms && this.gameMode !== 'mocap-test',
+      !!this.heroProfile.forms,
       laneCenter,
       hands,
       allowSpecials,
@@ -1153,13 +1179,13 @@ export class UltramanGameEngine {
     }
     this.gestureCrouching = snap.crouching
     this.gestureJumping = snap.jumping
-    if (snap.jumping) this.jumpDodgeGrace = 0.24
+    if (snap.jumping || snap.jumpTrigger) this.jumpDodgeGrace = 0.42
     this.gestureBeamCharge = allowSpecials ? snap.beamCharge : 0
     this.gestureBeamHolding = allowSpecials && snap.beamHolding
     this.gestureBeamArmSide = snap.beamArmSide
     this.gestureDiscCharge = allowSpecials ? snap.discCharge : 0
     this.gestureDiscSide = allowSpecials ? snap.discSide : null
-    this.gestureTypeCharge = this.gameMode === 'mocap-test' ? 0 : snap.typeCharge
+    this.gestureTypeCharge = snap.typeCharge
     this.gestureSpreading = allowSpecials && snap.isSpreading
     this.gestureStrugglePower = snap.strugglePower
     this.gestureTransformProgress = snap.transformProgress
@@ -1168,9 +1194,67 @@ export class UltramanGameEngine {
     if (snap.livePose && !fullBody) snap.livePose.coverage = 'upper'
 
     this.hero.setLiveBodyPose(snap.livePose, now)
+    // 摄像头追踪有效时，持续姿态（垂手 / 战斗准备 / 高位抱架 / 防御 / 下蹲 / 蓄力）由分类器平滑驱动
+    if (snap.tracking) {
+      this.manualStanceOverride = null
+      this.hero.setStance(snap.stance, snap.crouchDepth)
+    }
 
-    // 纯体感测试模式：只实时驱动全身骨骼跟随与摆姿势防御，完全不触发任何招式、特效或动画覆盖
-    if (this.gameMode === 'mocap-test') return
+    // 体感动作实验室：完整驱动所有预设姿态与招式匹配演示（不扣血/无怪兽）
+    if (this.gameMode === 'mocap-test') {
+      if (this.phase !== 'fighting') return
+      if (
+        Math.abs(snap.lateralVelocity) > 2.3 &&
+        this.elapsedTime - this.lastDodgeTriggerAt > 0.42
+      ) {
+        this.lastDodgeTriggerAt = this.elapsedTime
+        this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', 0.3)
+        this.recordPlayerMove('dodge')
+        this.audio.playDodge()
+      }
+      if (snap.typeTrigger) {
+        this.switchHeroForm()
+        return
+      }
+      if (this.hero.isRecoveringFromCameraStrike()) return
+      if (snap.beamTrigger) {
+        this.hero.triggerAction('beam', 1.15)
+        this.recordPlayerMove('beam')
+        this.audio.playBeam(false)
+        this.emitHud()
+      } else if (snap.discTrigger) {
+        this.hero.setDiscCharge(0, snap.discTrigger)
+        this.hero.triggerAction('disc', 0.46)
+        this.recordPlayerMove('disc')
+        this.audio.playDisc()
+        this.emitHud()
+      } else if (physicalKick) {
+        const useRoundhouse = this.kickAltCount++ % 2 === 1
+        const kickAction: HeroAction = useRoundhouse
+          ? physicalKick === 'left'
+            ? 'roundhouse-left'
+            : 'roundhouse-right'
+          : physicalKick === 'left'
+            ? 'kick-left'
+            : 'kick-right'
+        this.hero.triggerAction(kickAction, 0.46, true)
+        this.recordPlayerMove('kick')
+        this.audio.playSwing(physicalKick, true)
+        this.emitHud()
+      } else if (snap.jumpTrigger) {
+        this.hero.triggerAction('jump', 0.56, true)
+        this.recordPlayerMove('jump')
+        this.audio.playDodge()
+        this.emitHud()
+      } else if (snap.punch) {
+        const mapped = this.mapPunchToHeroAction(snap.punch, snap.punchStyle, false)
+        this.hero.triggerAction(mapped.action, mapped.dur, true)
+        this.recordPlayerMove(snap.punchStyle)
+        this.audio.playSwing(snap.punch, false)
+        this.emitHud()
+      }
+      return
+    }
 
     if (this.phase === 'calibrating') return
 
@@ -1236,19 +1320,26 @@ export class UltramanGameEngine {
       return
     }
 
-    const jumped = this.jump.update(
+    const jumpedHalfBody = this.jump.update(
       !fullBody && snap.tracking ? landmarks : null,
       now,
       width / height,
     )
-    if (!jumped && snap.typeTrigger) {
+    const halfBodyJump = !fullBody && (jumpedHalfBody || snap.jumpTrigger)
+    if (!halfBodyJump && snap.typeTrigger) {
       this.switchHeroForm()
       return
     }
     // 体感招式只在识别当下执行，收招期间的动作不入队。
     if (this.hero.isRecoveringFromCameraStrike()) return
-    if (jumped) {
+    if (halfBodyJump) {
       this.executeKick('right', true, true)
+    } else if (fullBody && snap.jumpTrigger) {
+      this.hero.triggerAction('jump', 0.56, true)
+      this.jumpDodgeGrace = 0.52
+      this.recordPlayerMove('jump')
+      this.audio.playDodge()
+      this.emitHud()
     } else if (snap.beamTrigger) {
       this.executeBeam()
     } else if (snap.discTrigger) {
@@ -1293,7 +1384,19 @@ export class UltramanGameEngine {
   }
 
   public triggerManualPunch(side: 'left' | 'right', styleOverride?: PunchStyle) {
-    if (this.gameMode === 'mocap-test') return
+    if (this.gameMode === 'mocap-test') {
+      if (this.phase !== 'fighting') return
+      const styleCycle: PunchStyle[] = ['jab', 'hook', 'chop', 'uppercut', 'palm']
+      const idx = this.manualPunchCycle % styleCycle.length
+      this.manualPunchCycle++
+      const style = styleOverride ?? styleCycle[idx]!
+      const mapped = this.mapPunchToHeroAction(side, style, false)
+      this.hero.triggerAction(mapped.action, mapped.dur)
+      this.recordPlayerMove(style)
+      this.audio.playSwing(side, false)
+      this.emitHud()
+      return
+    }
     if (this.phase === 'calibrating' || this.phase === 'transform') {
       this.triggerManualTransform()
       return
@@ -1336,7 +1439,22 @@ export class UltramanGameEngine {
   }
 
   public triggerManualKick(side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting' || this.gameMode === 'mocap-test') return
+    if (this.phase !== 'fighting') return
+    if (this.gameMode === 'mocap-test') {
+      const useRoundhouse = this.kickAltCount++ % 2 === 1
+      const action: HeroAction = useRoundhouse
+        ? side === 'left'
+          ? 'roundhouse-left'
+          : 'roundhouse-right'
+        : side === 'left'
+          ? 'kick-left'
+          : 'kick-right'
+      this.hero.triggerAction(action, 0.46)
+      this.recordPlayerMove('kick')
+      this.audio.playSwing(side, true)
+      this.emitHud()
+      return
+    }
     if (this.battleStage === 'grapple') {
       this.boostGrapple(0.12)
       return
@@ -1365,11 +1483,16 @@ export class UltramanGameEngine {
   }
 
   public triggerManualDisc(side: 'left' | 'right' = 'right') {
-    if (
-      this.phase !== 'fighting' ||
-      this.gameMode === 'mocap-test' ||
-      this.combatStyle === 'melee-only'
-    ) {
+    if (this.phase !== 'fighting') return
+    if (this.gameMode === 'mocap-test') {
+      this.hero.setDiscCharge(0, side)
+      this.hero.triggerAction('disc', 0.46)
+      this.recordPlayerMove('disc')
+      this.audio.playDisc()
+      this.emitHud()
+      return
+    }
+    if (this.combatStyle === 'melee-only') {
       return
     }
     if (this.battleStage === 'grapple') {
@@ -1393,7 +1516,14 @@ export class UltramanGameEngine {
   }
 
   public triggerManualBeam() {
-    if (this.gameMode === 'mocap-test') return
+    if (this.gameMode === 'mocap-test') {
+      if (this.phase !== 'fighting') return
+      this.hero.triggerAction('beam', 1.15)
+      this.recordPlayerMove('beam')
+      this.audio.playBeam(false)
+      this.emitHud()
+      return
+    }
     if (this.phase === 'calibrating' || this.phase === 'transform') {
       this.triggerManualTransform()
       return
@@ -1643,7 +1773,16 @@ export class UltramanGameEngine {
   private executeKick(side: 'left' | 'right', jumping = false, instant = false) {
     if (this.effects.isHeroBeamActive() || this.kickCooldown > 0) return
     this.kickCooldown = KICK_MIN_COOLDOWN
-    const action = jumping ? 'jump-kick' : side === 'left' ? 'kick-left' : 'kick-right'
+    const useRoundhouse = !jumping && this.kickAltCount++ % 2 === 1
+    const action: HeroAction = jumping
+      ? 'jump-kick'
+      : useRoundhouse
+        ? side === 'left'
+          ? 'roundhouse-left'
+          : 'roundhouse-right'
+        : side === 'left'
+          ? 'kick-left'
+          : 'kick-right'
     const dur = jumping ? 0.56 : 0.46
     this.hero.triggerAction(action, dur, instant)
     this.recordPlayerMove('kick')
@@ -2550,6 +2689,14 @@ export class UltramanGameEngine {
 
     this.hero.setLean(combinedLean)
     this.hero.setGuard(guarding)
+    if (this.controlMode === 'keyboard') {
+      const kbStance: HeroStance = this.manualCrouch
+        ? 'crouch'
+        : this.manualSpreadHeld
+          ? 'spread-ready'
+          : this.manualStanceOverride ?? 'combat'
+      this.hero.setStance(kbStance, this.manualCrouch ? 0.85 : 0)
+    }
     this.hero.setBeamCharge(
       this.controlMode === 'camera' && canMoveLateral ? this.gestureBeamCharge : 0,
       this.gestureBeamArmSide,
@@ -2606,12 +2753,15 @@ export class UltramanGameEngine {
       rawDt,
     )
 
-    // 极速站位校准（捕捉到人影 0.7s 自动完成，不再让玩家在开场干等，亦可随时一键跳过）
+    // 极速站位校准（捕捉到人影 0.7s 自动完成并静默锚定自然中心，亦可随时一键跳过）
     if (this.phase === 'calibrating') {
       const good = this.gestureTracking && this.gestureDistanceHint === 'ok'
       const rate = good ? 1.45 : this.gestureTracking ? 0.95 : 0.35
       this.calibrationProgress = Math.min(1, this.calibrationProgress + rawDt * rate)
       if (this.calibrationProgress >= 1) {
+        if (this.gestureTracking) {
+          this.gesture.recenter()
+        }
         if (this.gameMode === 'practice') {
           void this.loadWave(this.waveIndex, true)
         } else {
@@ -3164,16 +3314,16 @@ export class UltramanGameEngine {
         this.beamCameraSide,
       )
     } else if (this.phase === 'fighting' && this.gameMode === 'mocap-test') {
-      // 纯体感测试专属视角：支持一键切换正面检视（直观看手脚/手指/护盾跟手度）与背面实战视角
+      // 动作匹配实验室视角：拉足全身安全距离，横竖屏均完整呈现从头顶到双脚贴地状态
       const hx = this.hero.currentX * 0.42
       if (this.mocapViewAngle === 'front') {
-        targetCam.set(hx, THREE.MathUtils.lerp(8.2, 8.8, portraitFactor), this.hero.baseZ - THREE.MathUtils.lerp(13.8, 17.5, portraitFactor))
-        targetLook.set(hx, THREE.MathUtils.lerp(7.5, 6.8, portraitFactor), this.hero.baseZ)
+        targetCam.set(hx, THREE.MathUtils.lerp(7.6, 8.4, portraitFactor), this.hero.baseZ - THREE.MathUtils.lerp(17.8, 21.0, portraitFactor))
+        targetLook.set(hx, THREE.MathUtils.lerp(6.4, 6.2, portraitFactor), this.hero.baseZ)
       } else {
-        targetCam.set(hx, THREE.MathUtils.lerp(9.2, 9.8, portraitFactor), this.hero.baseZ + THREE.MathUtils.lerp(14.0, 18.2, portraitFactor))
-        targetLook.set(hx, THREE.MathUtils.lerp(7.8, 7.0, portraitFactor), this.hero.baseZ - 1.5)
+        targetCam.set(hx, THREE.MathUtils.lerp(8.6, 9.2, portraitFactor), this.hero.baseZ + THREE.MathUtils.lerp(18.0, 21.4, portraitFactor))
+        targetLook.set(hx, THREE.MathUtils.lerp(6.8, 6.4, portraitFactor), this.hero.baseZ - 1.5)
       }
-      desiredBaseFov = 45
+      desiredBaseFov = 46
     } else {
       // 贴身自由激斗低机位斜后特摄仰拍（面对加坦杰厄等巨型怪兽自动后移微扩纵深，完整容纳巨兽与英雄零穿模）
       const btZoom = this.bulletTimeLeft > 0 ? -1.8 : 0
@@ -3308,6 +3458,7 @@ export class UltramanGameEngine {
       gameMode: this.gameMode,
       combatStyle: this.combatStyle,
       mocapViewAngle: this.mocapViewAngle,
+      heroStance: this.hero.getEffectiveStance(),
       isGuarding: this.isHeroGuarding(),
       battleStage: this.battleStage,
       controlMode: this.controlMode,

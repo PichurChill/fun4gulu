@@ -75,6 +75,19 @@ export type GestureActiveCue =
   | 'spread'
   | 'transform'
 
+/** 玩家持续基础姿态（动作识别匹配最接近的预设姿态并平滑融合） */
+export type HeroStance =
+  | 'relaxed'
+  | 'combat'
+  | 'high-guard'
+  | 'guard'
+  | 'crouch'
+  | 'beam-ready'
+  | 'disc-ready'
+  | 'spread-ready'
+  | 'transform-ready'
+  | 'type-ready'
+
 export type HeroAction =
   | 'idle'
   | 'pose-intro'
@@ -98,9 +111,12 @@ export type HeroAction =
   | 'dodge-left'
   | 'dodge-right'
   | 'crouch-dodge'
+  | 'jump'
   | 'jump-kick'
   | 'kick-left'
   | 'kick-right'
+  | 'roundhouse-left'
+  | 'roundhouse-right'
   | 'guard'
   | 'guard-parry'
   | 'disc'
@@ -232,8 +248,12 @@ export interface GestureSnapshot {
   /** 深蹲状态与深度 [0, 1]（用于闪避高位横扫） */
   crouching: boolean
   crouchDepth: number
-  /** 腾空起跳状态（用于闪避低位震波） */
+  /** 腾空起跳状态（用于闪避低位震波，受脉冲时间窗上限约束绝不永久悬浮） */
   jumping: boolean
+  /** 本帧瞬态起跳脉冲（用于触发预设跳跃/腾空动作） */
+  jumpTrigger: boolean
+  /** 匹配到的持续基础姿态（垂手/战斗架/高抱架/防御/蹲/各蓄力态） */
+  stance: HeroStance
   /** 双臂胸前交叉防御 */
   guard: boolean
   /** 本帧刚进入防御架势的时间戳（用于精准防御判定） */
@@ -303,6 +323,8 @@ export interface BattleHudState {
   gameMode: GameMode
   combatStyle: CombatStyle
   mocapViewAngle: 'front' | 'back'
+  /** 当前匹配并呈现的英雄持续基础姿态 */
+  heroStance: HeroStance
   isGuarding: boolean
   battleStage: BattleStage
   controlMode: ControlMode

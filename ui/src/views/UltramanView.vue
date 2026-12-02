@@ -15,6 +15,7 @@ import type {
   FloatingDamageEvent,
   GameMode,
   HeroId,
+  HeroStance,
   MenuStagePreset,
   SceneTheme,
   SplitMatchMode,
@@ -79,6 +80,7 @@ const hud = reactive<BattleHudState>({
   gameMode: 'story',
   combatStyle: 'full',
   mocapViewAngle: 'front',
+  heroStance: 'combat',
   isGuarding: false,
   battleStage: 'melee',
   controlMode: 'camera',
@@ -759,6 +761,10 @@ function selectCombatStyle(style: CombatStyle) {
 
 function setMocapAngle(angle: 'front' | 'back') {
   engine?.setMocapViewAngle(angle)
+}
+
+function setPreviewStance(stance: HeroStance) {
+  engine?.setPreviewStance(stance)
 }
 
 function switchMocapHero(id: HeroId) {
@@ -1758,12 +1764,11 @@ onUnmounted(() => {
           <span v-if="hud.tracking" class="mocap-pill dist" :class="hud.distanceHint">
             {{ t(`message.ultramanView.distanceHints.${hud.distanceHint}`) }}
           </span>
-          <span class="mocap-pill guard-state" :class="{ active: hud.isGuarding }">
-            {{
-              hud.isGuarding
-                ? t('message.ultramanView.mocapGuardActive')
-                : t('message.ultramanView.mocapGuardIdle')
-            }}
+          <span class="mocap-pill guard-state" :class="{ active: hud.heroStance !== 'relaxed' }">
+            {{ t(`message.ultramanView.stanceTags.${hud.heroStance}`) }}
+          </span>
+          <span v-if="recentMoveKey" :key="hud.lastMoveSeq" class="mocap-pill guard-state active">
+            {{ t(`message.ultramanView.moveTags.${recentMoveKey}`) }}
           </span>
         </div>
 
@@ -1827,6 +1832,22 @@ onUnmounted(() => {
             @click="onTouchTypeSwitch"
           >
             ↻ {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
+          </button>
+          <button
+            type="button"
+            class="mocap-hero-chip"
+            :class="{ active: hud.heroStance === 'relaxed' }"
+            @click="setPreviewStance('relaxed')"
+          >
+            {{ t('message.ultramanView.stanceTags.relaxed') }}
+          </button>
+          <button
+            type="button"
+            class="mocap-hero-chip"
+            :class="{ active: hud.heroStance === 'combat' }"
+            @click="setPreviewStance('combat')"
+          >
+            {{ t('message.ultramanView.stanceTags.combat') }}
           </button>
           <button
             type="button"

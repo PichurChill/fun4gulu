@@ -2,6 +2,7 @@ import type {
   DistanceHint,
   GestureActiveCue,
   GestureSnapshot,
+  HeroStance,
   LiveBodyPose,
   LiveHandFingers,
   PoseLandmark,
@@ -296,13 +297,28 @@ class SmoothHold {
  */
 export class UltraGestureRecognizer {
   private centerOffset = 0
+  private centerInitialized = false
+  private stableCenterSince: number | null = null
+  private stableAnchorMidX = 0.5
+  private lateralCalmSince: number | null = null
   private lastMidXRatio = 0.5
   private baseShoulderY: number | null = null
+  private baseScale: number | null = null
   private prevMidY: number | null = null
+  private calmVerticalSince: number | null = null
+  private shoulderYTrail: { t: number; y: number; scale: number }[] = []
+  private jumpImpulseStart = -Infinity
+  private jumpImpulseUntil = -Infinity
+  private jumpCooldownUntil = -Infinity
   private prevLean = 0
   private lastFrameTime: number | null = null
   private guardSince: number | null = null
   private prevGuardActive = false
+
+  private confirmedStance: HeroStance = 'combat'
+  private candidateStance: HeroStance = 'combat'
+  private candidateStanceSince = -Infinity
+  private stanceInitialized = false
 
   private beamHold = new SmoothHold(240)
   private beamFired = false
@@ -332,13 +348,27 @@ export class UltraGestureRecognizer {
 
   public reset() {
     this.centerOffset = 0
+    this.centerInitialized = false
+    this.stableCenterSince = null
+    this.stableAnchorMidX = 0.5
+    this.lateralCalmSince = null
     this.lastMidXRatio = 0.5
     this.baseShoulderY = null
+    this.baseScale = null
     this.prevMidY = null
+    this.calmVerticalSince = null
+    this.shoulderYTrail = []
+    this.jumpImpulseStart = -Infinity
+    this.jumpImpulseUntil = -Infinity
+    this.jumpCooldownUntil = -Infinity
     this.prevLean = 0
     this.lastFrameTime = null
     this.guardSince = null
     this.prevGuardActive = false
+    this.confirmedStance = 'combat'
+    this.candidateStance = 'combat'
+    this.candidateStanceSince = -Infinity
+    this.stanceInitialized = false
     this.beamHold.reset()
     this.beamFired = false
     this.spreadHold.reset()
@@ -358,9 +388,49 @@ export class UltraGestureRecognizer {
   }
 
   public recenter() {
-    this.centerOffset = this.lastMidXRatio - 0.5
+    this.centerOffset = clamp(this.lastMidXRatio - 0.5, -0.26, 0.26)
+    this.centerInitialized = true
+    this.stableCenterSince = null
+    this.lateralCalmSince = null
     this.baseShoulderY = null
+    this.baseScale = null
     this.prevMidY = null
+    this.calmVerticalSince = null
+    this.shoulderYTrail = []
+    this.jumpImpulseStart = -Infinity
+    this.jumpImpulseUntil = -Infinity
+  }
+
+  private commitStance(raw: HeroStance, now: number): HeroStance {
+    if (!this.stanceInitialized) {
+      this.stanceInitialized = true
+      this.confirmedStance = raw
+      this.candidateStance = raw
+      this.candidateStanceSince = now
+      return raw
+    }
+    if (raw === this.confirmedStance) {
+      this.candidateStance = raw
+      this.candidateStanceSince = now
+      return this.confirmedStance
+    }
+    if (raw !== this.candidateStance) {
+      this.candidateStance = raw
+      this.candidateStanceSince = now
+    }
+    const isUrgent =
+      raw === 'guard' ||
+      raw === 'beam-ready' ||
+      raw === 'disc-ready' ||
+      raw === 'spread-ready' ||
+      raw === 'type-ready' ||
+      raw === 'transform-ready' ||
+      raw === 'crouch'
+    const debounceMs = isUrgent ? 52 : 115
+    if (now - this.candidateStanceSince >= debounceMs) {
+      this.confirmedStance = raw
+    }
+    return this.confirmedStance
   }
 
   private holdCue(cue: GestureActiveCue, now: number, durationMs = 220) {
@@ -389,6 +459,8 @@ export class UltraGestureRecognizer {
       crouching: false,
       crouchDepth: 0,
       jumping: false,
+      jumpTrigger: false,
+      stance: this.confirmedStance,
       guard: false,
       guardJustStarted: false,
       punch: null,
@@ -481,6 +553,22 @@ export class UltraGestureRecognizer {
     out.mirroredCenterX = 1 - this.lastMidXRatio
 
     const shoulderWidthRatio = shoulderWidth / width
+    if (laneCenter === undefined && !this.centerInitialized) {
+      if (this.stableCenterSince === null) {
+        this.stableCenterSince = now
+        this.stableAnchorMidX = this.lastMidXRatio
+      } else if (Math.abs(this.lastMidXRatio - this.stableAnchorMidX) > 0.045) {
+        this.stableCenterSince = now
+        this.stableAnchorMidX = this.lastMidXRatio
+      } else {
+        this.stableAnchorMidX = this.stableAnchorMidX * 0.78 + this.lastMidXRatio * 0.22
+        if (now - this.stableCenterSince >= 280) {
+          this.centerOffset = clamp(this.stableAnchorMidX - 0.5, -0.24, 0.24)
+          this.centerInitialized = true
+        }
+      }
+    }
+
     let distHint: DistanceHint = 'ok'
     if (shoulderWidthRatio > 0.39) distHint = 'too-close'
     else if (shoulderWidthRatio < 0.088) distHint = 'too-far'
@@ -496,8 +584,11 @@ export class UltraGestureRecognizer {
         ? 0
         : Math.sign(offsetFromCenter) * (Math.abs(offsetFromCenter) - deadzone)
     const rawLeanLinear = clamp(-signedOffset / 0.16, -1, 1)
-    // 轻度非线性加速曲线：小偏平稳，迈出半步迅速到位
-    const rawLean = Math.sign(rawLeanLinear) * Math.pow(Math.abs(rawLeanLinear), 0.85)
+    // 轻度非线性加速曲线：小偏平稳，迈出半步迅速到位；首次自动定心前暂不猛拉走位
+    const rawLean =
+      laneCenter === undefined && !this.centerInitialized
+        ? 0
+        : Math.sign(rawLeanLinear) * Math.pow(Math.abs(rawLeanLinear), 0.85)
     const lean =
       laneCenter === undefined ? rawLean : clamp((laneCenter - midX / width) / 0.14, -1, 1)
     this.smoothLean += (lean - this.smoothLean) * -Math.expm1(-26 * deltaSeconds)
@@ -509,27 +600,102 @@ export class UltraGestureRecognizer {
       this.holdCue('dodge', now, 220)
     }
 
-    let verticalRunEnergy = 0
-    if (this.baseShoulderY === null) {
-      this.baseShoulderY = midY
-      this.prevMidY = midY
+    // 站定小漂移自动吸收：若玩家在略偏中心的舒适位持续安静站立 >3.2s，温和回中不抢大步走位
+    if (
+      laneCenter === undefined &&
+      this.centerInitialized &&
+      Math.abs(out.lateralVelocity) < 0.25 &&
+      Math.abs(offsetFromCenter) > deadzone &&
+      Math.abs(offsetFromCenter) < 0.135
+    ) {
+      if (this.lateralCalmSince === null) this.lateralCalmSince = now
+      else if (now - this.lateralCalmSince > 3200) {
+        const targetOffset = clamp(this.lastMidXRatio - 0.5, -0.24, 0.24)
+        this.centerOffset += (targetOffset - this.centerOffset) * Math.min(1, deltaSeconds * 0.28)
+      }
     } else {
-      const verticalSpeed = Math.abs(midY - (this.prevMidY ?? midY)) / (scale * deltaSeconds)
+      this.lateralCalmSince = null
+    }
+
+    // 垂直站高基准全自动重锚定 + 瞬态脉冲起跳（杜绝任何情况下人物卡死悬浮）
+    this.shoulderYTrail.push({ t: now, y: midY, scale })
+    while (this.shoulderYTrail.length > 1 && now - this.shoulderYTrail[0]!.t > 340) {
+      this.shoulderYTrail.shift()
+    }
+
+    let verticalRunEnergy = 0
+    let instantUpVel = 0
+    if (this.baseShoulderY === null || this.baseScale === null) {
+      this.baseShoulderY = midY
+      this.baseScale = scale
+      this.prevMidY = midY
+      this.calmVerticalSince = now
+    } else {
+      const prevY = this.prevMidY ?? midY
+      const verticalSpeed = Math.abs(midY - prevY) / (scale * deltaSeconds)
+      instantUpVel = (prevY - midY) / (scale * deltaSeconds)
       verticalRunEnergy = clamp((verticalSpeed - 0.35) * 0.45, 0, 1)
       this.prevMidY = midY
-      // 仅在站立平稳小幅变动时慢速跟踪基线，防止深蹲持续期间把蹲姿学成新站姿
+
       const curDelta = (this.baseShoulderY - midY) / scale
-      if (verticalSpeed < 0.75 && Math.abs(curDelta) < 0.18) {
-        this.baseShoulderY += (midY - this.baseShoulderY) * Math.min(1, deltaSeconds * 1.4)
+      const scaleShiftRatio = Math.abs(scale - this.baseScale) / Math.max(1, this.baseScale)
+
+      if (verticalSpeed < 0.65) {
+        if (this.calmVerticalSince === null) this.calmVerticalSince = now
+        const calmMs = now - this.calmVerticalSince
+
+        if (Math.abs(curDelta) < 0.16) {
+          // 正常站立微晃：平滑慢跟
+          const adapt = Math.min(1, deltaSeconds * 1.8)
+          this.baseShoulderY += (midY - this.baseShoulderY) * adapt
+          this.baseScale += (scale - this.baseScale) * adapt
+        } else if (curDelta >= 0.16) {
+          // 肩部持续高于基准超过 0.52s（或走近摄像头引起明显尺度变化）：真人不会原地悬空，立即自动重锚定
+          if (calmMs >= 520 || scaleShiftRatio > 0.16) {
+            const adapt = Math.min(1, deltaSeconds * 7.2)
+            this.baseShoulderY += (midY - this.baseShoulderY) * adapt
+            this.baseScale += (scale - this.baseScale) * adapt
+          }
+        } else if (calmMs >= 2400 || scaleShiftRatio > 0.2) {
+          // 持续低于基准超过 2.4s（改坐姿/走远/镜头角度变化）：自动重锚定为新基准
+          const adapt = Math.min(1, deltaSeconds * 3.5)
+          this.baseShoulderY += (midY - this.baseShoulderY) * adapt
+          this.baseScale += (scale - this.baseScale) * adapt
+        }
+      } else {
+        this.calmVerticalSince = null
       }
     }
 
+    // 瞬态脉冲起跳检测：仅在 80~340ms 短窗口内双肩同步爆发抬升且非逼近镜头时触发一次
+    let refLowest = this.shoulderYTrail[0]
+    for (const s of this.shoulderYTrail) {
+      if (now - s.t >= 60 && (!refLowest || s.y > refLowest.y)) {
+        refLowest = s
+      }
+    }
+    if (refLowest && now >= this.jumpCooldownUntil) {
+      const burstRise = (refLowest.y - midY) / scale
+      const scaleJumpRatio = (scale - refLowest.scale) / Math.max(1, refLowest.scale)
+      if (burstRise >= 0.22 && instantUpVel >= 1.05 && scaleJumpRatio < 0.18) {
+        out.jumpTrigger = true
+        this.jumpImpulseStart = now
+        this.jumpImpulseUntil = now + 520
+        this.jumpCooldownUntil = now + 680
+      }
+    }
+
+    const inJumpImpulse = now < this.jumpImpulseUntil && now >= this.jumpImpulseStart
+    const jumpArcPhase = inJumpImpulse
+      ? clamp((now - this.jumpImpulseStart) / Math.max(1, this.jumpImpulseUntil - this.jumpImpulseStart), 0, 1)
+      : 0
+    const jumpHeight = inJumpImpulse ? Math.sin(jumpArcPhase * Math.PI) * 3.8 : 0
+
     const deltaY = (this.baseShoulderY - midY) / scale
-    const jumpHeight = deltaY > 0.16 ? clamp((deltaY - 0.16) * 5.2, 0, 5.2) : 0
-    const crouchDepthWorld = deltaY < -0.14 ? clamp((-deltaY - 0.14) * 3.6, 0, 2.8) : 0
-    out.crouchDepth = clamp(crouchDepthWorld / 2.2, 0, 1)
-    out.crouching = out.crouchDepth >= 0.36
-    out.jumping = jumpHeight >= 0.75
+    const crouchDepthWorld = !inJumpImpulse && deltaY < -0.15 ? clamp((-deltaY - 0.15) * 3.4, 0, 2.5) : 0
+    out.crouchDepth = clamp(crouchDepthWorld / 2.0, 0, 1)
+    out.crouching = out.crouchDepth >= 0.34
+    out.jumping = inJumpImpulse
     if (out.crouching) this.holdCue('crouch', now, 160)
     else if (out.jumping) this.holdCue('jump', now, 180)
 
@@ -608,6 +774,14 @@ export class UltraGestureRecognizer {
       Math.abs(re.y - centerY) < scale * 0.42
     const elbowsWideSpread = elbowsAtShoulderLevel && elbowSpanRaw > 1.72
 
+    // 估算自然腰线（有髋点取双髋中点，半身入镜时用肩宽比例推算）
+    const hipL = pts[23]
+    const hipR = pts[24]
+    const waistY =
+      isVisible(hipL, 0.34) && isVisible(hipR, 0.34)
+        ? (hipL.y + hipR.y) * 0.5
+        : centerY + scale * 1.28
+
     if (!elbowsVisible || !isVisible(lw, 0.2) || !isVisible(rw, 0.2)) {
       this.beamHold.reset()
       this.typeHold.reset()
@@ -624,8 +798,27 @@ export class UltraGestureRecognizer {
       if (!elbowsWideSpread && armScale > 0) {
         this.evaluatePunchFromKinematics(pts, now, livePose, out)
       }
+      // 半身入镜时自然垂手往往手腕落出画面底部：若双肘下垂或仅见双肩且无上举，则精准识别为垂手站立
+      const leftElbowHanging = !isVisible(le, 0.25) || le.y > centerY + scale * 0.48
+      const rightElbowHanging = !isVisible(re, 0.25) || re.y > centerY + scale * 0.48
+      const anyWristRaised =
+        (isVisible(lw, 0.22) && lw.y < waistY - scale * 0.2) ||
+        (isVisible(rw, 0.22) && rw.y < waistY - scale * 0.2)
+      const partialStance: HeroStance =
+        out.isSpreading || out.spreadProgress > 0.1
+          ? 'spread-ready'
+          : out.transformProgress > 0.18
+            ? 'transform-ready'
+            : out.crouching
+              ? 'crouch'
+              : anyWristRaised
+                ? 'combat'
+                : leftElbowHanging && rightElbowHanging
+                  ? 'relaxed'
+                  : this.confirmedStance
+      out.stance = this.commitStance(partialStance, now)
       out.activeCue = now < this.lastCueUntil ? this.lastCue : out.activeCue
-      out.hintKey = out.punch ? 'hintPunch' : 'hintShowArms'
+      out.hintKey = out.punch ? 'hintPunch' : out.stance === 'relaxed' ? 'hintReady' : 'hintShowArms'
       return out
     }
 
@@ -663,7 +856,7 @@ export class UltraGestureRecognizer {
       this.holdCue('spread', now, 150)
     }
 
-    // 招式 B：必杀光线优先于护盾判定！经典 L / 十字(+) 手势：一臂竖直向上(>50°)，一臂近水平横置(<40°)，纯格斗/体感测试模式下跳过
+    // 招式 B：必杀光线优先于护盾判定！经典 L / 十字(+) 手势：一臂竖直向上(>50°)，一臂近水平横置(<40°)，纯格斗模式下跳过
     const forearmGap =
       Math.min(
         segmentDistance(lw, re, rw),
@@ -700,6 +893,7 @@ export class UltraGestureRecognizer {
         out.hintKey = 'hintBeamCharge'
         this.holdCue('beam', now, 180)
         out.activeCue = 'beam'
+        out.stance = this.commitStance('beam-ready', now)
         if (out.beamCharge >= 1 && !this.beamFired) {
           out.beamTrigger = true
           this.beamFired = true
@@ -723,7 +917,7 @@ export class UltraGestureRecognizer {
       crossedWrists &&
       forearmsCross &&
       inChestZone &&
-      (!allowSpecials || (symmetricX && angles[0]! > 22 && angles[0]! < 86 && angles[1]! > 22 && angles[1]! < 86))
+      (!allowSpecials || (symmetricX && angles[0]! > 16 && angles[0]! < 86 && angles[1]! > 16 && angles[1]! < 86))
     // 双臂贴胸紧合竖盾（格斗家式护胸双臂，彻底区分双手分开的拳击抱架）
     const tightShieldGuard =
       armsCalmForGuard &&
@@ -747,6 +941,7 @@ export class UltraGestureRecognizer {
       out.hintKey = out.guard ? 'hintGuardActive' : 'hintGuardPrep'
       this.holdCue('guard', now, 140)
       out.activeCue = 'guard'
+      out.stance = this.commitStance('guard', now)
       return out
     }
     this.guardSince = null
@@ -763,6 +958,7 @@ export class UltraGestureRecognizer {
     if (isTypePose || this.typeHold.isRecent(now)) {
       out.typeCharge = clamp(typeElapsed / 820, 0, 1)
       out.hintKey = 'hintTypeCharge'
+      out.stance = this.commitStance('type-ready', now)
       if (out.typeCharge >= 1 && !this.typeFired) {
         out.typeTrigger = true
         this.typeFired = true
@@ -779,7 +975,7 @@ export class UltraGestureRecognizer {
     }
     this.typeFired = false
 
-    // 招式 C：光轮斩（单手高举凝聚 → 发力向下/向前挥劈；纯格斗/体感测试模式下跳过）
+    // 招式 C：光轮斩（单手高举凝聚 → 发力向下/向前挥劈；纯格斗模式下跳过）
     if (allowSpecials)
     for (let side = 0; side < 2; side++) {
       const wrist = side === 0 ? lw : rw
@@ -809,6 +1005,7 @@ export class UltraGestureRecognizer {
         out.discSide = sideName
         out.discCharge = 1
         out.hintKey = 'hintDiscThrow'
+        out.stance = this.commitStance('disc-ready', now)
         this.holdCue('disc', now, 150)
         if (drop > 0.24 && (forward > 0.02 || outward > 0.18 || drop > 0.42)) {
           if (slashFast) {
@@ -833,6 +1030,7 @@ export class UltraGestureRecognizer {
         out.discSide = sideName
         out.discCharge = progress
         out.hintKey = 'hintDiscCharge'
+        out.stance = this.commitStance('disc-ready', now)
         this.holdCue('disc', now, 150)
         out.activeCue = 'disc'
         if (progress >= 1) {
@@ -844,6 +1042,24 @@ export class UltraGestureRecognizer {
       }
     }
 
+    // 常规持续基础姿态分类（垂手自然站立 / 双手向前战斗准备 / 双拳高抱架 / 下蹲 / 展翼 / 举拳）
+    const rawStance = this.classifyStandingStance(
+      ls,
+      rs,
+      le,
+      re,
+      lw,
+      rw,
+      worldPts,
+      centerY,
+      waistY,
+      headTopY,
+      scale,
+      wristSpan,
+      out,
+    )
+    out.stance = this.commitStance(rawStance, now)
+
     // 招式 D：全向 5 种打击意图判定（直拳 / 摆拳 / 上勾 / 推掌 / 手刀劈）
     if (!isSpreadPose && armScale > 0) {
       this.evaluatePunchFromKinematics(pts, now, livePose, out)
@@ -851,6 +1067,71 @@ export class UltraGestureRecognizer {
 
     out.activeCue = now < this.lastCueUntil ? this.lastCue : out.activeCue
     return out
+  }
+
+  /**
+   * 持续基础姿态分类器（带迟滞防边界跳动）：
+   * 清晰区分垂手自然站立、双手前架战斗准备姿势、高位护头抱架、下蹲、展翼蓄力与高举变身
+   */
+  private classifyStandingStance(
+    ls: Vec3,
+    rs: Vec3,
+    le: Vec3,
+    re: Vec3,
+    lw: Vec3,
+    rw: Vec3,
+    worldPts: Vec3[],
+    centerY: number,
+    waistY: number,
+    headTopY: number,
+    scale: number,
+    wristSpan: number,
+    out: GestureSnapshot,
+  ): HeroStance {
+    if (out.isSpreading || out.spreadProgress > 0.16) return 'spread-ready'
+    if (out.transformProgress > 0.22) return 'transform-ready'
+    if (out.crouching) return 'crouch'
+
+    // 双拳高位护头抱架：双腕抬至肩/下颌两侧，横向收拢且双肘低于手腕
+    const lwRelY = (lw.y - centerY) / scale
+    const rwRelY = (rw.y - centerY) / scale
+    const bothAtChinBand =
+      lwRelY < 0.24 &&
+      rwRelY < 0.24 &&
+      lw.y >= headTopY - scale * 0.08 &&
+      rw.y >= headTopY - scale * 0.08 &&
+      lw.y < le.y - scale * 0.14 &&
+      rw.y < re.y - scale * 0.14 &&
+      wristSpan < 1.38
+    if (bothAtChinBand) return 'high-guard'
+
+    // 垂手 vs 双手向前战斗准备姿势（带迟滞带防止腰线附近来回抖动）
+    const wasRelaxed = this.confirmedStance === 'relaxed'
+    const waistRelaxMargin = wasRelaxed ? 0.22 : 0.08
+    const leftElbowDeg =
+      isVisible(worldPts[11], 0.3) && isVisible(worldPts[13], 0.25) && isVisible(worldPts[15], 0.2)
+        ? elbowAngleDeg(worldPts[11]!, worldPts[13]!, worldPts[15]!)
+        : 150
+    const rightElbowDeg =
+      isVisible(worldPts[12], 0.3) && isVisible(worldPts[14], 0.25) && isVisible(worldPts[16], 0.2)
+        ? elbowAngleDeg(worldPts[12]!, worldPts[14]!, worldPts[16]!)
+        : 150
+
+    const leftHanging =
+      lw.y >= waistY - scale * waistRelaxMargin &&
+      lw.y > le.y + scale * 0.2 &&
+      le.y > ls.y + scale * 0.42 &&
+      leftElbowDeg >= (wasRelaxed ? 118 : 132)
+    const rightHanging =
+      rw.y >= waistY - scale * waistRelaxMargin &&
+      rw.y > re.y + scale * 0.2 &&
+      re.y > rs.y + scale * 0.42 &&
+      rightElbowDeg >= (wasRelaxed ? 118 : 132)
+
+    if (leftHanging && rightHanging) {
+      return 'relaxed'
+    }
+    return 'combat'
   }
 
   private sampleStruggleAgitation(): number {
@@ -1117,6 +1398,11 @@ export class UltraGestureRecognizer {
     let bestRetraction: PunchRetraction | null = null
     const leftToRight = Math.sign(pts2D[12]!.x - pts2D[11]!.x)
 
+    const bothHandsRisingTogether =
+      this.wristKin[0].vy2 < -0.75 &&
+      this.wristKin[1].vy2 < -0.75 &&
+      Math.abs(this.wristKin[0].vy2 - this.wristKin[1].vy2) < 1.6
+
     for (let side = 0; side < 2; side++) {
       const kin = this.wristKin[side]!
       if (kin.punchRetraction || kin.trail.length < 2) continue
@@ -1142,22 +1428,29 @@ export class UltraGestureRecognizer {
         !!fingers &&
         (fingers.index + fingers.mid + fingers.ring + fingers.pinky) * 0.25 < 0.36
 
-      // 直拳 / 推掌同时要求向前推进和肘部伸展。
+      // 直拳 / 推掌双通道判定：常规 3D 前冲 + 补偿单目正对镜头深度压缩的强伸肘前推
       const isForwardThrust =
-        forwardStroke3D >= 0.22 &&
-        kin.forwardVel3D >= 1.45 &&
-        elbowDeg >= 110 &&
-        elbowDeg - oldest.elbowDeg >= 18
+        (forwardStroke3D >= 0.2 &&
+          kin.forwardVel3D >= 1.35 &&
+          elbowDeg >= 110 &&
+          elbowDeg - oldest.elbowDeg >= 16) ||
+        (forwardStroke3D >= 0.13 &&
+          kin.forwardVel3D >= 0.95 &&
+          elbowDeg >= 130 &&
+          elbowDeg - oldest.elbowDeg >= 25 &&
+          kin.speed3D >= 1.75)
 
       // 横摆以向身体中线的水平速度和位移为主。
       const isSwingHook =
-        horizontalStroke2D * inward >= 0.32 &&
-        kin.vx2 * inward >= 2.3 &&
+        horizontalStroke2D * inward >= 0.3 &&
+        kin.vx2 * inward >= 2.15 &&
         Math.abs(kin.vx2) >= Math.abs(kin.vy2) &&
         kin.forwardVel3D > -0.4 &&
         elbowDeg >= 60
 
+      // 双手同步从垂手抬起进入战斗准备架势时不误判为上勾拳
       const isUppercut =
+        !bothHandsRisingTogether &&
         upStroke2D >= 0.34 &&
         forwardStroke3D >= 0.08 &&
         kin.vy2 <= -2.2 &&

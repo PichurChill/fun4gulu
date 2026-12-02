@@ -1033,6 +1033,9 @@ export class UltramanSplitPvpEngine {
     if (snap.livePose && !fullBody) snap.livePose.coverage = 'upper'
 
     f.hero.setLiveBodyPose(snap.livePose, now)
+    if (snap.tracking) {
+      f.hero.setStance(snap.stance, snap.crouchDepth)
+    }
 
     if (this.phase !== 'fighting' || f.hp <= 0) return
 
@@ -1043,18 +1046,22 @@ export class UltramanSplitPvpEngine {
       return
     }
 
-    const jumped = f.jump.update(
+    const jumpedHalfBody = f.jump.update(
       !fullBody && snap.tracking ? landmarks : null,
       now,
       width / height,
     )
-    if (!jumped && snap.typeTrigger) {
+    const halfBodyJump = !fullBody && (jumpedHalfBody || snap.jumpTrigger)
+    if (!halfBodyJump && snap.typeTrigger) {
       this.switchFormInBattle(slot)
       return
     }
     if (f.hero.isRecoveringFromCameraStrike()) return
-    if (jumped) {
+    if (halfBodyJump) {
       this.executeKick(slot, 'right', true, true)
+    } else if (fullBody && snap.jumpTrigger) {
+      f.hero.triggerAction('jump', 0.56, true)
+      this.audio.playDodge()
     } else if (allowSpecials && snap.beamTrigger) {
       this.executeBeam(slot)
     } else if (allowSpecials && snap.discTrigger) {

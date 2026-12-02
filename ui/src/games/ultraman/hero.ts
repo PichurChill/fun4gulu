@@ -3,9 +3,16 @@ import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { FingerChain, HeroFormSpec, HeroProfile, SuitRemapMode } from './heroes'
-import type { HeroAction, LiveBodyPose, LiveHandFingers, Vec3Like } from './types'
+import {
+  blendHeroPose,
+  clonePoseFrame,
+  evaluateActionPose,
+  getPoseBlendDuration,
+} from './poseLibrary'
+import type { HeroPoseFrame, Vec3Tuple } from './poseLibrary'
+import type { HeroAction, HeroStance, LiveBodyPose } from './types'
 
-const CAMERA_STRIKE_PAUSE = 0.18
+const CAMERA_STRIKE_PAUSE = 0.14
 const tmpV1 = new THREE.Vector3()
 const tmpV2 = new THREE.Vector3()
 const tmpV3 = new THREE.Vector3()
@@ -17,6 +24,10 @@ const tmpV8 = new THREE.Vector3()
 const tmpV9 = new THREE.Vector3()
 const tmpV10 = new THREE.Vector3()
 const tmpElbowOut = new THREE.Vector3()
+const tmpPoseV1 = new THREE.Vector3()
+const tmpPoseV2 = new THREE.Vector3()
+const tmpPoseV3 = new THREE.Vector3()
+const tmpPoseV4 = new THREE.Vector3()
 const CAMERA_CONTACT_END = 0.34
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const tmpQ1 = new THREE.Quaternion()
@@ -26,60 +37,8 @@ const tmpQ4 = new THREE.Quaternion()
 const tmpQ5 = new THREE.Quaternion()
 const tmpQ6 = new THREE.Quaternion()
 
-function lerpArenaVec(
-  target: THREE.Vector3,
-  src: Vec3Like,
-  alpha: number,
-  sideSign: 1 | -1,
-) {
-  tmpV1.set(src.x * sideSign, src.y, src.z * sideSign)
-  if (tmpV1.lengthSq() < 1e-6) return
-  tmpV1.normalize()
-  target.lerp(tmpV1, alpha)
-  if (target.lengthSq() > 1e-6) target.normalize()
-}
-
-/**
- * 四阶段武术发力曲线（Anticipation 蓄势反拉 → Snap 爆发突刺 → Hit-Hold 极点滞留 → Follow-through 惯性收招）
- * - skipAnticipation: 摄像头体感出拳时玩家本人已完成蓄力，直接零反拉爆发突刺，消除“拳打出去了角色先缩手”的别扭感
- */
-function evalStrikeCurve(
-  progress: number,
-  skipAnticipation = false,
-): { extend: number; anticipation: number; snap: number } {
-  const p = THREE.MathUtils.clamp(progress, 0, 1)
-  if (skipAnticipation) {
-    if (p < 0.16) {
-      const t = p / 0.16
-      const ease = 1 - Math.pow(1 - t, 3)
-      return { extend: ease, anticipation: 0, snap: ease }
-    }
-    if (p < 0.34) {
-      const t = (p - 0.16) / 0.18
-      return { extend: 1 - t * 0.04, anticipation: 0, snap: 1 }
-    }
-    const t = (p - 0.34) / 0.66
-    const rec = Math.cos(t * Math.PI * 0.5)
-    return { extend: rec * 0.96, anticipation: 0, snap: rec }
-  }
-  if (p < 0.14) {
-    const t = p / 0.14
-    const pull = Math.sin(t * Math.PI)
-    return { extend: -0.22 * pull, anticipation: pull, snap: 0 }
-  }
-  if (p < 0.3) {
-    const t = (p - 0.14) / 0.16
-    const ease = 1 - Math.pow(1 - t, 3)
-    return { extend: ease, anticipation: 0, snap: ease }
-  }
-  if (p < 0.44) {
-    // 极点滞留微压，配合接触帧顿帧产生强烈实打质感
-    const t = (p - 0.3) / 0.14
-    return { extend: 1 - t * 0.04, anticipation: 0, snap: 1 }
-  }
-  const t = (p - 0.44) / 0.56
-  const rec = Math.cos(t * Math.PI * 0.5)
-  return { extend: rec * 0.96, anticipation: 0, snap: rec }
+function setVec3FromTuple(out: THREE.Vector3, t: Vec3Tuple): THREE.Vector3 {
+  return out.set(t[0], t[1], t[2])
 }
 
 /**
@@ -242,29 +201,14 @@ export class HeroController {
   /** 视线锁定的敌方目标世界坐标（null 时正视前方） */
   private lookTargetWorld: THREE.Vector3 | null = null
 
-  private livePose: LiveBodyPose | null = null
+  /** 预设姿态与动作 CrossFade 状态机（所有动作均为预设流畅曲线，绝不直灌噪声骨骼） */
+  private stance: HeroStance = 'combat'
+  private stanceCrouchDepth = 0
+  private currentPoseFrame: HeroPoseFrame | null = null
+  private blendFromPose: HeroPoseFrame | null = null
+  private blendElapsed = 0
+  private blendDuration = 0
   private lastLivePoseTime = -Infinity
-  private smTorsoYaw = 0
-  private smJumpHeight = 0
-  private smCrouchDepth = 0
-  private smUpperL = new THREE.Vector3()
-  private smLowerL = new THREE.Vector3()
-  private smHandL = new THREE.Vector3()
-  private smUpperR = new THREE.Vector3()
-  private smLowerR = new THREE.Vector3()
-  private smHandR = new THREE.Vector3()
-  private smThighL = new THREE.Vector3()
-  private smShinL = new THREE.Vector3()
-  private smThighR = new THREE.Vector3()
-  private smShinR = new THREE.Vector3()
-  private smPalmL = new THREE.Vector3()
-  private smPalmR = new THREE.Vector3()
-  private armLostTimeL = 0
-  private armLostTimeR = 0
-  private smFingersL = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
-  private smFingersR = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
-  private wasMartial = false
-  private postMartialBlend = 0
 
   constructor(scene: THREE.Scene, opts?: HeroControllerOptions) {
     this.sideSign = opts?.sideSign ?? 1
@@ -275,30 +219,21 @@ export class HeroController {
     this.root.name = this.sideSign === 1 ? 'UltraHeroRootP1' : 'UltraHeroRootP2'
     this.root.position.set(0, 0, this.sideSign * this.baseZ)
     this.root.rotation.set(0, this.baseYaw, 0)
-    this.resetSmoothLimbs()
     scene.add(this.root)
   }
 
-  private resetSmoothLimbs() {
-    const s = this.sideSign
-    this.smUpperL.set(-0.45 * s, -0.35, -0.78 * s).normalize()
-    this.smLowerL.set(0.22 * s, 0.42, -0.88 * s).normalize()
-    this.smHandL.set(0.22 * s, 0.42, -0.88 * s).normalize()
-    this.smUpperR.set(0.55 * s, -0.52, -0.62 * s).normalize()
-    this.smLowerR.set(-0.18 * s, 0.24, -0.95 * s).normalize()
-    this.smHandR.set(-0.18 * s, 0.24, -0.95 * s).normalize()
-    this.smThighL.set(-0.12 * s, -0.97, -0.18 * s).normalize()
-    this.smShinL.set(-0.1 * s, -0.98, 0.14 * s).normalize()
-    this.smThighR.set(0.14 * s, -0.97, -0.05 * s).normalize()
-    this.smShinR.set(0.12 * s, -0.98, 0.18 * s).normalize()
-    this.smPalmL.set(0.65 * s, -0.65, 0.35 * s).normalize()
-    this.smPalmR.set(-0.65 * s, -0.65, 0.35 * s).normalize()
-    this.armLostTimeL = 0
-    this.armLostTimeR = 0
-    this.smFingersL = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
-    this.smFingersR = { thumb: 0.78, index: 0.78, mid: 0.78, ring: 0.78, pinky: 0.78, splay: 0 }
-    this.wasMartial = false
-    this.postMartialBlend = 0
+  private resetPoseBlend() {
+    this.currentPoseFrame = null
+    this.blendFromPose = null
+    this.blendElapsed = 0
+    this.blendDuration = 0
+  }
+
+  private beginPoseBlend(duration: number) {
+    if (!this.currentPoseFrame || duration <= 0.005) return
+    this.blendFromPose = clonePoseFrame(this.currentPoseFrame)
+    this.blendElapsed = 0
+    this.blendDuration = duration
   }
 
   public get worldZ(): number {
@@ -361,8 +296,10 @@ export class HeroController {
       case 'combo-3':
         return { active, limb: 'handR', progress: p }
       case 'kick-left':
+      case 'roundhouse-left':
         return { active, limb: 'footL', progress: p }
       case 'kick-right':
+      case 'roundhouse-right':
       case 'jump-kick':
       case 'combo-5':
         return { active, limb: 'footR', progress: p }
@@ -926,7 +863,7 @@ export class HeroController {
     this.currentX = homeX
     this.targetX = homeX
     if (changed) {
-      this.resetSmoothLimbs()
+      this.resetPoseBlend()
     }
     this.root.position.set(this.currentX, 0, this.sideSign * this.baseZ)
     this.root.rotation.set(0, this.baseYaw + (this.profile?.facingYaw ?? 0), 0)
@@ -972,44 +909,88 @@ export class HeroController {
     }
   }
 
+  /** 获取综合蓄力/防御状态后的当前有效持续姿态 */
+  public getEffectiveStance(): HeroStance {
+    if (this.isGuarding) return 'guard'
+    if (this.beamChargeVisual > 0.08) return 'beam-ready'
+    if (this.discChargeVisual > 0.08) return 'disc-ready'
+    return this.stance
+  }
+
+  public getStance(): HeroStance {
+    return this.getEffectiveStance()
+  }
+
+  /** 设置由动作识别匹配到的持续基础姿态（自动触发姿态级平滑 CrossFade） */
+  public setStance(stance: HeroStance, crouchDepth = 0) {
+    this.stanceCrouchDepth = THREE.MathUtils.clamp(crouchDepth, 0, 1)
+    const prevEffective = this.getEffectiveStance()
+    this.stance = stance
+    const nextEffective = this.getEffectiveStance()
+    if (this.action === 'idle' && nextEffective !== prevEffective) {
+      this.beginPoseBlend(getPoseBlendDuration('idle', nextEffective))
+    }
+  }
+
   public setGuard(active: boolean) {
+    const prevEffective = this.getEffectiveStance()
     this.isGuarding = active
+    const nextEffective = this.getEffectiveStance()
+    if (this.action === 'idle' && nextEffective !== prevEffective) {
+      this.beginPoseBlend(getPoseBlendDuration('idle', nextEffective))
+    }
   }
 
   public setBeamCharge(progress: number, side: 'left' | 'right' = 'right') {
+    const prevEffective = this.getEffectiveStance()
     this.beamChargeVisual = THREE.MathUtils.clamp(progress, 0, 1)
     this.beamArmSide = side
+    const nextEffective = this.getEffectiveStance()
+    if (this.action === 'idle' && nextEffective !== prevEffective) {
+      this.beginPoseBlend(getPoseBlendDuration('idle', nextEffective))
+    }
   }
 
   public setDiscCharge(progress: number, side: 'left' | 'right' | null) {
+    const prevEffective = this.getEffectiveStance()
     this.discChargeVisual = THREE.MathUtils.clamp(progress, 0, 1)
     if (side) this.discChargeSide = side
+    const nextEffective = this.getEffectiveStance()
+    if (this.action === 'idle' && nextEffective !== prevEffective) {
+      this.beginPoseBlend(getPoseBlendDuration('idle', nextEffective))
+    }
   }
 
+  /** 同步追踪心跳与光线主臂侧（骨骼全由预设姿态与动作库流畅驱动，不直灌摄像头抖动骨骼） */
   public setLiveBodyPose(pose: LiveBodyPose | null, now: number) {
-    this.livePose = pose
     if (pose?.active) {
       this.lastLivePoseTime = now
       this.beamArmSide = pose.beamArmSide
+    } else {
+      this.lastLivePoseTime = -Infinity
     }
   }
 
   public isLiveTracking(now: number): boolean {
-    return !!(this.livePose?.active && now - this.lastLivePoseTime < 650)
+    return now - this.lastLivePoseTime < 650
   }
 
   public triggerAction(action: HeroAction, duration: number, instant = false) {
+    const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)
+    this.beginPoseBlend(blendDur)
     this.action = action
     this.actionTime = 0
     this.actionDuration = duration
     this.actionInstant = instant
     if (instant) {
       const { limb } = this.getStrikeContactInfo()
-      // 拳击接触段结束即交还实时手臂控制，下一拳可以接续。
+      // 拳击到达打击极点后即可顺畅取消接下一拳，实现行云流水的左右连打
       this.cameraStrikeRecovery =
         limb === 'handL' || limb === 'handR'
           ? duration * CAMERA_CONTACT_END
-          : duration + CAMERA_STRIKE_PAUSE
+          : action === 'jump'
+            ? duration * 0.45
+            : duration * 0.56 + CAMERA_STRIKE_PAUSE * 0.4
     }
     if (action === 'victory') {
       this.victoryAscent = 0
@@ -1034,14 +1015,12 @@ export class HeroController {
     this.beamChargeVisual = 0
     this.discChargeVisual = 0
     this.isGuarding = false
+    this.stance = 'combat'
+    this.stanceCrouchDepth = 0
     this.victoryAscent = 0
     this.heroHitFlash = 0
-    this.livePose = null
     this.lastLivePoseTime = -Infinity
-    this.smTorsoYaw = 0
-    this.smJumpHeight = 0
-    this.smCrouchDepth = 0
-    this.resetSmoothLimbs()
+    this.resetPoseBlend()
     for (const [bone, rq] of this.restQuats) {
       this.smoothBoneQuats.set(bone, rq.clone())
     }
@@ -1438,56 +1417,9 @@ export class HeroController {
     return p
   }
 
-  private isMartialOverrideAction(): boolean {
-    return (
-      this.action === 'transform' ||
-      this.action === 'pose-intro' ||
-      this.action === 'combo-1' ||
-      this.action === 'combo-2' ||
-      this.action === 'combo-3' ||
-      this.action === 'combo-4' ||
-      this.action === 'combo-5' ||
-      this.action === 'punch-left' ||
-      this.action === 'punch-right' ||
-      this.action === 'hook-left' ||
-      this.action === 'hook-right' ||
-      this.action === 'uppercut-left' ||
-      this.action === 'uppercut-right' ||
-      this.action === 'chop-left' ||
-      this.action === 'chop-right' ||
-      this.action === 'punch-heavy' ||
-      this.action === 'palm-left' ||
-      this.action === 'palm-right' ||
-      this.action === 'dodge-left' ||
-      this.action === 'dodge-right' ||
-      this.action === 'crouch-dodge' ||
-      this.action === 'kick-left' ||
-      this.action === 'kick-right' ||
-      this.action === 'jump-kick' ||
-      this.action === 'guard-parry' ||
-      this.action === 'disc' ||
-      this.action === 'grapple' ||
-      this.action === 'grapple-throw' ||
-      this.action === 'backflip-land' ||
-      this.action === 'cinematic-taunt' ||
-      this.action === 'beam-spread' ||
-      this.action === 'beam' ||
-      this.action === 'hit' ||
-      this.action === 'hit-left' ||
-      this.action === 'hit-right' ||
-      this.action === 'hit-heavy'
-    )
-  }
-
-  private applyBoneSmoothing(dt: number, fastAction: boolean, gentleReturn = 0, liveMode = false) {
-    // 实时动捕取消过重的第三层阻尼（拉高至 44），告别“抬手慢半拍”的黏滞延迟
-    const rate = liveMode
-      ? THREE.MathUtils.lerp(44, 24, THREE.MathUtils.clamp(gentleReturn, 0, 1))
-      : fastAction
-        ? this.actionInstant
-          ? 52
-          : 34
-        : 24
+  private applyBoneSmoothing(dt: number, fastAction: boolean) {
+    // 语义级姿态已做球面 CrossFade 融合，此处仅用高频四元数阻尼抹平极细微角速度尖峰
+    const rate = fastAction ? (this.actionInstant ? 54 : 40) : 28
     const alpha = 1 - Math.exp(-Math.max(0.001, dt) * rate)
     for (const [bone, prevQ] of this.smoothBoneQuats) {
       prevQ.slerp(bone.quaternion, alpha)
@@ -1496,99 +1428,14 @@ export class HeroController {
     this.root.updateMatrixWorld(true)
   }
 
-  private computeCombatLunge(): { z: number; y: number } {
-    if (
-      this.action === 'idle' ||
-      this.action === 'victory' ||
-      this.action === 'defeat' ||
-      this.action === 'transform' ||
-      this.action === 'grapple' ||
-      this.action === 'beam-spread' ||
-      this.action === 'cinematic-taunt' ||
-      this.actionDuration <= 0
-    ) {
-      return { z: 0, y: 0 }
-    }
-    const progress = THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1)
-    if (this.action === 'beam') {
-      const recoil = THREE.MathUtils.smoothstep(this.actionTime, 0, 0.24)
-      const release = 1 - THREE.MathUtils.smoothstep(progress, 0.83, 1)
-      return { z: -4.0 * recoil * release, y: 0 }
-    }
-    const { extend } = evalStrikeCurve(progress, this.actionInstant)
-    const burst = Math.max(0, extend)
-
-    if (
-      this.action === 'punch-left' ||
-      this.action === 'punch-right' ||
-      this.action === 'combo-1' ||
-      this.action === 'combo-2'
-    ) {
-      return { z: burst * 2.15, y: 0 }
-    }
-    if (
-      this.action === 'hook-left' ||
-      this.action === 'hook-right' ||
-      this.action === 'chop-left' ||
-      this.action === 'chop-right' ||
-      this.action === 'combo-4'
-    ) {
-      return { z: burst * 2.45, y: Math.sin(progress * Math.PI) * 0.42 }
-    }
-    if (this.action === 'uppercut-left' || this.action === 'uppercut-right' || this.action === 'combo-3') {
-      return { z: burst * 2.3, y: Math.sin(progress * Math.PI) * 1.05 }
-    }
-    if (this.action === 'punch-heavy') {
-      return { z: burst * 2.85, y: Math.sin(progress * Math.PI) * 0.9 }
-    }
-    if (this.action === 'combo-5' || this.action === 'kick-left' || this.action === 'kick-right') {
-      return { z: burst * 2.95, y: Math.sin(progress * Math.PI) * 2.35 }
-    }
-    if (this.action === 'jump-kick') {
-      return { z: burst * 3.55, y: Math.sin(progress * Math.PI) * 4.4 }
-    }
-    if (this.action === 'palm-left' || this.action === 'palm-right') {
-      return { z: burst * 1.25, y: 0 }
-    }
-    if (this.action === 'dodge-left' || this.action === 'dodge-right') {
-      return { z: -Math.sin(progress * Math.PI) * 0.75, y: Math.sin(progress * Math.PI) * 0.65 }
-    }
-    if (this.action === 'crouch-dodge') {
-      return { z: -Math.sin(progress * Math.PI) * 0.55, y: 0 }
-    }
-    if (this.action === 'guard-parry') {
-      return { z: burst * 1.15, y: 0 }
-    }
-    if (this.action === 'grapple-throw') {
-      return { z: burst * 2.4, y: Math.sin(progress * Math.PI) * 0.75 }
-    }
-    if (this.action === 'backflip-land') {
-      const air = Math.min(1, progress / 0.62)
-      return {
-        z: -THREE.MathUtils.lerp(0, 5.2, air),
-        y: Math.sin(air * Math.PI) * 7.4,
-      }
-    }
-    if (this.action === 'disc') {
-      return { z: burst * 1.65, y: 0 }
-    }
-    if (this.action === 'hit-heavy') {
-      return { z: -Math.sin(progress * Math.PI) * 3.1, y: Math.sin(progress * Math.PI) * 0.45 }
-    }
-    if (this.action === 'hit' || this.action === 'hit-left' || this.action === 'hit-right') {
-      return { z: -Math.sin(progress * Math.PI) * 2.0, y: 0 }
-    }
-    return { z: 0, y: 0 }
-  }
-
   public update(
     dt: number,
     elapsedTime: number,
     dangerTimer: boolean,
-    nowMs = performance.now(),
+    _nowMs = performance.now(),
     inputDt = dt,
   ) {
-    if (!this.model) return
+    if (!this.model || !this.profile) return
 
     this.cameraStrikeRecovery = Math.max(0, this.cameraStrikeRecovery - dt)
     if (
@@ -1601,8 +1448,10 @@ export class HeroController {
     ) {
       this.actionTime += dt
       if (this.actionTime >= this.actionDuration) {
+        this.beginPoseBlend(0.14)
         this.action = 'idle'
         this.actionTime = 0
+        this.actionInstant = false
       }
     } else if (
       this.action === 'defeat' ||
@@ -1629,14 +1478,10 @@ export class HeroController {
       this.strideCycle += Math.abs(this.lateralSpeed) * inputDt * 1.45
     }
 
-    const lunge = this.computeCombatLunge()
-    this.combatLungeZ += (lunge.z - this.combatLungeZ) * (1 - Math.exp(-inputDt * 26))
-    this.combatVaultY += (lunge.y - this.combatVaultY) * (1 - Math.exp(-inputDt * 24))
-
     // 更新皮套轮廓光与受击闪红（光之反击窗口全身泛起耀眼金蓝轮廓光）
     this.heroHitFlash = Math.max(0, this.heroHitFlash - inputDt * 4.2)
     this.uHeroHitFlash.value = this.heroHitFlash
-    const baseRimHex = this.currentForm?.accentColor ?? this.profile?.accentColor ?? 0x38e8ff
+    const baseRimHex = this.currentForm?.accentColor ?? this.profile.accentColor ?? 0x38e8ff
     if (this.counterAuraActive) {
       const pulseHex = Math.sin(elapsedTime * 18) > 0 ? 0xfacc15 : 0x38e8ff
       this.uHeroRimColor.value.setHex(pulseHex)
@@ -1644,17 +1489,22 @@ export class HeroController {
       this.uHeroRimColor.value.setHex(baseRimHex)
     }
     const chargingBoost = Math.max(this.beamChargeVisual, this.discChargeVisual)
+    const effectiveStance = this.getEffectiveStance()
     const actionRimBoost =
-      this.action === 'beam' || this.action === 'beam-spread' || this.action === 'transform'
+      this.action === 'beam' ||
+      this.action === 'beam-spread' ||
+      this.action === 'transform' ||
+      effectiveStance === 'beam-ready' ||
+      effectiveStance === 'spread-ready'
         ? 0.95
         : this.counterAuraActive
           ? 0.85
-          : this.action === 'guard-parry' || this.isGuarding
+          : this.action === 'guard-parry' || effectiveStance === 'guard'
             ? 0.65
             : chargingBoost * 0.65
     this.uHeroRimStrength.value = 0.34 + actionRimBoost + Math.sin(elapsedTime * 3.0) * 0.05
 
-    const idleIntensity = this.profile?.timerIdleIntensity ?? 1.4
+    const idleIntensity = this.profile.timerIdleIntensity ?? 1.4
     for (const m of this.timerMaterials) {
       if (dangerTimer || this.action === 'defeat') {
         const blink = this.action === 'defeat' ? false : Math.sin(elapsedTime * 11.5) > 0
@@ -1662,7 +1512,7 @@ export class HeroController {
         m.emissive.setHex(blink ? 0xff1f3d : 0x550011)
         m.emissiveIntensity = this.action === 'defeat' ? 0.15 : blink ? 3.2 : 0.35
       } else if (idleIntensity > 0) {
-        const hex = this.currentForm?.accentColor ?? this.profile?.accentColor ?? 0x38e8ff
+        const hex = this.currentForm?.accentColor ?? this.profile.accentColor ?? 0x38e8ff
         m.color.setHex(0xb8ecff)
         m.emissive.setHex(hex)
         m.emissiveIntensity = idleIntensity + Math.sin(elapsedTime * 3.5) * 0.28
@@ -1686,31 +1536,50 @@ export class HeroController {
       return
     }
 
-    const liveActive = this.isLiveTracking(nowMs)
-    const contact = liveActive && this.actionInstant ? this.getStrikeContactInfo() : null
-    // 体感拳脚的接触段结束后，收招姿势交还玩家，招式计时继续推进。
-    const liveRecovery = contact?.limb != null && contact.progress > CAMERA_CONTACT_END
-    const useMartial = this.isMartialOverrideAction() && !liveRecovery
-    if (this.wasMartial && !useMartial) {
-      this.postMartialBlend = 0.12
+    const leanRatio = THREE.MathUtils.clamp(
+      (this.currentX * this.sideSign) / Math.max(4, this.leanRange),
+      -1,
+      1,
+    )
+    const progress =
+      this.actionDuration > 0 ? THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1) : 0
+
+    const targetPose = evaluateActionPose({
+      heroId: this.profile.id,
+      elapsedTime,
+      leanRatio,
+      crouchDepth: this.stanceCrouchDepth,
+      beamArmSide: this.beamArmSide,
+      discChargeSide: this.discChargeSide,
+      action: this.action,
+      progress,
+      actionTime: this.actionTime,
+      instant: this.actionInstant,
+      baseStance: effectiveStance,
+    })
+
+    let finalPose = targetPose
+    if (this.blendFromPose && this.blendDuration > 0.005) {
+      this.blendElapsed += inputDt
+      const rawT = THREE.MathUtils.clamp(this.blendElapsed / this.blendDuration, 0, 1)
+      const smoothT = rawT * rawT * (3 - 2 * rawT)
+      finalPose = blendHeroPose(this.blendFromPose, targetPose, smoothT)
+      if (rawT >= 1) {
+        this.blendFromPose = null
+        this.blendDuration = 0
+      }
     }
-    this.wasMartial = useMartial
-    if (!useMartial && this.postMartialBlend > 0) {
-      this.postMartialBlend = Math.max(0, this.postMartialBlend - inputDt)
+    this.currentPoseFrame = finalPose
+
+    // 根部前进突刺与抛物线腾空均由预设动作曲线严格驱动，非空中动作强制迅速回零贴地
+    this.combatLungeZ += (finalPose.lungeZ - this.combatLungeZ) * (1 - Math.exp(-inputDt * 26))
+    this.combatVaultY += (finalPose.vaultY - this.combatVaultY) * (1 - Math.exp(-inputDt * 26))
+    if (finalPose.vaultY <= 0.01 && this.combatVaultY <= 0.05) {
+      this.combatVaultY = 0
     }
 
-    if (!useMartial && liveActive && this.livePose) {
-      this.applyLiveBodyPose(this.livePose, inputDt, elapsedTime)
-      this.applyBoneSmoothing(inputDt, false, this.postMartialBlend / 0.12, true)
-      return
-    }
-
-    // 体感挥拳期间持续预热实时双臂向量，并将非发力侧手平滑融合真实动捕，左右连拳零跳变！
-    if (liveActive && this.livePose) {
-      this.syncLiveArmTrackers(this.livePose, inputDt)
-    }
-    this.applyProceduralPose(elapsedTime, liveActive && this.actionInstant)
-    this.applyBoneSmoothing(inputDt, useMartial)
+    this.applyPresetPoseFrame(finalPose, progress)
+    this.applyBoneSmoothing(inputDt, this.action !== 'idle')
   }
 
   private updateVictoryAscent(dt: number) {
@@ -1729,7 +1598,6 @@ export class HeroController {
     this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw + extraYaw, 0)
     this.root.updateMatrixWorld(true)
 
-    // 关键修复：将 arenaYawOffset 与身体转身角度同步，确保转身全程四肢与膝盖顺向跟随身体、零反关节扭曲！
     this.arenaYawOffset = extraYaw
     this.applyAthleticStanceLegs(0.06, 0, 0)
     this.alignStandingFeetAndGround(0)
@@ -1805,6 +1673,45 @@ export class HeroController {
     this.root.updateMatrixWorld(true)
   }
 
+  /** 自然垂手站姿双腿（挺拔舒展，左右跟位移动时平滑跨步不滑冰） */
+  private applyRelaxedStandingLegs(crouchFlex = 0.02, strideAmp = 0) {
+    if (!this.profile) return
+    const b = this.profile.bones
+    const flex = THREE.MathUtils.clamp(crouchFlex, 0, 0.5)
+    const step = Math.sin(this.strideCycle) * THREE.MathUtils.clamp(strideAmp, 0, 1) * 0.22
+    const stepLiftL = Math.max(0, step) * 0.55
+    const stepLiftR = Math.max(0, -step) * 0.55
+    const spread = 0.095
+
+    const normL = tmpPoseV3.set(-spread, 0, -1)
+    const normR = tmpPoseV4.set(spread, 0, -1)
+
+    this.aimBoneArena(
+      b.thighL,
+      tmpPoseV1.set(-spread - step * 0.3, -0.98 + flex * 0.28 + stepLiftL * 0.35, -0.06 - flex * 0.3 - step * 0.4),
+      1,
+      normL,
+    )
+    this.aimBoneArena(
+      b.shinL,
+      tmpPoseV1.set(-spread * 0.8 - step * 0.18, -0.99 + flex * 0.2, 0.06 + flex * 0.36 + stepLiftL * 0.45),
+      1,
+      normL,
+    )
+    this.aimBoneArena(
+      b.thighR,
+      tmpPoseV1.set(spread - step * 0.3, -0.98 + flex * 0.28 + stepLiftR * 0.35, -0.04 - flex * 0.28 + step * 0.4),
+      1,
+      normR,
+    )
+    this.aimBoneArena(
+      b.shinR,
+      tmpPoseV1.set(spread * 0.8 - step * 0.18, -0.99 + flex * 0.2, 0.06 + flex * 0.36 + stepLiftR * 0.45),
+      1,
+      normR,
+    )
+  }
+
   /**
    * 格斗下盘马步与横向真实迈步（步幅随横向移动速度动态驱动，告别平移滑冰感）
    */
@@ -1825,12 +1732,12 @@ export class HeroController {
           ? 0.17
           : 0.14
 
-    const normL = new THREE.Vector3(-stanceSpread, 0, -1)
-    const normR = new THREE.Vector3(stanceSpread, 0, -1)
+    const normL = tmpPoseV3.set(-stanceSpread, 0, -1)
+    const normR = tmpPoseV4.set(stanceSpread, 0, -1)
 
     this.aimBoneArena(
       b.thighL,
-      new THREE.Vector3(
+      tmpPoseV1.set(
         -stanceSpread - step * 0.35,
         -0.95 + flex * 0.34 + tuck * 0.36 + stepLiftL * 0.4,
         -0.24 - flex * 0.36 - tuck * 0.38 - step * 0.45,
@@ -1840,7 +1747,7 @@ export class HeroController {
     )
     this.aimBoneArena(
       b.shinL,
-      new THREE.Vector3(
+      tmpPoseV1.set(
         -stanceSpread * 0.8 - step * 0.2,
         -0.97 + flex * 0.25 + tuck * 0.32,
         0.18 + flex * 0.46 + tuck * 0.48 + stepLiftL * 0.5,
@@ -1850,7 +1757,7 @@ export class HeroController {
     )
     this.aimBoneArena(
       b.thighR,
-      new THREE.Vector3(
+      tmpPoseV1.set(
         stanceSpread - step * 0.35,
         -0.96 + flex * 0.32 + tuck * 0.3 + stepLiftR * 0.4,
         -0.06 - flex * 0.3 - tuck * 0.32 + step * 0.45,
@@ -1860,7 +1767,7 @@ export class HeroController {
     )
     this.aimBoneArena(
       b.shinR,
-      new THREE.Vector3(
+      tmpPoseV1.set(
         stanceSpread * 0.85 - step * 0.2,
         -0.96 + flex * 0.24 + tuck * 0.28,
         0.18 + flex * 0.42 + tuck * 0.44 + stepLiftR * 0.5,
@@ -1870,507 +1777,12 @@ export class HeroController {
     )
   }
 
-  /**
-   * 手臂使用已滤波的采样方向，由骨骼旋转在两个采样之间平滑跟随。
-   */
-  private syncLiveArmTrackers(pose: LiveBodyPose, dt: number) {
-    const s = this.sideSign
-    const limitBackwardReach = (v: Vec3Like | null, maxZ: number) =>
-      v && v.z > maxZ ? { x: v.x, y: v.y, z: maxZ } : v
-
-    const uL = limitBackwardReach(pose.upperArmL, 0.42)
-    const lL = limitBackwardReach(pose.lowerArmL, 0.38)
-    const uR = limitBackwardReach(pose.upperArmR, 0.42)
-    const lR = limitBackwardReach(pose.lowerArmR, 0.38)
-
-    if (uL) {
-      this.armLostTimeL = 0
-      lerpArenaVec(this.smUpperL, uL, 1, s)
-      if (lL) lerpArenaVec(this.smLowerL, lL, 1, s)
-    } else {
-      this.armLostTimeL += dt
-      // 手臂短暂移出摄像头边缘超过 220ms 后平滑收回格斗待机架，避免死僵悬空
-      if (this.armLostTimeL > 0.22) {
-        const recA = 1 - Math.exp(-dt * 8)
-        tmpV1.set(-0.42 * s, -0.28, -0.82 * s).normalize()
-        tmpV2.set(0.22 * s, 0.46, -0.86 * s).normalize()
-        this.smUpperL.lerp(tmpV1, recA).normalize()
-        this.smLowerL.lerp(tmpV2, recA).normalize()
-        this.smHandL.copy(this.smLowerL)
-      }
-    }
-
-    if (uR) {
-      this.armLostTimeR = 0
-      lerpArenaVec(this.smUpperR, uR, 1, s)
-      if (lR) lerpArenaVec(this.smLowerR, lR, 1, s)
-    } else {
-      this.armLostTimeR += dt
-      if (this.armLostTimeR > 0.22) {
-        const recA = 1 - Math.exp(-dt * 8)
-        tmpV1.set(0.48 * s, -0.36, -0.78 * s).normalize()
-        tmpV2.set(-0.22 * s, 0.36, -0.9 * s).normalize()
-        this.smUpperR.lerp(tmpV1, recA).normalize()
-        this.smLowerR.lerp(tmpV2, recA).normalize()
-        this.smHandR.copy(this.smLowerR)
-      }
-    }
-
-    // 掌面方向由手部关键点独立求解，肘部出画时仍可跟随。
-    if (pose.handL) lerpArenaVec(this.smHandL, pose.handL, 1, s)
-    if (pose.handR) lerpArenaVec(this.smHandR, pose.handR, 1, s)
-  }
-
-  /**
-   * 实时全身动捕 + 英雄体态美化层：
-   * 自动挺胸开肩、约束肘膝极角、叠加横向迈步与出镜优雅回架
-   */
-  private applyLiveBodyPose(pose: LiveBodyPose, dt: number, elapsedTime: number) {
+  /** 应用已融合的预设全身语义姿态帧（含解剖极向量防拧 + 强制双脚贴地） */
+  private applyPresetPoseFrame(pose: HeroPoseFrame, progress: number) {
     if (!this.profile || !this.model) return
     const b = this.profile.bones
-    const baseRate = 40
-    const alpha = 1 - Math.exp(-dt * baseRate)
-    const s = this.sideSign
-    const heroPitchTarget = THREE.MathUtils.clamp(pose.torsoPitch * 0.85 + 0.04, -0.28, 0.42)
-    const heroRollTarget = THREE.MathUtils.clamp(pose.torsoRoll * 0.78, -0.34, 0.34)
-    const heroYawTarget = THREE.MathUtils.clamp(pose.torsoYaw * 0.92, -0.68, 0.68)
 
-    this.smTorsoYaw = THREE.MathUtils.lerp(this.smTorsoYaw, heroYawTarget, alpha)
-    this.smJumpHeight = THREE.MathUtils.lerp(this.smJumpHeight, pose.jumpHeight, alpha)
-    this.smCrouchDepth = THREE.MathUtils.lerp(this.smCrouchDepth, pose.crouchDepth, alpha)
-
-    this.syncLiveArmTrackers(pose, dt)
-
-    if (pose.thighL)
-      lerpArenaVec(this.smThighL, pose.thighL, 1, s)
-    if (pose.shinL)
-      lerpArenaVec(this.smShinL, pose.shinL, 1, s)
-    if (pose.thighR)
-      lerpArenaVec(this.smThighR, pose.thighR, 1, s)
-    if (pose.shinR)
-      lerpArenaVec(this.smShinR, pose.shinR, 1, s)
-
-    const totalJumpY = Math.max(this.smJumpHeight, this.combatVaultY)
-    this.model.position.y = this.modelBaseY
-    let liveWorldZ = this.sideSign * (this.baseZ - this.combatLungeZ)
-    if (this.sideSign === 1 && Number.isFinite(this.minSafeWorldZ)) {
-      liveWorldZ = Math.max(liveWorldZ, this.minSafeWorldZ)
-    }
-
-    // 根节点仅承担 24% 水平转腰，保持双脚稳健踩地，76% 扭转交给骨盆与多节脊柱！
-    const rootYawDelta = this.smTorsoYaw * 0.24
-    this.root.position.set(this.currentX, totalJumpY, liveWorldZ)
-    this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw + rootYawDelta, 0)
-    this.root.updateMatrixWorld(true)
-
-    const breath = Math.sin(elapsedTime * 2.5)
-    const hipYaw = this.smTorsoYaw * 0.24
-    const spineYaw = this.smTorsoYaw * 0.52
-    const totalPitch = heroPitchTarget + this.smCrouchDepth * 0.1 + breath * 0.015
-    const spineRoll = heroRollTarget * 0.85
-
-    if (b.hip) this.applyArenaEulerDelta(b.hip, hipYaw, 0, 0)
-    this.driveSpineChain(spineYaw, totalPitch, spineRoll)
-
-    // 动捕头颈融合：70% 尊重玩家转头 + 30% 自然锁定前方目标
-    const neckHeadChain = [b.neckLower, b.neckUpper, b.head].filter(
-      (n): n is string => !!n && this.bones.has(n),
-    )
-    const nhWeights =
-      neckHeadChain.length === 3 ? [0.2, 0.32, 0.48] : neckHeadChain.length === 2 ? [0.38, 0.62] : [1.0]
-    for (let i = 0; i < neckHeadChain.length; i++) {
-      const w = nhWeights[i]!
-      this.applyArenaEulerDelta(
-        neckHeadChain[i],
-        pose.headYaw * 0.76 * w,
-        pose.headPitch * 0.78 * w,
-        pose.headRoll * 0.7 * w,
-      )
-    }
-    this.root.updateMatrixWorld(true)
-
-    const worldLegNormL = new THREE.Vector3(-0.14 * s, 0, -s)
-    const worldLegNormR = new THREE.Vector3(0.14 * s, 0, -s)
-    const strideAmp = THREE.MathUtils.clamp(Math.abs(this.lateralSpeed) / 7.5, 0, 1)
-
-    if (pose.coverage === 'full' && pose.thighL && pose.thighR && strideAmp < 0.35) {
-      this.aimBoneWorld(b.thighL, this.smThighL, 1, worldLegNormL)
-      if (pose.shinL) this.aimBoneWorld(b.shinL, this.smShinL, 1, worldLegNormL)
-      this.aimBoneWorld(b.thighR, this.smThighR, 1, worldLegNormR)
-      if (pose.shinR) this.aimBoneWorld(b.shinR, this.smShinR, 1, worldLegNormR)
-    } else {
-      const crouchFlex = THREE.MathUtils.clamp(this.smCrouchDepth * 0.32 + 0.08, 0.06, 0.82)
-      const jumpTuck = THREE.MathUtils.clamp(totalJumpY * 0.14, 0, 0.55)
-      this.applyAthleticStanceLegs(crouchFlex, jumpTuck, strideAmp)
-    }
-    this.alignStandingFeetAndGround(totalJumpY)
-    this.root.updateMatrixWorld(true)
-
-    const isBladeHand = this.beamChargeVisual > 0.12 || this.discChargeVisual > 0.12
-
-    const computeElbowBackWorld = (
-      upper: THREE.Vector3,
-      lower: THREE.Vector3,
-      side: 'L' | 'R',
-    ): THREE.Vector3 => {
-      const sideOut = side === 'L' ? -0.28 * s : 0.28 * s
-      const fallback = new THREE.Vector3(sideOut, -0.45, 0.85 * s).normalize()
-      const bendBack = lower.clone().negate()
-      bendBack.addScaledVector(upper, -bendBack.dot(upper))
-      const sinLen = bendBack.length()
-      if (sinLen < 0.18) return fallback
-      bendBack.divideScalar(sinLen)
-      const blend = THREE.MathUtils.clamp((sinLen - 0.18) / 0.35, 0, 1)
-      return fallback.lerp(bendBack, blend).normalize()
-    }
-
-    const defaultPalmL = isBladeHand
-      ? new THREE.Vector3(0.85 * s, 0, 0.5 * s).normalize()
-      : new THREE.Vector3(0.65 * s, -0.65, 0.35 * s).normalize()
-    const defaultPalmR = isBladeHand
-      ? new THREE.Vector3(-0.85 * s, 0, 0.5 * s).normalize()
-      : new THREE.Vector3(-0.65 * s, -0.65, 0.35 * s).normalize()
-
-    const palmAlpha = 1 - Math.exp(-dt * 26)
-    const handTrackL = !isBladeHand && pose.fingersL?.palmNormal ? pose.fingersL : null
-    const handTrackR = !isBladeHand && pose.fingersR?.palmNormal ? pose.fingersR : null
-
-    if (handTrackL?.palmNormal) lerpArenaVec(this.smPalmL, handTrackL.palmNormal, palmAlpha, s)
-    else this.smPalmL.lerp(defaultPalmL, palmAlpha).normalize()
-    if (handTrackR?.palmNormal) lerpArenaVec(this.smPalmR, handTrackR.palmNormal, palmAlpha, s)
-    else this.smPalmR.lerp(defaultPalmR, palmAlpha).normalize()
-
-    // 每帧骨骼从绑定姿势开始求解；漏检时也要应用跟踪器保留的方向。
-    this.driveCollarForArm(b.collarL, 'L', this.smUpperL)
-    const elbowBackL = computeElbowBackWorld(this.smUpperL, this.smLowerL, 'L')
-    this.aimBoneWorld(b.upperArmL, this.smUpperL, 1, elbowBackL)
-    this.aimBoneWorld(b.lowerArmL, this.smLowerL, 1, this.smPalmL)
-    this.aimBoneWorld(b.handL, this.smHandL, handTrackL ? 0.78 : 0.48, this.smPalmL)
-
-    this.driveCollarForArm(b.collarR, 'R', this.smUpperR)
-    const elbowBackR = computeElbowBackWorld(this.smUpperR, this.smLowerR, 'R')
-    this.aimBoneWorld(b.upperArmR, this.smUpperR, 1, elbowBackR)
-    this.aimBoneWorld(b.lowerArmR, this.smLowerR, 1, this.smPalmR)
-    this.aimBoneWorld(b.handR, this.smHandR, handTrackR ? 0.78 : 0.48, this.smPalmR)
-
-    const fallbackCurl = isBladeHand ? 0.0 : this.isGuarding ? 0.22 : 0.78
-    const fingerAlpha = 1 - Math.exp(-dt * 28)
-    const smoothFingerSide = (
-      dst: { thumb: number; index: number; mid: number; ring: number; pinky: number; splay: number },
-      src: LiveHandFingers | null | undefined,
-    ) => {
-      const useSrc = !isBladeHand && src
-      dst.thumb = THREE.MathUtils.lerp(dst.thumb, useSrc ? src.thumb : fallbackCurl, fingerAlpha)
-      dst.index = THREE.MathUtils.lerp(dst.index, useSrc ? src.index : fallbackCurl, fingerAlpha)
-      dst.mid = THREE.MathUtils.lerp(dst.mid, useSrc ? src.mid : fallbackCurl, fingerAlpha)
-      dst.ring = THREE.MathUtils.lerp(dst.ring, useSrc ? src.ring : fallbackCurl, fingerAlpha)
-      dst.pinky = THREE.MathUtils.lerp(dst.pinky, useSrc ? src.pinky : fallbackCurl, fingerAlpha)
-      dst.splay = THREE.MathUtils.lerp(dst.splay, useSrc ? src.splay : 0, fingerAlpha)
-    }
-    smoothFingerSide(this.smFingersL, pose.fingersL)
-    smoothFingerSide(this.smFingersR, pose.fingersR)
-    this.curlHandFingers('L', this.smFingersL)
-    this.curlHandFingers('R', this.smFingersR)
-
-    this.root.updateMatrixWorld(true)
-  }
-
-  /**
-   * 英雄差异化特摄待机双臂架势（迪迦半掌太极 / 赛罗高拳嚣张 / 戴拿刚猛拳架 / 泽塔双刃快反）
-   */
-  private applyHeroIdleArms(breath: number) {
-    if (!this.profile) return
-    const sway = breath * 0.042
-    const guardPalmL = new THREE.Vector3(0.7, -0.55, 0.45)
-    const guardPalmR = new THREE.Vector3(-0.7, -0.55, 0.45)
-
-    if (this.profile.id === 'tiga') {
-      // 迪迦招牌：左手前探微张手刀半掌、右手紧握收腰蓄势
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.32, -0.18 + sway, -0.92),
-        new THREE.Vector3(0.18, 0.48 + sway, -0.86),
-        new THREE.Vector3(0.86, -0.15, 0.48),
-        0.16,
-        0.18,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.54, -0.52 - sway, -0.66),
-        new THREE.Vector3(-0.22, 0.28 - sway, -0.92),
-        guardPalmR,
-        0.95,
-      )
-    } else if (this.profile.id === 'zero') {
-      // 赛罗招牌：双拳高架略微偏侧，随时爆发高速连打
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.42, -0.12 + sway, -0.88),
-        new THREE.Vector3(0.32, 0.62 + sway, -0.72),
-        guardPalmL,
-        0.94,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.48, -0.26 - sway, -0.84),
-        new THREE.Vector3(-0.28, 0.56 - sway, -0.78),
-        guardPalmR,
-        0.96,
-      )
-    } else if (this.profile.id === 'dyna') {
-      // 戴拿招牌：宽肩刚猛低抱拳架，随时重拳轰击
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.56, -0.36 + sway, -0.74),
-        new THREE.Vector3(0.34, 0.4 + sway, -0.85),
-        guardPalmL,
-        0.98,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.58, -0.4 - sway, -0.7),
-        new THREE.Vector3(-0.34, 0.36 - sway, -0.86),
-        guardPalmR,
-        0.98,
-      )
-    } else if (this.profile.id === 'gaia') {
-      // 盖亚招牌：沉稳大地重心低架，双拳厚重蓄势
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.5, -0.44 + sway, -0.74),
-        new THREE.Vector3(0.24, 0.34 + sway, -0.9),
-        guardPalmL,
-        0.98,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.54, -0.48 - sway, -0.68),
-        new THREE.Vector3(-0.28, 0.3 - sway, -0.9),
-        guardPalmR,
-        0.98,
-      )
-    } else if (this.profile.id === 'blazar') {
-      // 布莱泽招牌：原始猎手前倾低伏，双爪微张随时扑击
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.52, -0.26 + sway, -0.8),
-        new THREE.Vector3(0.18, 0.38 + sway, -0.9),
-        new THREE.Vector3(0.75, -0.5, 0.42),
-        0.42,
-        0.38,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.56, -0.34 - sway, -0.75),
-        new THREE.Vector3(-0.22, 0.32 - sway, -0.92),
-        new THREE.Vector3(-0.75, -0.5, 0.42),
-        0.45,
-        0.38,
-      )
-    } else if (this.profile.id === 'rosso') {
-      // 罗索招牌：烈火前攻高拳架势
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.44, -0.24 + sway, -0.86),
-        new THREE.Vector3(0.28, 0.56 + sway, -0.78),
-        guardPalmL,
-        0.96,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.5, -0.38 - sway, -0.78),
-        new THREE.Vector3(-0.26, 0.42 - sway, -0.86),
-        guardPalmR,
-        0.96,
-      )
-    } else if (this.profile.id === 'blu') {
-      // 布鲁招牌：跃水灵动半掌游斗架势
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.36, -0.18 + sway, -0.9),
-        new THREE.Vector3(0.22, 0.52 + sway, -0.82),
-        new THREE.Vector3(0.84, -0.2, 0.48),
-        0.22,
-        0.22,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.46, -0.34 - sway, -0.82),
-        new THREE.Vector3(-0.2, 0.44 - sway, -0.86),
-        new THREE.Vector3(-0.82, -0.25, 0.48),
-        0.35,
-        0.2,
-      )
-    } else {
-      // 泽塔招牌：前倾灵活双刀防反架势
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.38, -0.22 + sway, -0.9),
-        new THREE.Vector3(0.22, 0.54 + sway, -0.8),
-        new THREE.Vector3(0.82, -0.35, 0.45),
-        0.35,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.48, -0.36 - sway, -0.8),
-        new THREE.Vector3(-0.24, 0.42 - sway, -0.88),
-        guardPalmR,
-        0.9,
-      )
-    }
-  }
-
-  private applyProceduralPose(elapsedTime: number, blendOffhandLive = false) {
-    if (!this.profile || !this.model) return
-    const b = this.profile.bones
-    const leanRatio = THREE.MathUtils.clamp((this.currentX * this.sideSign) / Math.max(4, this.leanRange), -1, 1)
-    const breath = Math.sin(elapsedTime * 2.8)
-    const progress =
-      this.actionDuration > 0 ? THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1) : 0
-    const snapArc = Math.sin(progress * Math.PI)
-    const { extend: strikeExtend, snap: strikeSnap } = evalStrikeCurve(progress, this.actionInstant)
-    const strikePos = Math.max(0, strikeExtend)
-
-    // 关键改进：脚底 rootYaw 仅用于整体转身演出（transform / 360° 旋风踢），普通出拳不再拧脚搓地！
-    let rootYaw = 0
-    let hipYaw = 0
-    let spineYaw = 0
-    let spinePitch = 0.08 + breath * 0.015
-    let spineRoll = -leanRatio * 0.12
-    let extraFlipPitch = 0
-    let lockHead = true
-
-    if (this.action === 'combo-1' || this.action === 'punch-right') {
-      hipYaw = strikeExtend * 0.24
-      spineYaw = strikeExtend * 0.46
-      spinePitch = 0.14 + strikePos * 0.2
-    } else if (this.action === 'combo-2' || this.action === 'punch-left') {
-      hipYaw = -strikeExtend * 0.24
-      spineYaw = -strikeExtend * 0.46
-      spinePitch = 0.14 + strikePos * 0.18
-    } else if (this.action === 'hook-right') {
-      hipYaw = strikeExtend * 0.34
-      spineYaw = strikeExtend * 0.62
-      spinePitch = 0.16 + strikePos * 0.18
-      spineRoll = 0.14 * strikePos
-    } else if (this.action === 'hook-left') {
-      hipYaw = -strikeExtend * 0.34
-      spineYaw = -strikeExtend * 0.62
-      spinePitch = 0.16 + strikePos * 0.18
-      spineRoll = -0.14 * strikePos
-    } else if (this.action === 'uppercut-right' || this.action === 'combo-3') {
-      hipYaw = strikeExtend * 0.28
-      spineYaw = strikeExtend * 0.52
-      spinePitch = THREE.MathUtils.lerp(0.28, -0.14, strikeSnap)
-      spineRoll = -0.16 * strikePos
-    } else if (this.action === 'uppercut-left') {
-      hipYaw = -strikeExtend * 0.28
-      spineYaw = -strikeExtend * 0.52
-      spinePitch = THREE.MathUtils.lerp(0.28, -0.14, strikeSnap)
-      spineRoll = 0.16 * strikePos
-    } else if (this.action === 'chop-left' || this.action === 'combo-4') {
-      hipYaw = -strikeExtend * 0.26
-      spineYaw = -strikeExtend * 0.52
-      spinePitch = 0.1 + strikePos * 0.26
-    } else if (this.action === 'chop-right') {
-      hipYaw = strikeExtend * 0.26
-      spineYaw = strikeExtend * 0.52
-      spinePitch = 0.1 + strikePos * 0.26
-    } else if (this.action === 'punch-heavy') {
-      hipYaw = strikeExtend * 0.32
-      spineYaw = strikeExtend * 0.58
-      spinePitch = 0.16 + strikePos * 0.28
-    } else if (this.action === 'combo-5') {
-      rootYaw = progress * Math.PI * 2
-      spinePitch = -0.22 * snapArc
-      lockHead = false
-    } else if (
-      this.action === 'kick-left' ||
-      this.action === 'kick-right' ||
-      this.action === 'jump-kick'
-    ) {
-      const kDir = this.action === 'kick-left' ? -1 : 1
-      hipYaw = kDir * strikePos * 0.32
-      spineYaw = kDir * strikePos * 0.35
-      spinePitch = -0.26 * strikePos
-      spineRoll = -kDir * 0.16 * strikePos
-    } else if (this.action === 'palm-left' || this.action === 'palm-right') {
-      const pDir = this.action === 'palm-left' ? -1 : 1
-      hipYaw = pDir * strikePos * 0.16
-      spineYaw = pDir * strikePos * 0.34
-      spinePitch = 0.1 + strikePos * 0.14
-    } else if (this.action === 'dodge-left' || this.action === 'dodge-right') {
-      const dir = this.action === 'dodge-left' ? -1 : 1
-      spineRoll = -dir * 0.32 * snapArc
-      spineYaw = dir * 0.24 * snapArc
-      spinePitch = 0.24 * snapArc
-    } else if (this.action === 'crouch-dodge') {
-      spinePitch = 0.42 * snapArc
-      spineRoll = 0.08 * Math.sin(progress * Math.PI * 2)
-    } else if (this.action === 'guard-parry') {
-      spinePitch = -0.14 * strikePos
-      spineYaw = 0.08 * strikePos
-    } else if (this.action === 'grapple') {
-      const tremor = Math.sin(elapsedTime * 36) * 0.035
-      spinePitch = 0.36 + tremor
-      spineYaw = Math.sin(elapsedTime * 19) * 0.07
-    } else if (this.action === 'grapple-throw') {
-      hipYaw = THREE.MathUtils.lerp(-0.35, 0.55, strikePos)
-      spineYaw = THREE.MathUtils.lerp(-0.25, 0.55, strikePos)
-      spinePitch = 0.24 - strikePos * 0.44
-    } else if (this.action === 'backflip-land') {
-      lockHead = false
-      if (progress < 0.62) {
-        const flipT = progress / 0.62
-        extraFlipPitch = -flipT * Math.PI * 2 * this.sideSign
-      } else {
-        const recoverT = (progress - 0.62) / 0.38
-        spinePitch = THREE.MathUtils.lerp(0.42, 0.06, recoverT)
-        lockHead = true
-      }
-    } else if (this.action === 'cinematic-taunt') {
-      spineYaw = Math.sin(progress * Math.PI) * 0.26
-      spinePitch = -0.05
-    } else if (this.action === 'beam-spread') {
-      spinePitch = -0.16
-    } else if (this.action === 'transform') {
-      spinePitch = -0.06
-      rootYaw = Math.PI - 0.16
-      lockHead = false
-    } else if (this.action === 'beam') {
-      const p = Math.min(1, this.actionTime / 0.16)
-      spinePitch = -0.06 * p
-    } else if (this.action === 'hit-left') {
-      spinePitch = -0.26 * snapArc
-      spineYaw = -0.34 * snapArc
-      spineRoll = 0.22 * snapArc
-      lockHead = false
-    } else if (this.action === 'hit-right') {
-      spinePitch = -0.26 * snapArc
-      spineYaw = 0.34 * snapArc
-      spineRoll = -0.22 * snapArc
-      lockHead = false
-    } else if (this.action === 'hit-heavy') {
-      spinePitch = -0.44 * snapArc
-      spineRoll = 0.16 * Math.sin(progress * Math.PI * 2)
-      lockHead = false
-    } else if (this.action === 'hit') {
-      spinePitch = -0.3 * snapArc
-      lockHead = false
-    } else if (this.action === 'disc') {
-      const dDir = this.discChargeSide === 'left' ? -1 : 1
-      hipYaw = dDir * strikePos * 0.18
-      spineYaw = dDir * strikePos * 0.38
-      spinePitch = 0.08 + strikePos * 0.16
-    } else if (this.action === 'pose-intro') {
-      spineYaw = -0.18 * snapArc
-      spinePitch = -0.06 * snapArc
-    } else {
-      // 英雄性格微侧身（迪迦左前微侧，赛罗帅气半侧）
-      if (this.profile.id === 'tiga') hipYaw = -0.12
-      else if (this.profile.id === 'zero') hipYaw = 0.16
-    }
-
+    // 1. 根节点空间定位（后空翻空中绕腰部轴心翻腾，其它所有落地姿态保证 Y = 0）
     if (this.action === 'backflip-land' && progress < 0.62) {
       const pivotY = 6.75
       this.model.position.y = this.modelBaseY - pivotY
@@ -2381,597 +1793,87 @@ export class HeroController {
       )
     } else {
       this.model.position.y = this.modelBaseY
-      let procWorldZ = this.sideSign * (this.baseZ - this.combatLungeZ)
+      let worldZ = this.sideSign * (this.baseZ - this.combatLungeZ)
       if (this.sideSign === 1 && Number.isFinite(this.minSafeWorldZ)) {
-        procWorldZ = Math.max(procWorldZ, this.minSafeWorldZ)
+        worldZ = Math.max(worldZ, this.minSafeWorldZ)
       }
-      this.root.position.set(this.currentX, this.combatVaultY, procWorldZ)
+      this.root.position.set(this.currentX, this.combatVaultY, worldZ)
     }
 
     this.root.rotation.set(
-      extraFlipPitch,
-      this.baseYaw + this.profile.facingYaw + rootYaw,
+      pose.extraFlipPitch * this.sideSign,
+      this.baseYaw + this.profile.facingYaw + pose.rootYaw,
       0,
     )
     this.root.updateMatrixWorld(true)
 
-    // 1. 下盘驱动（双脚实踏地面，踢腿/团身后空翻/弓步角力/深蹲各具形态）
-    const isKicking =
-      this.action === 'kick-left' ||
-      this.action === 'kick-right' ||
-      this.action === 'jump-kick' ||
-      this.action === 'combo-5'
-    const strideAmp = THREE.MathUtils.clamp(Math.abs(this.lateralSpeed) / 7.5, 0, 1)
-
-    if (isKicking) {
-      const p = strikePos
-      const kickUpNorm = new THREE.Vector3(0, 0.9, -0.4)
-      const supportNormL = new THREE.Vector3(-0.14, 0, -1)
-      const supportNormR = new THREE.Vector3(0.14, 0, -1)
-
-      if (this.action === 'kick-left') {
-        this.aimBoneArena(
-          b.thighL,
-          new THREE.Vector3(-0.12, 0.44 * p - 0.88 * (1 - p), -0.96 * p - 0.16),
-          1,
-          kickUpNorm,
-        )
-        this.aimBoneArena(
-          b.shinL,
-          new THREE.Vector3(-0.06, 0.38 * p - 0.94 * (1 - p), -0.98 * p + 0.12 * (1 - p)),
-          1,
-          kickUpNorm,
-        )
-        this.aimBoneArena(b.thighR, new THREE.Vector3(0.14, -0.96, -0.04), 1, supportNormR)
-        this.aimBoneArena(b.shinR, new THREE.Vector3(0.12, -0.96, 0.2), 1, supportNormR)
-      } else {
-        this.aimBoneArena(b.thighL, new THREE.Vector3(-0.14, -0.82, -0.42), 1, supportNormL)
-        this.aimBoneArena(b.shinL, new THREE.Vector3(-0.1, -0.78, 0.56), 1, supportNormL)
-        this.aimBoneArena(
-          b.thighR,
-          new THREE.Vector3(0.18, 0.5 * p - 0.85 * (1 - p), -0.96 * p - 0.12),
-          1,
-          kickUpNorm,
-        )
-        this.aimBoneArena(
-          b.shinR,
-          new THREE.Vector3(0.08, 0.46 * p - 0.92 * (1 - p), -0.98 * p + 0.14 * (1 - p)),
-          1,
-          kickUpNorm,
-        )
+    // 2. 下肢驱动与强制贴地（非腾空状态始终用脚底贴地校正锁死地面，绝不半悬浮）
+    const strideAmp = THREE.MathUtils.clamp(Math.abs(this.lateralSpeed) / 7.5, 0, 1) * pose.strideWeight
+    if (pose.legMode === 'custom' && pose.customLegs) {
+      const legs = pose.customLegs
+      this.aimBoneArena(
+        b.thighL,
+        setVec3FromTuple(tmpPoseV1, legs.thighL),
+        1,
+        setVec3FromTuple(tmpPoseV2, legs.normL),
+      )
+      this.aimBoneArena(
+        b.shinL,
+        setVec3FromTuple(tmpPoseV1, legs.shinL),
+        1,
+        setVec3FromTuple(tmpPoseV2, legs.normL),
+      )
+      this.aimBoneArena(
+        b.thighR,
+        setVec3FromTuple(tmpPoseV1, legs.thighR),
+        1,
+        setVec3FromTuple(tmpPoseV2, legs.normR),
+      )
+      this.aimBoneArena(
+        b.shinR,
+        setVec3FromTuple(tmpPoseV1, legs.shinR),
+        1,
+        setVec3FromTuple(tmpPoseV2, legs.normR),
+      )
+      // 地面单腿支撑踢腿/角力/变身时依然校准支腿脚底贴地
+      if (this.combatVaultY <= 0.05 && this.action !== 'backflip-land') {
+        this.alignStandingFeetAndGround(0)
       }
-    } else if (this.action === 'backflip-land' && progress < 0.62) {
-      // 真实空中团身抱膝翻腾！
-      const tuck = Math.sin((progress / 0.62) * Math.PI)
-      const normL = new THREE.Vector3(-0.12, 0.4, -0.9)
-      const normR = new THREE.Vector3(0.12, 0.4, -0.9)
-      this.aimBoneArena(b.thighL, new THREE.Vector3(-0.16, 0.35 * tuck - 0.5, -0.92), 1, normL)
-      this.aimBoneArena(b.shinL, new THREE.Vector3(-0.12, -0.45, 0.88), 1, normL)
-      this.aimBoneArena(b.thighR, new THREE.Vector3(0.16, 0.35 * tuck - 0.5, -0.92), 1, normR)
-      this.aimBoneArena(b.shinR, new THREE.Vector3(0.12, -0.45, 0.88), 1, normR)
-    } else if (this.action === 'backflip-land') {
-      const kneeDepth = (1 - (progress - 0.62) / 0.38) * 0.72
-      this.applyAthleticStanceLegs(kneeDepth, 0, 0)
-      this.alignStandingFeetAndGround(0)
-    } else if (this.action === 'grapple') {
-      const normL = new THREE.Vector3(-0.12, 0, -1)
-      const normR = new THREE.Vector3(0.14, 0, -1)
-      this.aimBoneArena(b.thighL, new THREE.Vector3(-0.18, -0.64, -0.74), 1, normL)
-      this.aimBoneArena(b.shinL, new THREE.Vector3(-0.14, -0.96, 0.18), 1, normL)
-      this.aimBoneArena(b.thighR, new THREE.Vector3(0.2, -0.78, 0.58), 1, normR)
-      this.aimBoneArena(b.shinR, new THREE.Vector3(0.16, -0.64, 0.75), 1, normR)
-      this.alignStandingFeetAndGround(0)
-    } else if (this.action === 'crouch-dodge') {
-      this.applyAthleticStanceLegs(0.74 * snapArc, 0, 0)
-      this.alignStandingFeetAndGround(0)
-    } else if (this.action === 'transform') {
-      const frontNormL = new THREE.Vector3(0.12, 0, 1)
-      const frontNormR = new THREE.Vector3(-0.14, 0, 1)
-      this.aimBoneArena(b.thighL, new THREE.Vector3(0.12, -0.97, 0.14), 1, frontNormL)
-      this.aimBoneArena(b.shinL, new THREE.Vector3(0.1, -0.98, -0.1), 1, frontNormL)
-      this.aimBoneArena(b.thighR, new THREE.Vector3(-0.14, -0.97, 0.08), 1, frontNormR)
-      this.aimBoneArena(b.shinR, new THREE.Vector3(-0.12, -0.98, -0.12), 1, frontNormR)
-      this.alignStandingFeetAndGround(0)
-    } else if (this.action === 'dodge-left' || this.action === 'dodge-right') {
-      this.applyAthleticStanceLegs(0.36 * snapArc, 0.22 * snapArc, 0.85)
+    } else if (pose.legMode === 'relaxed') {
+      this.applyRelaxedStandingLegs(pose.crouchFlex, strideAmp)
       this.alignStandingFeetAndGround(this.combatVaultY)
     } else {
-      const strikeFlex =
-        this.action.startsWith('combo-') ||
-        this.action.startsWith('punch-') ||
-        this.action.startsWith('hook-') ||
-        this.action.startsWith('uppercut-') ||
-        this.action.startsWith('chop-')
-          ? 0.24 * strikePos + 0.08
-          : 0.08 + breath * 0.02
-      this.applyAthleticStanceLegs(strikeFlex, this.combatVaultY > 0.4 ? 0.22 : 0, strideAmp)
+      this.applyAthleticStanceLegs(pose.crouchFlex, pose.jumpTuck, strideAmp)
       this.alignStandingFeetAndGround(this.combatVaultY)
     }
 
-    // 2. 骨盆 + 多节脊柱分级扭转（真实动力链核心） + 头部视线死锁目标
-    if (b.hip && Math.abs(hipYaw) > 1e-4) {
-      this.applyArenaEulerDelta(b.hip, hipYaw, 0, 0)
+    // 3. 骨盆 + 多节脊柱分级扭转 + 头部锁视目标
+    if (b.hip && Math.abs(pose.hipYaw) > 1e-4) {
+      this.applyArenaEulerDelta(b.hip, pose.hipYaw, 0, 0)
     }
-    this.driveSpineChain(spineYaw, spinePitch, spineRoll)
-    if (lockHead) {
-      this.driveHeadLookLock(hipYaw + spineYaw, spinePitch, spineRoll, 0.85)
+    this.driveSpineChain(pose.spineYaw, pose.spinePitch, pose.spineRoll)
+    if (pose.lockHead) {
+      this.driveHeadLookLock(pose.hipYaw + pose.spineYaw, pose.spinePitch, pose.spineRoll, 0.85)
     }
     this.root.updateMatrixWorld(true)
 
-    // 3. 上肢全链条驱动（全部经由 driveArenaArmChain，保证锁骨联动 + 大臂肘背法线防拧）
-    const guardPalmL = new THREE.Vector3(0.7, -0.55, 0.45)
-    const guardPalmR = new THREE.Vector3(-0.7, -0.55, 0.45)
-    const punchPalmDown = new THREE.Vector3(0, -1, 0.15)
-
-    if (this.action === 'transform') {
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(-0.16, 0.96, 0.22),
-        new THREE.Vector3(-0.06, 0.99, 0.12),
-        new THREE.Vector3(0.9, 0, -0.35),
-        0.95,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(0.46, -0.62, 0.56),
-        new THREE.Vector3(-0.18, 0.18, 0.94),
-        new THREE.Vector3(-0.7, -0.55, -0.45),
-        0.9,
-      )
-    } else if (this.action === 'beam-spread') {
-      const pulse = Math.sin(elapsedTime * 16) * 0.05
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.96, 0.14 + pulse, -0.2),
-        new THREE.Vector3(-0.98, 0.18 + pulse, -0.14),
-        new THREE.Vector3(0, 0.35, -0.92),
-        0,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.96, 0.14 + pulse, -0.2),
-        new THREE.Vector3(0.98, 0.18 + pulse, -0.14),
-        new THREE.Vector3(0, 0.35, -0.92),
-        0,
-      )
-    } else if (this.action === 'beam' || this.beamChargeVisual > 0.08) {
-      const isLeftMain = this.beamArmSide === 'left'
-      const sx = isLeftMain ? -1 : 1
-      this.driveArenaArmChain(
-        isLeftMain ? 'L' : 'R',
-        new THREE.Vector3(sx * 0.24, -0.18, -0.95),
-        new THREE.Vector3(-sx * 0.04, 0.99, -0.1),
-        new THREE.Vector3(-sx * 0.95, 0, 0.3),
-        0,
-      )
-      this.driveArenaArmChain(
-        isLeftMain ? 'R' : 'L',
-        new THREE.Vector3(-sx * 0.34, -0.26, -0.9),
-        new THREE.Vector3(sx * 0.96, 0.05, -0.24),
-        new THREE.Vector3(0, 0.15, 0.98),
-        0,
-      )
-    } else if (this.action === 'grapple') {
-      const push = Math.sin(elapsedTime * 28) * 0.06
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.26, 0.18 + push, -0.94),
-        new THREE.Vector3(-0.1, 0.06, -0.99),
-        guardPalmL,
-        0.3,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.26, 0.18 - push, -0.94),
-        new THREE.Vector3(0.1, 0.06, -0.99),
-        guardPalmR,
-        0.3,
-      )
-    } else if (this.action === 'grapple-throw') {
-      const p = strikePos
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.42 + p * 0.5, 0.65 * p + 0.1, -0.82),
-        new THREE.Vector3(-0.2 + p * 0.55, 0.8 * p, -0.78),
-        guardPalmL,
-        0.85,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.42 + p * 0.3, 0.72 * p + 0.1, -0.75),
-        new THREE.Vector3(0.28 + p * 0.4, 0.85 * p, -0.72),
-        guardPalmR,
-        0.85,
-      )
-    } else if (this.action === 'guard-parry') {
-      // 完美弹反：双臂由胸前交叉猛烈向外震开，震飞敌招！
-      const p = strikePos
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(THREE.MathUtils.lerp(-0.25, -0.88, p), THREE.MathUtils.lerp(-0.1, 0.25, p), THREE.MathUtils.lerp(-0.95, -0.45, p)),
-        new THREE.Vector3(THREE.MathUtils.lerp(0.55, -0.75, p), THREE.MathUtils.lerp(0.78, 0.52, p), -0.45),
-        new THREE.Vector3(0.2, -0.2, -0.95),
-        0.1,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(THREE.MathUtils.lerp(0.25, 0.88, p), THREE.MathUtils.lerp(-0.1, 0.25, p), THREE.MathUtils.lerp(-0.95, -0.45, p)),
-        new THREE.Vector3(THREE.MathUtils.lerp(-0.55, 0.75, p), THREE.MathUtils.lerp(0.78, 0.52, p), -0.45),
-        new THREE.Vector3(-0.2, -0.2, -0.95),
-        0.1,
-      )
-    } else if (this.action === 'cinematic-taunt') {
-      const wipe = Math.sin(progress * Math.PI)
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.38, 0.24 * wipe - 0.1, -0.88),
-        new THREE.Vector3(-0.62 * wipe, 0.72, -0.42),
-        new THREE.Vector3(0, 0.2, 0.95),
-        0.3,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.46, -0.45, -0.74),
-        new THREE.Vector3(0.26, 0.38, -0.88),
-        guardPalmL,
-        0.9,
-      )
-    } else if (this.isGuarding) {
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.26, -0.1, -0.95),
-        new THREE.Vector3(0.56, 0.8, -0.2),
-        new THREE.Vector3(0.3, -0.1, 0.95),
-        0.25,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.26, -0.1, -0.95),
-        new THREE.Vector3(-0.56, 0.8, -0.2),
-        new THREE.Vector3(-0.3, -0.1, 0.95),
-        0.25,
-      )
-    } else if (
-      this.action === 'combo-1' ||
-      this.action === 'punch-right' ||
-      this.action === 'punch-heavy'
-    ) {
-      const p = strikePos
-      const lift = this.action === 'punch-heavy' ? 0.3 : 0.16
-      // 蓄力段右臂微收肩，爆发段直线轰出，左臂收颌护胸
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.22 * (1 - p), lift * p - 0.14 * (1 - p), THREE.MathUtils.lerp(-0.42, -0.99, Math.max(0, strikeExtend * 0.5 + 0.5))),
-        new THREE.Vector3(-0.08 * p, lift * p + 0.06, -0.99),
-        punchPalmDown,
-        1,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.58, -0.44, -0.45),
-        new THREE.Vector3(0.36, 0.44, -0.8),
-        guardPalmL,
-        1,
-      )
-    } else if (this.action === 'punch-left') {
-      const p = strikePos
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.22 * (1 - p), 0.16 * p - 0.14 * (1 - p), THREE.MathUtils.lerp(-0.42, -0.99, Math.max(0, strikeExtend * 0.5 + 0.5))),
-        new THREE.Vector3(0.08 * p, 0.16 * p + 0.06, -0.99),
-        punchPalmDown,
-        1,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.58, -0.44, -0.45),
-        new THREE.Vector3(-0.36, 0.44, -0.8),
-        guardPalmR,
-        1,
-      )
-    } else if (this.action === 'hook-left' || this.action === 'combo-2') {
-      const sweepX = THREE.MathUtils.lerp(-0.92, 0.38, strikeSnap)
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(sweepX * 0.68, 0.14 * strikePos, -0.82),
-        new THREE.Vector3(sweepX + 0.36, 0.18 * strikePos, -0.86),
-        punchPalmDown,
-        1,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.6, -0.46, -0.36),
-        new THREE.Vector3(-0.32, 0.38, -0.82),
-        guardPalmR,
-        1,
-      )
-    } else if (this.action === 'hook-right') {
-      const sweepX = THREE.MathUtils.lerp(0.92, -0.38, strikeSnap)
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(sweepX * 0.68, 0.14 * strikePos, -0.82),
-        new THREE.Vector3(sweepX - 0.36, 0.18 * strikePos, -0.86),
-        punchPalmDown,
-        1,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.6, -0.46, -0.36),
-        new THREE.Vector3(0.32, 0.38, -0.82),
-        guardPalmL,
-        1,
-      )
-    } else if (this.action === 'uppercut-right' || this.action === 'combo-3') {
-      const p = strikeSnap
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.24, THREE.MathUtils.lerp(-0.68, 0.56, p), -0.78),
-        new THREE.Vector3(-0.18, THREE.MathUtils.lerp(-0.22, 0.9, p), -0.7),
-        new THREE.Vector3(-0.4, 0.2, 0.88),
-        1,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.6, -0.5, -0.38),
-        new THREE.Vector3(0.34, 0.32, -0.84),
-        guardPalmL,
-        1,
-      )
-    } else if (this.action === 'uppercut-left') {
-      const p = strikeSnap
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.24, THREE.MathUtils.lerp(-0.68, 0.56, p), -0.78),
-        new THREE.Vector3(0.18, THREE.MathUtils.lerp(-0.22, 0.9, p), -0.7),
-        new THREE.Vector3(0.4, 0.2, 0.88),
-        1,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.6, -0.5, -0.38),
-        new THREE.Vector3(-0.34, 0.32, -0.84),
-        guardPalmR,
-        1,
-      )
-    } else if (this.action === 'chop-left' || this.action === 'combo-4') {
-      const p = strikeSnap
-      const chopY = THREE.MathUtils.lerp(0.88, -0.36, p)
-      const chopX = THREE.MathUtils.lerp(-0.56, 0.42, p)
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(chopX * 0.7, chopY, -0.82),
-        new THREE.Vector3(chopX, chopY - 0.12, -0.9),
-        new THREE.Vector3(0.85, -0.35, 0.2),
-        0,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.58, -0.45, -0.45),
-        new THREE.Vector3(-0.26, 0.34, -0.86),
-        guardPalmR,
-        0.95,
-      )
-    } else if (this.action === 'chop-right') {
-      const p = strikeSnap
-      const chopY = THREE.MathUtils.lerp(0.88, -0.36, p)
-      const chopX = THREE.MathUtils.lerp(0.56, -0.42, p)
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(chopX * 0.7, chopY, -0.82),
-        new THREE.Vector3(chopX, chopY - 0.12, -0.9),
-        new THREE.Vector3(-0.85, -0.35, 0.2),
-        0,
-      )
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.58, -0.45, -0.45),
-        new THREE.Vector3(0.26, 0.34, -0.86),
-        guardPalmL,
-        0.95,
-      )
-    } else if (this.action === 'palm-left' || this.action === 'palm-right') {
-      const isLeft = this.action === 'palm-left'
-      const p = strikePos
-      if (isLeft) {
-        this.driveArenaArmChain(
-          'L',
-          new THREE.Vector3(-0.16, 0.14 * p, -0.97),
-          new THREE.Vector3(0.06, 0.18 * p, -0.99),
-          new THREE.Vector3(0.2, -0.85, -0.4),
-          0,
-        )
-        this.driveArenaArmChain(
-          'R',
-          new THREE.Vector3(0.54, -0.44, -0.58),
-          new THREE.Vector3(-0.24, 0.32, -0.88),
-          guardPalmR,
-          0.85,
-        )
-      } else {
-        this.driveArenaArmChain(
-          'R',
-          new THREE.Vector3(0.16, 0.14 * p, -0.97),
-          new THREE.Vector3(-0.06, 0.18 * p, -0.99),
-          new THREE.Vector3(-0.2, -0.85, -0.4),
-          0,
-        )
-        this.driveArenaArmChain(
-          'L',
-          new THREE.Vector3(-0.54, -0.44, -0.58),
-          new THREE.Vector3(0.24, 0.32, -0.88),
-          guardPalmL,
-          0.85,
-        )
-      }
-    } else if (this.action === 'dodge-left' || this.action === 'dodge-right') {
-      const dir = this.action === 'dodge-left' ? -1 : 1
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.6 - dir * 0.18, -0.2, -0.68),
-        new THREE.Vector3(0.24, 0.48, -0.82),
-        guardPalmL,
-        0.85,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.6 - dir * 0.18, -0.2, -0.68),
-        new THREE.Vector3(-0.24, 0.48, -0.82),
-        guardPalmR,
-        0.85,
-      )
-    } else if (this.action === 'crouch-dodge') {
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.52, -0.22, -0.82),
-        new THREE.Vector3(0.32, 0.56, -0.76),
-        guardPalmL,
-        0.85,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.52, -0.22, -0.82),
-        new THREE.Vector3(-0.32, 0.56, -0.76),
-        guardPalmR,
-        0.85,
-      )
-    } else if (this.action === 'backflip-land' && progress < 0.62) {
-      // 空中团身双臂收护胸侧
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.42, -0.1, -0.88),
-        new THREE.Vector3(0.24, 0.64, -0.72),
-        guardPalmL,
-        0.92,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(0.42, -0.1, -0.88),
-        new THREE.Vector3(-0.24, 0.64, -0.72),
-        guardPalmR,
-        0.92,
-      )
-    } else if (this.action === 'disc' || this.discChargeVisual > 0.08) {
-      const isLeft = this.discChargeSide === 'left'
-      const activeSide: 'L' | 'R' = isLeft ? 'L' : 'R'
-      const idleSide: 'L' | 'R' = isLeft ? 'R' : 'L'
-      const sx = isLeft ? -1 : 1
-      if (this.action === 'disc') {
-        const swingY = THREE.MathUtils.lerp(0.86, -0.26, strikeSnap)
-        this.driveArenaArmChain(
-          activeSide,
-          new THREE.Vector3(sx * 0.28, swingY, -0.92),
-          new THREE.Vector3(sx * 0.12, swingY - 0.1, -0.98),
-          new THREE.Vector3(-sx * 0.9, -0.3, 0.2),
-          0,
-        )
-      } else {
-        this.driveArenaArmChain(
-          activeSide,
-          new THREE.Vector3(sx * 0.35, 0.92, -0.18),
-          new THREE.Vector3(sx * 0.12, 0.98, -0.15),
-          new THREE.Vector3(-sx * 0.95, 0, 0.25),
-          0,
-        )
-      }
-      this.driveArenaArmChain(
-        idleSide,
-        new THREE.Vector3(-sx * 0.46, -0.52, -0.62),
-        new THREE.Vector3(sx * 0.25, 0.3, -0.92),
-        isLeft ? guardPalmR : guardPalmL,
-        0.92,
-      )
-    } else if (this.action === 'pose-intro') {
-      const p = snapArc
-      if (this.profile.id === 'zero') {
-        // 赛罗开场招牌擦鼻挑衅
-        this.driveArenaArmChain(
-          'R',
-          new THREE.Vector3(0.36, 0.26 * p - 0.15, -0.86),
-          new THREE.Vector3(-0.56 * p, 0.72, -0.45),
-          new THREE.Vector3(0, 0.2, 0.95),
-          0.25,
-        )
-      } else {
-        this.driveArenaArmChain(
-          'R',
-          new THREE.Vector3(0.32, 0.48 * p - 0.3 * (1 - p), -0.82),
-          new THREE.Vector3(-0.18, 0.85 * p + 0.24 * (1 - p), -0.55),
-          guardPalmR,
-          0.95,
-        )
-      }
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-0.5, -0.28, -0.75),
-        new THREE.Vector3(0.26, 0.52, -0.8),
-        guardPalmL,
-        this.profile.id === 'tiga' ? 0.15 : 0.88,
-      )
-    } else if (
-      this.action === 'hit' ||
-      this.action === 'hit-left' ||
-      this.action === 'hit-right' ||
-      this.action === 'hit-heavy'
-    ) {
-      const spread = this.action === 'hit-heavy' ? 0.86 : 0.72
-      this.driveArenaArmChain(
-        'L',
-        new THREE.Vector3(-spread, -0.18, -0.42),
-        new THREE.Vector3(-0.45, 0.46, -0.66),
-        guardPalmL,
-        0.45,
-      )
-      this.driveArenaArmChain(
-        'R',
-        new THREE.Vector3(spread, -0.18, -0.42),
-        new THREE.Vector3(0.45, 0.46, -0.66),
-        guardPalmR,
-        0.45,
-      )
-    } else {
-      this.applyHeroIdleArms(breath)
-    }
-
-    // 体感实时出拳融合：发力手执行完整特摄拳路，非发力手保持 68% 实时动捕跟随，左右疾风连拳绝不抽搐打架！
-    if (blendOffhandLive && this.livePose) {
-      const s = this.sideSign
-      const isRightStrike =
-        this.action === 'punch-right' ||
-        this.action === 'hook-right' ||
-        this.action === 'uppercut-right' ||
-        this.action === 'chop-right' ||
-        this.action === 'palm-right' ||
-        this.action === 'punch-heavy'
-      const isLeftStrike =
-        this.action === 'punch-left' ||
-        this.action === 'hook-left' ||
-        this.action === 'uppercut-left' ||
-        this.action === 'chop-left' ||
-        this.action === 'palm-left'
-      if (isRightStrike && this.livePose.upperArmL) {
-        const elbowBackL = this.computeElbowBackNormalArena(
-          tmpV6.set(this.smUpperL.x * s, this.smUpperL.y, this.smUpperL.z * s),
-          tmpV7.set(this.smLowerL.x * s, this.smLowerL.y, this.smLowerL.z * s),
-          'L',
-          tmpElbowOut,
-        )
-        this.aimBoneWorld(b.upperArmL, this.smUpperL, 0.72, tmpV6.set(elbowBackL.x * s, elbowBackL.y, elbowBackL.z * s))
-        if (this.livePose.lowerArmL) {
-          this.aimBoneWorld(b.lowerArmL, this.smLowerL, 0.72, this.smPalmL)
-        }
-      } else if (isLeftStrike && this.livePose.upperArmR) {
-        const elbowBackR = this.computeElbowBackNormalArena(
-          tmpV6.set(this.smUpperR.x * s, this.smUpperR.y, this.smUpperR.z * s),
-          tmpV7.set(this.smLowerR.x * s, this.smLowerR.y, this.smLowerR.z * s),
-          'R',
-          tmpElbowOut,
-        )
-        this.aimBoneWorld(b.upperArmR, this.smUpperR, 0.72, tmpV6.set(elbowBackR.x * s, elbowBackR.y, elbowBackR.z * s))
-        if (this.livePose.lowerArmR) {
-          this.aimBoneWorld(b.lowerArmR, this.smLowerR, 0.72, this.smPalmR)
-        }
-      }
-    }
+    // 4. 左右上肢解剖动力链（锁骨联动 + 肘背极向量防拧 + 掌心旋正 + 五指握拳/手刀）
+    this.driveArenaArmChain(
+      'L',
+      setVec3FromTuple(tmpPoseV1, pose.armL.upper),
+      setVec3FromTuple(tmpPoseV2, pose.armL.lower),
+      setVec3FromTuple(tmpPoseV3, pose.armL.palm),
+      pose.armL.curl,
+      pose.armL.splay,
+    )
+    this.driveArenaArmChain(
+      'R',
+      setVec3FromTuple(tmpPoseV1, pose.armR.upper),
+      setVec3FromTuple(tmpPoseV2, pose.armR.lower),
+      setVec3FromTuple(tmpPoseV3, pose.armR.palm),
+      pose.armR.curl,
+      pose.armR.splay,
+    )
 
     this.root.updateMatrixWorld(true)
   }
