@@ -37,6 +37,7 @@
 .console-shell .tac-btn, .console-shell :deep(.music-toggle), .step-crumb {
   clip-path: none;
   border: none;
+  box-shadow: none;
   background: transparent;
   color: var(--ink);
   font-size: 12px;

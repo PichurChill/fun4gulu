@@ -166,29 +166,29 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  color: #e2f1ff;
-  background: rgba(11, 22, 38, 0.88);
-  border: 1px solid rgba(56, 232, 255, 0.42);
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  padding: 6px 11px;
+  color: #27241e;
+  background: #f4e3ba;
+  border: 1.5px solid #27241e;
+  box-shadow: 2px 2px 0 #282119;
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.03em;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  transition: color 0.14s, background 0.14s, border-color 0.14s;
 }
 
 .music-toggle:hover,
 .music-toggle.active {
-  border-color: #38e8ff;
-  background: rgba(20, 42, 68, 0.95);
-  color: #7dd3fc;
+  border-color: #a32718;
+  background: #fff1cd;
+  color: #a32718;
 }
 
 .note-svg {
   width: 14px;
   height: 14px;
-  color: #facc15;
+  color: #a32718;
   flex-shrink: 0;
 }
 
@@ -202,13 +202,14 @@ onBeforeUnmount(() => {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 190px;
+  min-width: 196px;
   display: grid;
   gap: 6px;
   padding: 8px;
-  background: rgba(9, 18, 32, 0.96);
-  border: 1px solid rgba(56, 232, 255, 0.55);
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+  background: #f4e3ba;
+  color: #27241e;
+  border: 1.5px solid #27241e;
+  box-shadow: 3px 4px 0 #282119;
   z-index: 80;
 }
 
@@ -223,13 +224,23 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: #e7f6ff;
-  background: #132338;
+  color: #27241e;
+  background: #fff2cf;
   padding: 6px 10px;
-  border: 1px solid rgba(125, 211, 252, 0.45);
+  border: 1px solid #27241e;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
+}
+
+.unlock-btn {
+  background: #a32718;
+  border: 2px double #f4e3ba;
+  color: #f4e3ba;
+}
+
+.unlock-btn:hover {
+  background: #772014;
 }
 
 iframe {

@@ -609,9 +609,9 @@ export function drawTacticalSkeleton(
   const distHint = meta?.distanceHint ?? 'ok'
 
   ctx.save()
-  // 中轴虚线或双人分割线
-  ctx.strokeStyle = splitDivider ? 'rgba(250, 204, 21, 0.52)' : 'rgba(56, 232, 255, 0.24)'
-  ctx.lineWidth = splitDivider ? 1.5 : 1
+  // 中轴虚线或双人分割线（昭和胶片取景器暖纸标线）
+  ctx.strokeStyle = splitDivider ? 'rgba(244, 227, 186, 0.72)' : 'rgba(244, 227, 186, 0.38)'
+  ctx.lineWidth = splitDivider ? 1.6 : 1
   ctx.setLineDash([4, 4])
   ctx.beginPath()
   ctx.moveTo(width * 0.5, 0)
@@ -619,14 +619,14 @@ export function drawTacticalSkeleton(
   ctx.stroke()
   ctx.setLineDash([])
 
-  // 单人模式绘制四角站位校准框（距离偏近/偏远/偏离时切琥珀警示色）
+  // 单人模式绘制四角站位校准框（距离偏近/偏远/偏离时切朱红警示色）
   if (!splitDivider) {
     const frameColor =
       distHint === 'ok'
-        ? 'rgba(56, 232, 255, 0.36)'
+        ? 'rgba(244, 227, 186, 0.58)'
         : distHint === 'off-center'
-          ? 'rgba(250, 204, 21, 0.72)'
-          : 'rgba(251, 146, 60, 0.78)'
+          ? 'rgba(232, 176, 69, 0.84)'
+          : 'rgba(217, 75, 48, 0.88)'
     const padX = width * 0.14
     const padY = height * 0.08
     const corner = Math.min(width, height) * 0.08
@@ -650,9 +650,10 @@ export function drawTacticalSkeleton(
 
   if (!showSkeleton) return
 
+  // 与选角阵营一致：P1 朱红暖纸 / P2 青蓝暖纸，在视频画面上保持高辨识度
   const palette = [
-    { bone: '#38e8ff', joint: '#e0f7ff', strike: '#facc15' },
-    { bone: '#fb923c', joint: '#ffedd5', strike: '#38e8ff' },
+    { bone: '#e85d44', joint: '#fff2cf', strike: '#f0b949' },
+    { bone: '#5ca9b8', joint: '#f4e3ba', strike: '#f0b949' },
   ]
 
   ctx.save()
@@ -673,12 +674,12 @@ export function drawTacticalSkeleton(
         cue === 'disc')
     const armHighlightColor =
       cue === 'guard'
-        ? '#38bdf8'
+        ? '#5ca9b8'
         : cue === 'beam' || cue === 'spread'
-          ? '#fde047'
+          ? '#f0b949'
           : cue === 'transform'
-            ? '#f472b6'
-            : '#67e8f9'
+            ? '#e85d44'
+            : '#f4e3ba'
 
     ctx.lineCap = 'round'
     for (const [aIdx, bIdx] of TACTICAL_LINKS) {
@@ -698,11 +699,11 @@ export function drawTacticalSkeleton(
 
       const isActiveSeg = isPunchSeg || isKickSeg || (highlightArms && isArmSeg)
       const segColor = isPunchSeg || isKickSeg
-        ? '#fde047'
+        ? '#f0b949'
         : highlightArms && isArmSeg
           ? armHighlightColor
           : isPrimary && (cue === 'crouch' || cue === 'jump')
-            ? '#4ade80'
+            ? '#7bb369'
             : theme.bone
 
       // 零 shadowBlur 双层轻量描边：模拟荧光辉光同时避免 Canvas2D 软光栅高斯模糊卡顿
