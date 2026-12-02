@@ -1154,7 +1154,7 @@ onUnmounted(() => {
 <template>
   <div class="ultra-cockpit" :style="{ '--hero-accent': activeHeroHex }">
     <!-- 3D 实景特摄战场全屏画布 + 轻质特摄暗角层 -->
-    <div ref="stageRef" class="stage-canvas-wrap" :class="{ 'programme-stage': hud.phase === 'menu' }" />
+    <div ref="stageRef" class="stage-canvas-wrap" />
     <div class="cinema-vignette" aria-hidden="true" />
 
     <!-- 拍照闪光幕 -->
