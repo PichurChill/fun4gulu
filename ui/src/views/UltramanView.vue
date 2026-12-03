@@ -1184,7 +1184,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="ultra-cockpit" :style="{ '--hero-accent': activeHeroHex }">
+  <div
+    class="ultra-cockpit"
+    :class="{ 'battle-layout': isPlaying && !isMocapTest }"
+    :style="{ '--hero-accent': activeHeroHex }"
+  >
     <!-- 3D 实景特摄战场全屏画布 + 轻质特摄暗角层 -->
     <div ref="stageRef" class="stage-canvas-wrap" />
     <div class="cinema-vignette" aria-hidden="true" />
@@ -1253,7 +1257,7 @@ onUnmounted(() => {
       <div
         class="radar-viewport"
         :class="{ collapsed: isPlaying && radarMinimized }"
-        :style="isPlaying && !radarMinimized ? { aspectRatio: String(camAspect) } : undefined"
+        :style="isPlaying && !radarMinimized ? { '--radar-aspect': camAspect } : undefined"
       >
         <video ref="videoRef" autoplay playsinline muted class="radar-video" />
         <canvas ref="poseCanvasRef" width="320" height="240" class="radar-skeleton" />
@@ -2024,13 +2028,31 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 画面右侧超大发光动态连击数（复刻视频 2 电视右侧标志性“13 连击”视觉！） -->
-      <div v-if="hud.combo >= 2" :key="hud.combo" class="stage-combo-burst">
-        <span class="stage-combo-num">{{ hud.combo }}</span>
-        <span class="stage-combo-label">{{ t('message.ultramanView.combo') }}</span>
+      <div class="hud-notices">
+        <div v-if="!hasCenterActionHud && hud.warningTextKey" class="hazard-banner">
+          <div class="hazard-text">{{ warningMessage }}</div>
+          <div class="hazard-progress-bg">
+            <div
+              class="hazard-progress-fg"
+              :style="{ width: Math.round(hud.warningUrgency * 100) + '%' }"
+            />
+          </div>
+        </div>
+        <div
+          v-if="hud.activeSkillBannerKey && !hasCenterActionHud"
+          :key="hud.activeSkillBannerKey"
+          class="cutin-banner"
+          :class="{ shifted: !!hud.warningTextKey }"
+        >
+          {{ t(`message.ultramanView.banners.${hud.activeSkillBannerKey}`) }}
+        </div>
+        <div v-if="hud.combo >= 2" :key="hud.combo" class="stage-combo-burst">
+          <span class="stage-combo-num">{{ hud.combo }}</span>
+          <span class="stage-combo-label">{{ t('message.ultramanView.combo') }}</span>
+        </div>
       </div>
 
-      <!-- 中部弹性悬停舱：让对波 / 角力 / 终结光线引导条始终居于顶部与底部栏之间，任意宽高比 100% 物理零重叠 -->
+      <!-- 对波、角力与终结光线引导条 -->
       <div class="hud-mid-dock">
         <!-- 宿命双光线对波拔河仪 -->
         <div
@@ -2157,26 +2179,6 @@ onUnmounted(() => {
           <span>{{ t('message.ultramanView.finisherReadyBtn') }}</span>
         </button>
       </div>
-      <div v-if="!hasCenterActionHud && hud.warningTextKey" class="hazard-banner">
-        <div class="hazard-text">{{ warningMessage }}</div>
-        <div class="hazard-progress-bg">
-          <div
-            class="hazard-progress-fg"
-            :style="{ width: Math.round(hud.warningUrgency * 100) + '%' }"
-          />
-        </div>
-      </div>
-
-      <!-- 特摄大字招式播报（角力/终结技专属条激活时自动避让，避免同屏重复文案遮挡特写） -->
-      <div
-        v-if="hud.activeSkillBannerKey && !hasCenterActionHud"
-        :key="hud.activeSkillBannerKey"
-        class="cutin-banner"
-        :class="{ shifted: !!hud.warningTextKey }"
-      >
-        {{ t(`message.ultramanView.banners.${hud.activeSkillBannerKey}`) }}
-      </div>
-
       <!-- 底部区域：左下紧凑计时器装甲仪 + 右下动态动作教学引导卡（/键盘操控台） -->
       <div class="hud-bottom">
         <div class="hero-cockpit-panel">

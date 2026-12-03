@@ -512,7 +512,7 @@
 .radar-viewport {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: var(--radar-aspect, 4 / 3);
   overflow: hidden;
   background: #1e1913;
   transition: height 0.2s ease, opacity 0.2s ease;
@@ -858,6 +858,10 @@
   grid-template-columns: minmax(150px, 1fr) minmax(280px, 520px) minmax(150px, 1fr);
   align-items: start;
   gap: 12px;
+}
+
+.hud-notices {
+  display: contents;
 }
 
 .hud-top-left,
@@ -2457,6 +2461,216 @@
     padding: 9px 14px;
     font-size: 13px;
     width: auto;
+  }
+}
+
+/* ================= 手机竖屏实战 ================= */
+@media (max-width: 768px) and (orientation: portrait) {
+  .battle-layout {
+    --hud-left: max(8px, env(safe-area-inset-left));
+    --hud-right: max(8px, env(safe-area-inset-right));
+    display: grid;
+    grid-template-columns: [left] minmax(0, 1fr) [camera] auto [right];
+    grid-template-rows: [top] auto [notices] auto [stage] minmax(0, 1fr) [moves] auto [bottom] auto [end];
+    padding-block: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom));
+  }
+
+  .battle-layout > :is(.stage-canvas-wrap, .cinema-vignette, .floating-layer, .impact-screen-fx) {
+    grid-area: stage / left / moves / right;
+    position: relative;
+    inset: auto;
+    overflow: hidden;
+  }
+
+  .battle-layout .battle-hud {
+    grid-area: top / left / end / right;
+    position: relative;
+    display: grid;
+    grid-template: subgrid / subgrid;
+    padding: 0;
+  }
+
+  .battle-layout :is(.hud-top, .hud-notices, .hud-mid-dock, .hud-bottom) {
+    margin-inline: var(--hud-left) var(--hud-right);
+  }
+
+  .battle-layout .hud-top {
+    grid-area: top / left / notices / right;
+    position: relative;
+    z-index: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 6px;
+    padding-bottom: 6px;
+  }
+
+  .battle-layout .hud-top-left-row,
+  .battle-layout .hud-top-right {
+    gap: 4px;
+  }
+
+  .battle-layout .hud-top-left { display: contents; }
+  .battle-layout .hud-top-left-row { grid-area: left; }
+
+  .battle-layout :is(.live-move-telemetry, .practice-checklist) {
+    grid-column: 1 / -1;
+  }
+
+  .battle-layout .hud-top-right > .tac-btn,
+  .battle-layout .battle-menu-wrap > .tac-btn {
+    min-height: 44px;
+  }
+
+  .battle-layout .boss-slim-meta {
+    gap: 4px;
+  }
+
+  .battle-layout .boss-title {
+    font-size: 13px;
+    text-align: end;
+  }
+
+  .battle-layout .hud-notices {
+    grid-area: notices / left / stage / right;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .battle-layout .hud-notices:has(> div) {
+    padding-bottom: 6px;
+  }
+
+  .battle-layout .hud-notices > div {
+    position: static;
+    min-width: 0;
+    max-width: 100%;
+    transform: none;
+    animation: none;
+  }
+
+  .battle-layout :is(.hazard-banner, .cutin-banner) {
+    flex: 1 1 10em;
+    padding: 3px 6px;
+    font-size: 12px;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .battle-layout .hazard-text {
+    margin-bottom: 2px;
+  }
+
+  .battle-layout .stage-combo-burst {
+    gap: 3px;
+    margin-inline-start: auto;
+  }
+
+  .battle-layout .stage-combo-num { font-size: 22px; }
+  .battle-layout .stage-combo-label { font-size: 11px; }
+
+  .battle-layout .hud-mid-dock {
+    grid-area: moves / left / bottom / right;
+    padding-bottom: 0;
+  }
+
+  .battle-layout .hud-mid-dock > * {
+    margin-top: 6px;
+  }
+
+  .battle-layout .hud-bottom {
+    grid-area: bottom / left / end / right;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 6px;
+  }
+
+  .battle-layout .hud-bottom:has(.arcade-deck):has(.action-coach-card) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .battle-layout .hud-bottom:has(.arcade-deck) .bottom-right-cluster {
+    display: contents;
+  }
+
+  .battle-layout .hero-cockpit-panel,
+  .battle-layout .action-coach-card {
+    width: 100%;
+    gap: 6px;
+    padding: 4px 8px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .battle-layout .action-coach-card .coach-icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  .battle-layout .meter-head {
+    column-gap: 4px;
+    line-height: 1.2;
+  }
+
+  .battle-layout .meter-val {
+    white-space: nowrap;
+  }
+
+  .battle-layout .energy-status {
+    font-size: inherit;
+    text-align: end;
+  }
+
+  .battle-layout .arcade-deck {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  }
+
+  .battle-layout :is(.movement-pad, .strike-pad) {
+    width: auto;
+    max-width: none;
+  }
+
+  .battle-layout .arcade-deck .deck-btn {
+    min-height: 44px;
+    font-size: 12px;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+
+  .battle-layout:has(> .live-cam-frame:not(.hidden)) .hud-bottom {
+    grid-column-end: camera;
+    margin-right: 6px;
+  }
+
+  .battle-layout > .live-cam-frame:is(.battle-compact, .battle-expanded, .battle-minimized) {
+    grid-area: bottom / camera / end / right;
+    position: relative;
+    inset: auto;
+    align-self: end;
+    width: min(120px, 34vw);
+    margin: 6px var(--hud-right) 0 0;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .battle-layout > .live-cam-frame.battle-expanded {
+    width: min(158px, 37vw);
+  }
+
+  .battle-layout .radar-viewport:not(.collapsed) {
+    width: min(100%, calc(16dvh * var(--radar-aspect)));
+    margin-inline: auto;
+  }
+
+  .battle-layout .radar-header {
+    gap: 4px;
+    padding: 3px 4px;
+  }
+
+  .battle-layout .radar-zoom-btn {
+    width: 26px;
+    height: 28px;
   }
 }
 
