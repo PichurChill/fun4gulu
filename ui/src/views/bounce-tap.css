@@ -4,6 +4,10 @@
   inset: 0;
   z-index: 1010;
   isolation: isolate;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  padding: max(12px, 3dvh, env(safe-area-inset-top)) max(3vw, env(safe-area-inset-right))
+    max(12px, 4dvh, env(safe-area-inset-bottom)) max(3vw, env(safe-area-inset-left));
   overflow: hidden;
   color: var(--ink);
   background: #c5e5df var(--landscape) center / cover;
@@ -12,7 +16,7 @@
 }
 .garden button, .garden a { cursor: pointer; font: inherit; color: inherit }
 .sensor { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none }
-nav { position: absolute; inset: max(14px, 3vh) 3vw auto; display: flex; justify-content: space-between; align-items: center; z-index: 2 }
+nav { grid-row: 1; display: flex; justify-content: space-between; align-items: center; z-index: 2 }
 .tools, .cards { display: flex; align-items: center; gap: clamp(8px, 2vw, 28px) }
 .pill, .instruction {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -40,14 +44,14 @@ h1 span:last-child { color: #c67583; transform: rotate(7deg) }
 .patch small { font-size: clamp(12px, 1.05vw, 16px); font-weight: 800; letter-spacing: .13em }
 .dwell::after { content: ''; position: absolute; left: 0; bottom: 0; height: 7px; width: calc(100% * var(--hold)); background: #418a76 }
 .notice { position: absolute; z-index: 3; top: 8%; width: 100%; text-align: center; color: #823a21; background: #fff6da }
-.play-head { position: absolute; top: 15%; left: 7%; right: 7%; display: flex; align-items: center; justify-content: space-between }
+.play-head { grid-row: 2; margin: clamp(6px, 4dvh, 54px) 4% 0; display: flex; align-items: center; justify-content: space-between }
 .play-head h2,.finish h2 { font-size: clamp(27px,4.3vw,65px); text-shadow: 0 2px #fff7d7 }
 .cue { display: grid; justify-items: center; gap: 3px }
 .cue small { font-weight: 700; font-size: clamp(12px,1.3vw,18px) }
 .play-head em { font-style: normal; color: #a44936 }
 .play-head span { background: #fff8e3; padding: 6px 12px; border-radius: 20px; font-weight: 800 }
-.field { position: absolute; inset: 32% 4% 7%; display: grid; grid-template: repeat(2,1fr) / repeat(3,1fr); place-items: center }
-.target { background: var(--color); border-radius: 46% 51% 45% 48%; width: min(29vw,28vh,225px); aspect-ratio: 1; font: 900 clamp(36px,9vmin,104px)/1 "Chalkboard SE",ui-rounded,sans-serif !important }
+.field { grid-row: 3; container-type: size; margin: 1dvh 1%; display: grid; grid-template: repeat(2, 1fr) / repeat(3, minmax(0, 1fr)); grid-template-areas: "slot0 slot1 slot2" "slot3 slot4 slot5"; place-items: center }
+.target { background: var(--color); border-radius: 46% 51% 45% 48%; width: min(30cqw,46cqh,225px); aspect-ratio: 1; font: 900 clamp(36px,9vmin,104px)/1 "Chalkboard SE",ui-rounded,sans-serif !important }
 .target.aimed { outline: 5px solid #fff9dc; outline-offset: 3px }
 .wiggle { animation: shake .3s ease }
 @keyframes shake { 30% { transform: rotate(-8deg) } 70% { transform: rotate(8deg) } }
@@ -55,8 +59,10 @@ h1 span:last-child { color: #c67583; transform: rotate(7deg) }
 .sparkle { pointer-events: none; position: fixed; font-size: 60px; color: #ffec69; text-shadow: 0 2px #bf8330; animation: pop .55s ease-out forwards }
 @keyframes pop { from { transform: translate(-50%,-50%) scale(.4) } to { transform: translate(-50%,-140%) scale(1.3); opacity: 0 } }
 .finish strong { color: #e89c24; font-size: 64px }
-@media (max-height: 490px) { .menu { inset: 13% 0 9% } h1 { font-size: 44px } .patch { height: 118px; width: min(42vw, 205px) } .patch strong { font-size: 34px } .instruction { margin: 4px 0 10px; padding: 3px 12px } .play-head { top: 18% } }
+@media (max-height: 490px) { .menu { inset: 13% 0 9% } h1 { font-size: 44px } .patch { height: 118px; width: min(42vw, 205px) } .patch strong { font-size: 34px } .instruction { margin: 4px 0 10px; padding: 3px 12px } .play-head { margin-top: 6px } }
 @media (max-width: 480px) { nav { font-size: 12px } .menu { inset: 17% 0 26% } .cards { gap: 14px } }
 @media (orientation: portrait) {
   .garden { background-image: var(--portrait) }
+  .field { grid-template: repeat(3, 1fr) / repeat(2, minmax(0, 1fr)); grid-template-areas: "slot0 slot1" "slot2 slot3" "slot4 slot5" }
+  .target { width: min(45cqw,30cqh,225px) }
 }

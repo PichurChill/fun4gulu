@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createHandTracker } from '../games/ultraman/poseTracker'
 import { GardenMusic } from '../games/bounce-tap/music'
 import { label, limit, makeRound, type Mode } from '../games/bounce-tap/round'
@@ -184,12 +184,18 @@ async function openCamera() {
     frame = requestAnimationFrame(detect)
   } catch (err) { if (!disposed) failCamera(err) }
 }
-onBeforeUnmount(() => { disposed = true; releaseCamera(); music.stop(); clearTimeout(feedbackTimer) })
+function resetHandSpace() {
+  hands.value = []
+  clearHover()
+}
+const viewportObserver = new ResizeObserver(resetHandSpace)
+onMounted(() => viewportObserver.observe(garden.value!))
+onBeforeUnmount(() => { viewportObserver.disconnect(); disposed = true; releaseCamera(); music.stop(); clearTimeout(feedbackTimer) })
 </script>
 
 <template>
   <div ref="garden" class="garden" :style="{ ...themeImages, '--hold': fill }">
-    <video ref="camera" muted playsinline class="sensor"></video>
+    <video ref="camera" @resize="resetHandSpace" muted playsinline class="sensor"></video>
     <nav>
       <router-link class="pill" to="/" data-hand="exit" :class="{ dwell: holding === 'exit' }">‹ 游戏大厅</router-link>
       <div class="tools">
@@ -217,7 +223,7 @@ onBeforeUnmount(() => { disposed = true; releaseCamera(); music.stop(); clearTim
       </header>
       <div class="field">
         <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" class="target" :class="{ wiggle: wrong === t.value, aimed: hands.some(hand => hand.target === String(t.value)) }" :data-hand="t.value"
-          :style="{ gridColumn: t.cell % 3 + 1, gridRow: Math.floor(t.cell / 3) + 1, '--color': ['#ffb79c','#ffe18b','#b8dad3'][t.value % 3] }"
+          :style="{ gridArea: 'slot' + t.cell, '--color': ['#ffb79c','#ffe18b','#b8dad3'][t.value % 3] }"
           @click="hit(t.value, $event.currentTarget as HTMLElement)">{{ label(mode,t.value) }}</button>
       </div>
       <span v-if="sparkle" :key="sparkle.key" class="sparkle" :style="{ left: sparkle.x+'px', top: sparkle.y+'px' }">✦</span>
