@@ -1484,6 +1484,12 @@ export class HeroController {
     )
   }
 
+  /** 近战接触取拳峰。手部标定时已保存腕骨到中指根部的局部坐标。 */
+  public getKnucklePosition(side: 'left' | 'right'): THREE.Vector3 {
+    const hand = this.logical.get(side === 'left' ? 'handL' : 'handR')!
+    return hand.localToWorld(this.boneTips.get(hand)!.clone())
+  }
+
   public getFootOrigin(side: 'left' | 'right'): THREE.Vector3 {
     const suffix = side === 'left' ? 'L' : 'R'
     const p = this.getBoneWorldPosition(

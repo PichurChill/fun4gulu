@@ -1770,7 +1770,7 @@ export class UltramanGameEngine {
       isFinisher,
       isKick: false,
       action: mapped.action,
-      previousPoint: this.kaiju.root.worldToLocal(this.hero.getFistOrigin(side)),
+      previousPoint: this.kaiju.root.worldToLocal(this.hero.getKnucklePosition(side)),
       previousProgress: 0,
     }
     if (isFinisher) this.punchChain = 0
@@ -2919,7 +2919,7 @@ export class UltramanGameEngine {
 
     const side = limb === 'handL' || limb === 'footL' ? 'left' : 'right'
     const current = this.kaiju.root.worldToLocal(st.isKick
-      ? this.hero.getFootOrigin(side) : this.hero.getFistOrigin(side))
+      ? this.hero.getFootOrigin(side) : this.hero.getKnucklePosition(side))
     const [start, end] = this.hero.getStrikeWindow()
     const previous = st.previousProgress
     if (progress >= start && previous <= end && progress > previous) {
