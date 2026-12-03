@@ -16,22 +16,26 @@ export function frameHeroBeam(
   impact: Vector3,
   aspect: number,
   side: 1 | -1,
+  showBothArms = false,
 ): number {
   const portrait = MathUtils.clamp((1.2 - aspect) / 0.65, 0, 1)
   const x = side * CAMERA_SIDE_X
   const depth = impact.z - caster.z
-  const advance = Math.min(Math.abs(depth) * 0.43, MathUtils.lerp(5.2, 9.5, portrait))
+  const cameraAdvance = showBothArms
+    ? MathUtils.lerp(12.8, 14.4, portrait)
+    : MathUtils.lerp(5.2, 9.5, portrait)
+  const advance = Math.min(Math.abs(depth) * 0.43, cameraAdvance)
   position.set(x, 8.2 + caster.y * 0.4, caster.z + Math.sign(depth) * advance)
 
   const casterYaw = Math.atan2(caster.x - x, caster.z - position.z)
   const impactYaw = Math.atan2(impact.x - x, impact.z - position.z)
   const sweep = yawDelta(casterYaw, impactYaw)
   const distance = Math.hypot(x - caster.x, advance)
-  const halfHeight = MathUtils.lerp(10.1, 10.8, portrait)
+  const halfHeight = MathUtils.lerp(10.1, 10.8, portrait) + (showBothArms ? 1.5 : 0)
   const fov = MathUtils.clamp(MathUtils.radToDeg(2 * Math.atan(halfHeight / distance)), 47, 69)
   const horizontalHalfFov = Math.atan(Math.tan(MathUtils.degToRad(fov / 2)) * aspect)
-  const aimLimit = Math.min(horizontalHalfFov * 0.58, MathUtils.degToRad(25))
-  const aimYaw = casterYaw + MathUtils.clamp(sweep * 0.45, -aimLimit, aimLimit)
+  const aimLimit = Math.min(horizontalHalfFov * (showBothArms ? 0.2 : 0.58), MathUtils.degToRad(25))
+  const aimYaw = casterYaw + MathUtils.clamp(sweep * (showBothArms ? 0.18 : 0.45), -aimLimit, aimLimit)
   look.set(
     x + Math.sin(aimYaw) * distance,
     caster.y + 7.2,

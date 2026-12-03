@@ -127,6 +127,7 @@ export type HeroAction =
   | 'cinematic-taunt'
   | 'beam-spread'
   | 'beam'
+  | 'photon-edge'
   | 'hit'
   | 'hit-left'
   | 'hit-right'

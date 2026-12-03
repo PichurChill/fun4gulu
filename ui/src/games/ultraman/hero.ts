@@ -1041,6 +1041,10 @@ export class HeroController {
     return this.action
   }
 
+  public getActionTime(): number {
+    return this.actionTime
+  }
+
   public isRecoveringFromCameraStrike(): boolean {
     return this.cameraStrikeRecovery > 0
   }
@@ -1457,6 +1461,11 @@ export class HeroController {
   }
 
   public getBeamOriginSegment(): [THREE.Vector3, THREE.Vector3] {
+    if (this.action === 'photon-edge') {
+      // 盖亚头骨局部坐标，挂点位于眉心上方的额冠前缘。
+      const forehead = this.logical.get('head')!.localToWorld(new THREE.Vector3(0, 0.315, 0.263))
+      return [forehead, forehead]
+    }
     const suffix = this.beamArmSide === 'left' ? 'L' : 'R'
     const sx = this.beamArmSide === 'left' ? -0.6 : 0.6
     const elbow = this.getBoneWorldPosition(`lowerArm${suffix}`, new THREE.Vector3(sx, 8.8, -1.8))
@@ -1575,6 +1584,7 @@ export class HeroController {
     const effectiveStance = this.getEffectiveStance()
     const actionRimBoost =
       this.action === 'beam' ||
+      this.action === 'photon-edge' ||
       this.action === 'beam-spread' ||
       this.action === 'transform' ||
       effectiveStance === 'beam-ready' ||

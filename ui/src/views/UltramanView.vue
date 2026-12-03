@@ -340,7 +340,9 @@ const actionCoachMeta = computed(() => {
     'jump-dodge': ['jumpDodgeTitle', isKey ? 'jumpDodgeKey' : 'jumpDodgeCam', 'cyan'],
     grapple: ['grappleTitle', isKey ? 'grappleKey' : 'grappleCam', 'fire'],
     'beam-spread': ['beamSpreadTitle', isKey ? 'beamSpreadKey' : 'beamSpreadCam', 'rainbow'],
-    'beam-fire': ['beamFireTitle', isKey ? 'beamFireKey' : 'beamFireCam', 'rainbow'],
+    'beam-fire': hud.heroId === 'gaia'
+      ? ['photonEdgeTitle', 'photonEdgeDesc', 'rainbow']
+      : ['beamFireTitle', isKey ? 'beamFireKey' : 'beamFireCam', 'rainbow'],
     'kick-break': ['kickBreakTitle', isKey ? 'kickBreakKey' : 'kickBreakCam', 'fire'],
     'disc-illusion': ['discIllusionTitle', isKey ? 'discIllusionKey' : 'discIllusionCam', 'cyan'],
   } as const
@@ -2119,7 +2121,7 @@ onUnmounted(() => {
 
         <!-- 幕 4：二段终结必杀光线红金特写条（手机端可直接按住蓄力 / 点击发射） -->
         <div
-          v-else-if="hud.finisherPhase !== 'none'"
+          v-else-if="hud.finisherPhase !== 'none' && actionCoachMeta"
           class="finisher-bar-hud interactive-hud"
           @pointerdown.prevent="onTouchCenterHudDown"
           @pointerup="onTouchCenterHudUp"
@@ -2131,8 +2133,13 @@ onUnmounted(() => {
             <line x1="40" y1="26" x2="40" y2="50" stroke-width="6" stroke-linecap="round" />
             <line x1="40" y1="50" x2="29" y2="72" stroke-width="6" stroke-linecap="round" />
             <line x1="40" y1="50" x2="51" y2="72" stroke-width="6" stroke-linecap="round" />
-            <template v-if="hud.finisherPhase === 'spread'">
+            <template v-if="hud.finisherPhase === 'spread' || hud.heroId === 'gaia'">
               <line class="accent-limb" x1="8" y1="34" x2="72" y2="34" stroke-width="6" stroke-linecap="round" />
+              <line
+                v-if="hud.finisherPhase === 'beam'"
+                class="accent-limb"
+                x1="47" y1="18" x2="72" y2="18" stroke-width="4" stroke-linecap="round"
+              />
             </template>
             <template v-else>
               <line class="accent-limb" x1="20" y1="38" x2="52" y2="38" stroke-width="6" stroke-linecap="round" />
@@ -2141,11 +2148,7 @@ onUnmounted(() => {
           </svg>
           <div class="center-hud-body">
             <div class="finisher-headline">
-              {{
-                hud.finisherPhase === 'spread'
-                  ? t('message.ultramanView.coach.beamSpreadTitle')
-                  : t('message.ultramanView.coach.beamFireTitle')
-              }}
+              {{ actionCoachMeta.title }}
             </div>
             <div class="finisher-progress-track">
               <div
@@ -2154,15 +2157,7 @@ onUnmounted(() => {
               />
             </div>
             <div class="finisher-sub">
-              {{
-                hud.finisherPhase === 'spread'
-                  ? selectedMode === 'camera'
-                    ? t('message.ultramanView.coach.beamSpreadCam')
-                    : t('message.ultramanView.coach.beamSpreadKey')
-                  : selectedMode === 'camera'
-                    ? t('message.ultramanView.coach.beamFireCam')
-                    : t('message.ultramanView.coach.beamFireKey')
-              }}
+              {{ actionCoachMeta.desc }}
             </div>
           </div>
         </div>

@@ -3,6 +3,8 @@ import type { HeroAction, HeroId, HeroStance } from './types'
 
 export type Vec3Tuple = [number, number, number]
 
+export const PHOTON_EDGE_WINDUP = 0.32
+
 export interface ArmPose {
   upper: Vec3Tuple
   lower: Vec3Tuple
@@ -1708,6 +1710,25 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
   }
 
   // ---- 13. 必杀光线 / 展翼 / 变身 / 角力 / 后空翻 / 登场 / 挑衅 / 受击 ----
+  if (action === 'photon-edge') {
+    const releasePose: HeroPoseFrame = {
+      ...combatBase,
+      hipYaw: 0,
+      spineYaw: 0,
+      spinePitch: 0.8,
+      lockHead: false,
+      crouchFlex: 0.38,
+      strideWeight: 0,
+      armL: { upper: [-0.92, -0.22, 0.34], lower: [-0.94, -0.1, 0.32], palm: [0, -1, 0], curl: 0.05, splay: 0.6 },
+      armR: { upper: [0.92, -0.22, 0.34], lower: [0.94, -0.1, 0.32], palm: [0, -1, 0], curl: 0.05, splay: 0.6 },
+    }
+    const bend = THREE.MathUtils.smoothstep(ctx.actionTime, 0, PHOTON_EDGE_WINDUP - 0.07)
+    const recover = THREE.MathUtils.smoothstep(progress, 0.92, 1)
+    return progress < 0.92
+      ? blendHeroPose(evaluateStancePose('spread-ready', ctx), releasePose, bend)
+      : blendHeroPose(releasePose, stanceBase, recover)
+  }
+
   if (action === 'beam') {
     const beamReady = evaluateStancePose('beam-ready', ctx)
     const recoil = THREE.MathUtils.smoothstep(ctx.actionTime, 0, 0.22)

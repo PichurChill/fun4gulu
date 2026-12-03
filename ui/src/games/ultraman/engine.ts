@@ -22,6 +22,7 @@ import { HERO_PROFILES } from './heroes'
 import { HeroController } from './hero'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { KaijuController, MONSTER_WAVES } from './monsters'
+import { PHOTON_EDGE_WINDUP } from './poseLibrary'
 import type {
   ActionGuideKind,
   BattleHudState,
@@ -786,7 +787,7 @@ export class UltramanGameEngine {
   }
 
   public setManualCrouch(active: boolean) {
-    if (active && !this.manualCrouch && this.phase === 'fighting') {
+    if (active && !this.manualCrouch && this.phase === 'fighting' && !this.isFinishing()) {
       this.hero.triggerAction('crouch-dodge', 0.42)
       this.audio.playDodge()
       this.recordPlayerMove('crouch')
@@ -805,7 +806,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualJump() {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.isFinishing()) return
     if (this.gameMode === 'mocap-test') {
       if (this.manualJumpTimer <= 0) {
         this.manualJumpTimer = 0.56
@@ -1368,6 +1369,7 @@ export class UltramanGameEngine {
   public setManualLean(dir: -1 | 0 | 1) {
     if (
       this.phase === 'fighting' &&
+      !this.isFinishing() &&
       dir !== 0 &&
       dir !== this.manualLean &&
       this.elapsedTime - this.lastDodgeTriggerAt > 0.34
@@ -1502,7 +1504,7 @@ export class UltramanGameEngine {
       this.boostGrapple(0.11)
       return
     }
-    if (this.battleStage === 'finisher-spread' || this.battleStage === 'finisher-beam') return
+    if (this.isFinishing()) return
     if (this.battleStage === 'transition-ranged' || this.battleStage === 'grapple-finish') return
     if (this.beamClashActive) {
       this.boostBeamClash(0.15)
@@ -2005,12 +2007,17 @@ export class UltramanGameEngine {
     this.emitHud()
   }
 
+  private isFinishing(): boolean {
+    return this.battleStage === 'finisher-spread' || this.battleStage === 'finisher-beam'
+  }
+
   private beginFinisherSpread() {
     this.battleStage = 'finisher-spread'
     this.stageTimer = 0
     this.finisherSpreadProgress = 0
     this.finisherBeamFired = false
     this.pendingMeleeStrike = null
+    this.bufferedInput = null
     this.effects.clearAllDynamic()
     this.hero.currentX = 0
     this.hero.setLeanRange(0)
@@ -2030,6 +2037,7 @@ export class UltramanGameEngine {
   }
 
   private enterFinisherBeamStage() {
+    const photonEdge = this.heroProfile.id === 'gaia'
     this.battleStage = 'finisher-beam'
     this.stageTimer = 0
     this.finisherBeamFired = false
@@ -2043,22 +2051,25 @@ export class UltramanGameEngine {
     this.effects.flashDynamicLight(burstPos, 0x38e8ff, 38, 0.4)
     this.audio.playTransform('type')
     this.addTrauma(0.35)
-    this.showBanner('bannerFinisherFire', 1.8)
+    if (photonEdge) this.hero.triggerAction('photon-edge', PHOTON_EDGE_WINDUP + 2.4)
+    this.showBanner(photonEdge ? 'bannerBeamGaia' : 'bannerFinisherFire', 1.8)
     this.emitHud()
   }
 
   private fireFinisherSuperBeam() {
     if (this.finisherBeamFired) return
+    const photonEdge = this.hero.getAction() === 'photon-edge'
+    if (photonEdge && this.hero.getActionTime() < PHOTON_EDGE_WINDUP) return
     this.finisherBeamFired = true
     this.stageTimer = 0
     this.energy = 0
-    this.hero.triggerAction('beam', 2.4)
+    if (!photonEdge) this.hero.triggerAction('beam', 2.4)
     this.kaiju.encounter.enter('finisher-hit')
-    this.effects.startHeroBeam(true, 2.3)
+    this.effects.startHeroBeam(!photonEdge, 2.3)
     this.audio.playBeam(true)
     this.addTrauma(0.75)
     this.fovKick = -2.8
-    this.showBanner(`bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
+    this.showBanner(photonEdge ? 'bannerBeamGaia' : `bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
     this.emitHud()
   }
 
@@ -3022,7 +3033,7 @@ export class UltramanGameEngine {
     if (this.battleStage === 'finisher-beam') {
       if (!this.finisherBeamFired) {
         this.finisherBeamWaitTimer += rawDt
-        if (this.finisherBeamWaitTimer >= 2.1) {
+        if (this.hero.getAction() === 'photon-edge' || this.finisherBeamWaitTimer >= 2.1) {
           this.fireFinisherSuperBeam()
         }
       } else {
@@ -3319,6 +3330,7 @@ export class UltramanGameEngine {
         this.kaiju.getTargetCenter(),
         this.viewportAspect,
         this.beamCameraSide,
+        this.battleStage === 'finisher-beam' && this.heroProfile.id === 'gaia',
       )
     } else if (this.phase === 'fighting' && this.gameMode === 'mocap-test') {
       // 动作匹配实验室视角：拉足全身安全距离，横竖屏均完整呈现从头顶到双脚贴地状态
