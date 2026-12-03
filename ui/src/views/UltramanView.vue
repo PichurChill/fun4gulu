@@ -1556,8 +1556,8 @@ onUnmounted(() => {
                 <img class="roster-portrait" :src="`/images/ultraman/roster/${id}.webp`" alt="" />
                 <!-- 街霸/马里奥赛车式双色角标（左 P1 冰蓝 · 右 P2 烈焰橙） -->
                 <span class="tile-cursor-badges">
-                  <span v-if="selectedHero === id" class="cursor-pin p1">
-                    {{ playerCount === 2 ? 'P1' : '★' }}
+                  <span v-if="playerCount === 2 && selectedHero === id" class="cursor-pin p1">
+                    P1
                   </span>
                   <span v-if="playerCount === 2 && selectedHero2 === id" class="cursor-pin p2">
                     P2
