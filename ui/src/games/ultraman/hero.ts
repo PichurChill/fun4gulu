@@ -272,12 +272,18 @@ export class HeroController {
     this.counterAuraActive = active
   }
 
+  public getStrikeWindow(): readonly [number, number] {
+    return this.actionInstant ? [0.08, CAMERA_CONTACT_END] : [0.22, 0.42]
+  }
+
   /** 查询当前招式是否处于真实物理接触窗口（Active Hit Frame）及发力肢体 */
   public getStrikeContactInfo(): StrikeContactInfo {
     if (this.actionDuration <= 0) return { active: false, limb: null, progress: 0 }
     const p = THREE.MathUtils.clamp(this.actionTime / this.actionDuration, 0, 1)
-    const active = this.actionInstant ? p >= 0.08 && p <= CAMERA_CONTACT_END : p >= 0.22 && p <= 0.42
+    const [start, end] = this.getStrikeWindow()
+    const active = p >= start && p <= end
     switch (this.action) {
+      case 'punch-heavy-left':
       case 'punch-left':
       case 'palm-left':
       case 'hook-left':

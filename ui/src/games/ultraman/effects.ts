@@ -1889,10 +1889,10 @@ export class BattleEffects {
           this.spawnImpactRing(heroOrigin, this.heroBeamColorHex, this.heroBeamSuper ? 3.5 : 2.3)
         }
         if (impact && prevBeamTime < BEAM_TRAVEL_TIME) {
-          this.spawnImpactRing(impact, this.heroBeamColorHex, this.heroBeamSuper ? 6.6 : 4.6)
-          this.spawnHitFlash(impact, 0xfff7eb, this.heroBeamSuper ? 1.15 : 0.78)
-          this.spawnBurst(impact, this.heroBeamColorHex, this.heroBeamSuper ? 28 : 16, 30, 0.92)
-          this.flashDynamicLight(impact, this.heroBeamColorHex, this.heroBeamSuper ? 58 : 39, 0.32)
+          this.spawnImpactRing(impact, this.heroBeamColorHex, this.heroBeamSuper ? 2.4 : 1.6)
+          this.spawnHitFlash(impact, 0xfff7eb, this.heroBeamSuper ? 0.52 : 0.36)
+          this.spawnBurst(impact, this.heroBeamColorHex, this.heroBeamSuper ? 14 : 9, 14, 0.58)
+          this.flashDynamicLight(impact, this.heroBeamColorHex, this.heroBeamSuper ? 26 : 18, 0.18)
         }
 
         this.heroMuzzleSprite.position.copy(heroOrigin)

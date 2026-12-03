@@ -30,7 +30,7 @@ export type EncounterEvent =
 
 export type Impact = 'light' | 'heavy' | 'beam' | 'disc'
 export const WINDUP_TIME = 1.25
-const STRIKE_CONTACT_TIME = 0.28
+export const STRIKE_CONTACT_TIME = 0.28
 const STRIKE_DURATION = 0.72
 
 /** 前探在命中时达到最大，随后平滑回收。 */

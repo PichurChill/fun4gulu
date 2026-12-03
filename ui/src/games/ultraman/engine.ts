@@ -54,12 +54,13 @@ interface PendingMeleeStrike {
   damage: number
   impact: Impact
   style: PunchStyle
-  height: StrikeHeight
   color: string
   isCritical: boolean
   isFinisher: boolean
   isKick: boolean
-  settled: boolean
+  action: HeroAction
+  previousPoint: THREE.Vector3
+  previousProgress: number
 }
 
 interface BufferedCombatInput {
@@ -824,12 +825,13 @@ export class UltramanGameEngine {
           damage: Math.round(58 * this.totalDamageMul),
           impact: 'heavy',
           style: 'uppercut',
-          height: 'high',
           color: '#fb923c',
           isCritical: true,
           isFinisher: true,
           isKick: true,
-          settled: false,
+          action: 'jump-kick',
+          previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin('right')),
+          previousProgress: 0,
         }
       }
     }
@@ -1679,7 +1681,9 @@ export class UltramanGameEngine {
       }
     }
     return {
-      action: isFinisher ? 'punch-heavy' : side === 'left' ? 'punch-left' : 'punch-right',
+      action: side === 'left'
+        ? isFinisher ? 'punch-heavy-left' : 'punch-left'
+        : isFinisher ? 'punch-heavy' : 'punch-right',
       dur: isFinisher ? 0.44 : 0.32,
       slashColor: isFinisher ? 0xfacc15 : this.heroProfile.burstColor,
       slashEuler: [0.22, 0.15, side === 'left' ? -0.5 : 2.5],
@@ -1724,6 +1728,7 @@ export class UltramanGameEngine {
     this.chainTimeLeft = isFinisher ? 0 : 1.85
 
     const mapped = this.mapPunchToHeroAction(side, style, isFinisher)
+    this.pendingMeleeStrike = null
     this.hero.triggerAction(mapped.action, mapped.dur, instant)
     this.recordPlayerMove(style)
     if (isFinisher) this.fovKick = -2.8
@@ -1760,12 +1765,13 @@ export class UltramanGameEngine {
       damage: finalDmg,
       impact: mapped.impact,
       style,
-      height: style === 'uppercut' ? 'high' : height,
       color: isFinisher ? '#fef08a' : style === 'chop' ? '#67e8f9' : '#fde047',
       isCritical: isFinisher || this.counterBonusTimer > 0,
       isFinisher,
       isKick: false,
-      settled: false,
+      action: mapped.action,
+      previousPoint: this.kaiju.root.worldToLocal(this.hero.getFistOrigin(side)),
+      previousProgress: 0,
     }
     if (isFinisher) this.punchChain = 0
     this.emitHud()
@@ -1814,12 +1820,13 @@ export class UltramanGameEngine {
         damage: Math.round((jumping ? 66 : 52) * this.totalDamageMul),
         impact: 'heavy',
         style: 'uppercut',
-        height: jumping ? 'high' : 'mid',
         color: '#fb923c',
         isCritical: true,
         isFinisher: true,
         isKick: true,
-        settled: false,
+        action,
+        previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin(jumping ? 'right' : side)),
+        previousProgress: 0,
       }
     }
   }
@@ -2051,7 +2058,6 @@ export class UltramanGameEngine {
     this.audio.playBeam(true)
     this.addTrauma(0.75)
     this.fovKick = -2.8
-    this.triggerImpactFlash('heavy')
     this.showBanner(`bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
     this.emitHud()
   }
@@ -2226,7 +2232,8 @@ export class UltramanGameEngine {
     const hitPos = contactWorldPos ? contactWorldPos.clone() : this.kaiju.getTargetCenter(hitHeight)
     if (!contactWorldPos && punchSide) hitPos.x += punchSide === 'left' ? -1.4 : 1.4
 
-    this.kaiju.triggerHitReaction(isCritical || res.guardBroken ? 1 : 0.78, punchSide, hitHeight)
+    if (impact === 'beam' && !res.guardBroken) this.kaiju.receiveBeamPulse()
+    else this.kaiju.triggerHitReaction(isCritical || res.guardBroken ? 1 : 0.78, punchSide, hitHeight)
 
     const sparkHex =
       spec.armorMaterial === 'metal'
@@ -2901,47 +2908,48 @@ export class UltramanGameEngine {
     }
   }
 
+  private resolveMeleeContact() {
+    const st = this.pendingMeleeStrike
+    if (!st) return
+    const { limb, progress } = this.hero.getStrikeContactInfo()
+    if (!limb || this.hero.getAction() !== st.action) {
+      this.pendingMeleeStrike = null
+      return
+    }
+
+    const side = limb === 'handL' || limb === 'footL' ? 'left' : 'right'
+    const current = this.kaiju.root.worldToLocal(st.isKick
+      ? this.hero.getFootOrigin(side) : this.hero.getFistOrigin(side))
+    const [start, end] = this.hero.getStrikeWindow()
+    const previous = st.previousProgress
+    if (progress >= start && previous <= end && progress > previous) {
+      const span = progress - previous
+      const from = st.previousPoint.clone().lerp(current, Math.max(0, (start - previous) / span))
+      const to = st.previousPoint.clone().lerp(current, Math.min(1, (end - previous) / span))
+      const contact = this.kaiju.traceStrike(from, to, st.isKick ? 0.85 : 0.65)
+      if (contact) {
+        this.pendingMeleeStrike = null
+        this.gainEnergy(st.isFinisher ? 16 : 11)
+        const spec = MONSTER_WAVES[this.waveIndex]!
+        this.audio.playImpact(spec.armorMaterial, st.impact === 'heavy', this.combo + 1,
+          side === 'left' ? -0.35 : 0.35)
+        if (st.isFinisher && !st.isKick) this.showBanner('bannerTriple', 0.9)
+        this.applyDamageToMonster(st.damage, st.color, st.isCritical, st.impact, side,
+          contact.height, contact.point, st.style)
+        return
+      }
+    }
+    st.previousPoint.copy(current)
+    st.previousProgress = progress
+    if (progress >= end) this.pendingMeleeStrike = null
+  }
+
   private stepCombat(dt: number, rawDt: number) {
     this.stageTimer += rawDt
     const spec = MONSTER_WAVES[this.waveIndex]!
 
-    // 1. 真实物理接触帧近战结算（拳/脚进入 Active Hit Frame 瞬间引爆接触点！）
-    if (this.pendingMeleeStrike && !this.pendingMeleeStrike.settled) {
-      const info = this.hero.getStrikeContactInfo()
-      if (info.active && info.limb) {
-        const st = this.pendingMeleeStrike
-        st.settled = true
-        this.pendingMeleeStrike = null
-
-        const side = info.limb === 'handL' || info.limb === 'footL' ? 'left' : 'right'
-        const limbPos = st.isKick
-          ? this.hero.getFootOrigin(side)
-          : this.hero.getFistOrigin(side)
-        const targetPos = this.kaiju.getTargetCenter(st.height)
-        // 接触火花点精准落在拳/脚与怪兽表皮之间（70% 贴近怪兽面）
-        const contactPos = limbPos.clone().lerp(targetPos, 0.58)
-        const pan = side === 'left' ? -0.35 : 0.35
-
-        this.gainEnergy(st.isFinisher ? 16 : 11)
-        this.audio.playImpact(spec.armorMaterial, st.impact === 'heavy', this.combo + 1, pan)
-        if (st.isFinisher && !st.isKick) {
-          this.showBanner('bannerTriple', 0.9)
-        }
-        this.applyDamageToMonster(
-          st.damage,
-          st.color,
-          st.isCritical,
-          st.impact,
-          side,
-          st.height,
-          contactPos,
-          st.style,
-        )
-        if (this.phase !== 'fighting') return
-      } else if (info.progress > 0.55 || info.limb === null) {
-        this.pendingMeleeStrike = null
-      }
-    }
+    this.resolveMeleeContact()
+    if (this.phase !== 'fighting') return
 
     // 2. 近身侧面角力 QTE
     if (this.battleStage === 'grapple') {
@@ -3018,7 +3026,6 @@ export class UltramanGameEngine {
           this.fireFinisherSuperBeam()
         }
       } else {
-        this.addTrauma(0.14)
         this.finisherTickTimer -= rawDt
         if (this.finisherTickTimer <= 0) {
           this.finisherTickTimer = 0.28

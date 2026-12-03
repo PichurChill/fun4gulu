@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { KaijuEncounter, strikeExtension, WINDUP_TIME } from './encounter'
+import { KaijuEncounter, strikeExtension, STRIKE_CONTACT_TIME, WINDUP_TIME } from './encounter'
 import type { MonsterSpec, StrikeHeight } from './types'
 
 export const MONSTER_WAVES: MonsterSpec[] = [
@@ -146,6 +146,7 @@ export class KaijuController {
   private smoothStageZ = -1.6
 
   // 受击方向与部位
+  private beamPressure = 0
   private recoilSide = 0
   private recoilHeight: StrikeHeight = 'mid'
   public hitFlash = 0
@@ -158,6 +159,9 @@ export class KaijuController {
   private readonly alignment = new THREE.Quaternion()
   private stepPhase = 0
   private patrolPhase = 0
+  private readonly hurtBoxes: Record<StrikeHeight, THREE.Box3> = {
+    low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3(),
+  }
   private modelHeight = 17
   /** 怪兽归一化缩放后向 +Z（英雄方向）探出的真实物理前端距离，用于防穿模 */
   public frontExtentZ = 3.8
@@ -355,6 +359,17 @@ export class KaijuController {
     }
 
     const alignedBox = new THREE.Box3().setFromObject(model)
+    // 按模型实际顶点测量三段受击区。此时根节点为单位变换，盒子保存在怪兽局部空间。
+    for (const box of Object.values(this.hurtBoxes)) box.makeEmpty()
+    const vertex = new THREE.Vector3()
+    for (const mesh of this.meshes) {
+      const count = mesh.geometry.getAttribute('position').count
+      for (let i = 0; i < count; i++) {
+        mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld)
+        const h = (vertex.y - alignedBox.min.y) / this.modelHeight
+        this.hurtBoxes[h < 0.44 ? 'low' : h < 0.7 ? 'mid' : 'high'].expandByPoint(vertex)
+      }
+    }
     let measuredFrontZ = alignedBox.max.z
     for (const b of [
       this.rig.head,
@@ -382,6 +397,7 @@ export class KaijuController {
     this.stageTargetZ = null
     this.stageTargetX = null
     this.lungeOffsetZ = 0
+    this.beamPressure = 0
     this.hitFlash = 0
     this.patrolPhase = 0
     this.stepPhase = 0
@@ -470,11 +486,17 @@ export class KaijuController {
   }
 
   /** 触发部位与方向差异化受击反应 + 顿帧高频微抖 */
+  public receiveBeamPulse() {
+    this.beamPressure = Math.min(1, this.beamPressure + 0.32)
+    this.hitFlash = Math.max(this.hitFlash, 0.3)
+  }
+
   public triggerHitReaction(
     strength = 1,
     side?: 'left' | 'right',
     height: StrikeHeight = 'mid',
   ) {
+    this.beamPressure = 0
     this.recoilSide = side === 'left' ? 1 : side === 'right' ? -1 : 0
     this.recoilHeight = height
     this.hitFlash = Math.min(1, Math.max(this.hitFlash, strength))
@@ -507,6 +529,29 @@ export class KaijuController {
       this.root.position.y + this.modelHeight * ratio,
       this.root.position.z + surfaceOffset,
     )
+  }
+
+  /** 扫描有效帧内拳脚轨迹，取最先碰到的部位；起点已在盒内也算接触。 */
+  public traceStrike(from: THREE.Vector3, to: THREE.Vector3, radius: number) {
+    const delta = to.clone().sub(from)
+    const length = delta.length()
+    const ray = new THREE.Ray(from, delta.normalize())
+    const point = new THREE.Vector3()
+    const bounds = new THREE.Box3()
+    let nearest = Infinity
+    let contact: { height: StrikeHeight; point: THREE.Vector3 } | null = null
+    for (const height of ['low', 'mid', 'high'] as const) {
+      const body = this.hurtBoxes[height]
+      if (body.isEmpty()) continue
+      bounds.copy(body).expandByScalar(radius)
+      if (bounds.containsPoint(from)) point.copy(from)
+      else if (!length || !ray.intersectBox(bounds, point)) continue
+      const distance = point.distanceTo(from)
+      if (distance > length || distance >= nearest) continue
+      nearest = distance
+      contact = { height, point: this.root.localToWorld(body.clampPoint(point, new THREE.Vector3())) }
+    }
+    return contact
   }
 
   public getAttackEmitOrigin(): THREE.Vector3 {
@@ -607,6 +652,7 @@ export class KaijuController {
     this.smoothStageZ += (desiredBaseZ - this.smoothStageZ) * (1 - Math.exp(-dt * 5.5))
     const baseZ = this.smoothStageZ
 
+    let chargeStep = 0
     let stride = 0
     let posY = 0
     let pitchX = 0
@@ -654,12 +700,13 @@ export class KaijuController {
       posY = -1.15
       yawY = Math.atan2(heroX - this.currentX, Math.max(4, this.heroAnchorZ - this.currentZ))
     } else if (this.state === 'finisher-hit') {
-      const shake = Math.sin(elapsedTime * 42)
-      this.lungeOffsetZ = Math.max(-5.5, this.lungeOffsetZ - dt * 2.2)
+      // 先屈膝顶住光束，再逐渐向后滑；终结时由死亡动作接管。
+      const pressure = THREE.MathUtils.smoothstep(this.stateTime, 0, 1.7)
+      this.lungeOffsetZ = -3.8 * pressure
       this.currentZ = baseZ + this.lungeOffsetZ
-      pitchX = -0.34 + shake * 0.08
-      rollZ = Math.cos(elapsedTime * 37) * 0.16
-      posY = 0.35 + Math.abs(shake) * 0.35
+      pitchX = 0.12 - pressure * 0.38
+      rollZ = pressure * 0.09
+      posY = -0.35 * pressure
       yawY = Math.atan2(heroX - this.currentX, Math.max(4, this.heroAnchorZ - this.currentZ))
     } else {
       const breath = Math.sin(elapsedTime * 2.4)
@@ -708,31 +755,21 @@ export class KaijuController {
         pitchX = roar ? -0.34 * lift : this.state === 'absorbing' ? -0.14 * lift : 0.18 * lift
         posY += lift * (roar ? 0.65 : -0.35)
         this.lungeOffsetZ *= Math.exp(-7 * dt)
-      } else if (this.state === 'windup') {
-        const p = Math.min(1, this.stateTime / WINDUP_TIME)
-        if (this.currentAttack === 'melee-low') {
-          pitchX = 0.28 * p
-          posY -= 1.2 * p
-        } else if (this.currentAttack === 'charge') {
-          pitchX = 0.34 * p
-          this.lungeOffsetZ = -2.4 * p
-        } else {
-          pitchX = -0.24 * p
-          this.lungeOffsetZ = -1.5 * p
-        }
-        rollZ = Math.sin(elapsedTime * 26) * 0.05 * p
-      } else if (this.state === 'attack') {
-        const p = strikeExtension(this.stateTime)
-        if (this.encounter.isMeleeLike(this.currentAttack)) {
-          const maxSafeZ = this.heroAnchorZ - (this.frontExtentZ + 2.75)
-          const meleeReach = Math.max(0.6, Math.min(this.currentAttack === 'charge' ? 5.6 : 4.2, maxSafeZ - baseZ))
-          this.lungeOffsetZ = p * meleeReach
-          pitchX = this.currentAttack === 'melee-low' ? 0.36 * p : p * 0.22
-          if (this.currentAttack === 'melee-low') posY -= 1.0 * p
-        } else {
-          this.lungeOffsetZ = p * 1.2
-          pitchX = p * 0.12
-        }
+      } else if (this.state === 'windup' || this.state === 'attack') {
+        const windingUp = this.state === 'windup'
+        const extension = windingUp ? 0 : strikeExtension(this.stateTime)
+        const load = windingUp ? Math.min(1, this.stateTime / WINDUP_TIME)
+          : this.stateTime < STRIKE_CONTACT_TIME ? 1 - extension : 0
+        const low = this.currentAttack === 'melee-low'
+        const charge = this.currentAttack === 'charge'
+        const maxReach = this.heroAnchorZ - this.frontExtentZ - 2.75 - baseZ
+        if (charge) chargeStep = extension - load
+        const reach = this.encounter.isMeleeLike(this.currentAttack)
+          ? Math.max(0, Math.min(charge ? 5.6 : 4.2, maxReach)) : 1.2
+        this.lungeOffsetZ = (low ? 0 : charge ? -2.4 : -1.5) * load + reach * extension
+        pitchX = (low ? 0.28 : charge ? 0.34 : -0.24) * load
+          + (low ? 0.36 : this.encounter.isMeleeLike(this.currentAttack) ? 0.22 : 0.12) * extension
+        if (low) posY -= 1.2 * load + extension
       } else {
         this.lungeOffsetZ += (0 - this.lungeOffsetZ) * Math.min(1, dt * 6.5)
       }
@@ -741,6 +778,13 @@ export class KaijuController {
       this.currentZ = Math.min(baseZ + this.lungeOffsetZ, hardMaxZ)
     }
 
+    this.beamPressure = Math.max(0, this.beamPressure - dt * 0.7)
+    if (this.state === 'hit' && this.beamPressure > 0) {
+      pitchX = -0.24 * this.beamPressure
+      posY -= 0.55 * this.beamPressure
+      this.currentZ = baseZ - this.beamPressure * 2.8
+      this.lungeOffsetZ = this.currentZ - baseZ
+    }
     this.root.position.set(this.currentX, posY, this.currentZ)
     this.root.rotation.set(
       pitchX,
@@ -759,7 +803,7 @@ export class KaijuController {
         this.rig.head.rotation.x -= headHitSnap * 0.65
       }
 
-      const step = Math.sin(this.stepPhase) * stride
+      const step = Math.sin(this.stepPhase) * stride + chargeStep
       const crouch =
         this.state === 'staggered' || this.state === 'stunned'
           ? 0.48

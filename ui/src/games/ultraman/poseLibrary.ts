@@ -787,14 +787,18 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
   }
 
   // ---- 1. 左右直拳 & 重直拳（多关键帧：转肩蓄势 → 拧腰爆刺 → 极点定格 → 弹性回架） ----
-  if (action === 'punch-right' || action === 'combo-1' || action === 'punch-heavy') {
-    const heavy = action === 'punch-heavy'
+  if (action.startsWith('punch-') || action === 'combo-1') {
+    const left = action === 'punch-left' || action === 'punch-heavy-left'
+    const sign = left ? -1 : 1
+    const striking = left ? 'armL' : 'armR'
+    const guarding = left ? 'armR' : 'armL'
+    const heavy = action === 'punch-heavy' || action === 'punch-heavy-left'
     const p = mapActionProgress(progress, instant, heavy ? 0.08 : 0.14)
     const lift = heavy ? 0.24 : 0.14
-    const guardL: ArmPose = {
-      upper: [-0.56, -0.42, -0.48],
-      lower: [0.36, 0.48, -0.78],
-      palm: GUARD_PALM_L,
+    const guardArm: ArmPose = {
+      upper: [-sign * 0.56, -0.42, -0.48],
+      lower: [sign * 0.36, 0.48, -0.78],
+      palm: left ? GUARD_PALM_R : GUARD_PALM_L,
       curl: 1,
       splay: 0,
     }
@@ -802,145 +806,66 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
       {
         t: 0,
         pose: {
-          hipYaw: -0.14,
-          spineYaw: -0.24,
+          hipYaw: -sign * 0.14,
+          spineYaw: -sign * 0.24,
           spinePitch: 0.12,
           crouchFlex: 0.14,
           lungeZ: -0.2,
-          armR: { upper: [0.58, -0.44, -0.28], lower: [-0.14, 0.16, -0.96], palm: GUARD_PALM_R, curl: 1, splay: 0 },
-          armL: guardL,
+          [striking]: { upper: [sign * 0.58, -0.44, -0.28], lower: [-sign * 0.14, 0.16, -0.96], palm: left ? GUARD_PALM_L : GUARD_PALM_R, curl: 1, splay: 0 },
+          [guarding]: guardArm,
         },
       },
       {
         t: 0.18,
         ease: 'in-cubic',
         pose: {
-          hipYaw: 0.14,
-          spineYaw: 0.28,
+          hipYaw: sign * 0.14,
+          spineYaw: sign * 0.28,
           spinePitch: 0.18,
           crouchFlex: 0.24,
           lungeZ: heavy ? 1.4 : 1.0,
-          armR: { upper: [0.24, -0.02, -0.96], lower: [-0.08, 0.08, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armL: guardL,
+          [striking]: { upper: [sign * 0.24, -0.02, -0.96], lower: [-sign * 0.08, 0.08, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
+          [guarding]: guardArm,
         },
       },
       {
         t: 0.31,
         ease: 'snap',
         pose: {
-          hipYaw: heavy ? 0.34 : 0.26,
-          spineYaw: heavy ? 0.62 : 0.48,
+          hipYaw: sign * (heavy ? 0.34 : 0.26),
+          spineYaw: sign * (heavy ? 0.62 : 0.48),
           spinePitch: heavy ? 0.36 : 0.26,
           crouchFlex: heavy ? 0.34 : 0.26,
           lungeZ: heavy ? 2.85 : 2.15,
-          armR: { upper: [0.05, lift, -0.99], lower: [-0.05, lift + 0.04, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armL: { upper: [-0.62, -0.46, -0.36], lower: [0.4, 0.46, -0.78], palm: GUARD_PALM_L, curl: 1, splay: 0 },
+          [striking]: { upper: [sign * 0.05, lift, -0.99], lower: [-sign * 0.05, lift + 0.04, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
+          [guarding]: { upper: [-sign * 0.62, -0.46, -0.36], lower: [sign * 0.4, 0.46, -0.78], palm: left ? GUARD_PALM_R : GUARD_PALM_L, curl: 1, splay: 0 },
         },
       },
       {
         t: 0.44,
         ease: 'linear',
         pose: {
-          hipYaw: heavy ? 0.32 : 0.24,
-          spineYaw: heavy ? 0.58 : 0.44,
+          hipYaw: sign * (heavy ? 0.32 : 0.24),
+          spineYaw: sign * (heavy ? 0.58 : 0.44),
           spinePitch: heavy ? 0.34 : 0.24,
           crouchFlex: heavy ? 0.32 : 0.24,
           lungeZ: heavy ? 2.75 : 2.05,
-          armR: { upper: [0.07, lift - 0.02, -0.99], lower: [-0.04, lift + 0.02, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armL: guardL,
+          [striking]: { upper: [sign * 0.07, lift - 0.02, -0.99], lower: [-sign * 0.04, lift + 0.02, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
+          [guarding]: guardArm,
         },
       },
       {
         t: 0.72,
         ease: 'out-cubic',
         pose: {
-          hipYaw: 0.08,
-          spineYaw: 0.14,
+          hipYaw: sign * 0.08,
+          spineYaw: sign * 0.14,
           spinePitch: 0.14,
           crouchFlex: 0.16,
           lungeZ: 0.7,
           vaultY: 0,
-          armR: { upper: [0.4, -0.34, -0.78], lower: [-0.18, 0.28, -0.92], palm: GUARD_PALM_R, curl: 0.96, splay: 0 },
-          armL: combatBase.armL,
-        },
-      },
-      { t: 1, ease: 'smooth', pose: stanceBase },
-    ]
-    return sampleKeyframes(combatBase, frames, p)
-  }
-
-  if (action === 'punch-left') {
-    const p = mapActionProgress(progress, instant, 0.14)
-    const guardR: ArmPose = {
-      upper: [0.56, -0.42, -0.48],
-      lower: [-0.36, 0.48, -0.78],
-      palm: GUARD_PALM_R,
-      curl: 1,
-      splay: 0,
-    }
-    const frames: PoseKeyframe[] = [
-      {
-        t: 0,
-        pose: {
-          hipYaw: 0.14,
-          spineYaw: 0.24,
-          spinePitch: 0.12,
-          crouchFlex: 0.14,
-          lungeZ: -0.2,
-          armL: { upper: [-0.58, -0.44, -0.28], lower: [0.14, 0.16, -0.96], palm: GUARD_PALM_L, curl: 1, splay: 0 },
-          armR: guardR,
-        },
-      },
-      {
-        t: 0.18,
-        ease: 'in-cubic',
-        pose: {
-          hipYaw: -0.14,
-          spineYaw: -0.28,
-          spinePitch: 0.18,
-          crouchFlex: 0.24,
-          lungeZ: 1.0,
-          armL: { upper: [-0.24, -0.02, -0.96], lower: [0.08, 0.08, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armR: guardR,
-        },
-      },
-      {
-        t: 0.31,
-        ease: 'snap',
-        pose: {
-          hipYaw: -0.26,
-          spineYaw: -0.48,
-          spinePitch: 0.26,
-          crouchFlex: 0.26,
-          lungeZ: 2.15,
-          armL: { upper: [-0.05, 0.14, -0.99], lower: [0.05, 0.18, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armR: { upper: [0.62, -0.46, -0.36], lower: [-0.4, 0.46, -0.78], palm: GUARD_PALM_R, curl: 1, splay: 0 },
-        },
-      },
-      {
-        t: 0.44,
-        ease: 'linear',
-        pose: {
-          hipYaw: -0.24,
-          spineYaw: -0.44,
-          spinePitch: 0.24,
-          crouchFlex: 0.24,
-          lungeZ: 2.05,
-          armL: { upper: [-0.07, 0.12, -0.99], lower: [0.04, 0.16, -0.99], palm: PUNCH_PALM_DOWN, curl: 1, splay: 0 },
-          armR: guardR,
-        },
-      },
-      {
-        t: 0.72,
-        ease: 'out-cubic',
-        pose: {
-          hipYaw: -0.08,
-          spineYaw: -0.14,
-          spinePitch: 0.14,
-          crouchFlex: 0.16,
-          lungeZ: 0.7,
-          armL: { upper: [-0.4, -0.34, -0.78], lower: [0.18, 0.28, -0.92], palm: GUARD_PALM_L, curl: 0.96, splay: 0 },
-          armR: combatBase.armR,
+          [striking]: { upper: [sign * 0.4, -0.34, -0.78], lower: [-sign * 0.18, 0.28, -0.92], palm: left ? GUARD_PALM_L : GUARD_PALM_R, curl: 0.96, splay: 0 },
+          [guarding]: combatBase[guarding],
         },
       },
       { t: 1, ease: 'smooth', pose: stanceBase },

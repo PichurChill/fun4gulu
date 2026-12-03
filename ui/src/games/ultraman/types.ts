@@ -100,6 +100,7 @@ export type HeroAction =
   | 'uppercut-right'
   | 'chop-left'
   | 'chop-right'
+  | 'punch-heavy-left'
   | 'punch-heavy'
   | 'combo-1'
   | 'combo-2'
