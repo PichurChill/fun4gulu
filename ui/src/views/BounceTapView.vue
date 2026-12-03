@@ -6,6 +6,17 @@ import { label, limit, makeRound, type Mode } from '../games/bounce-tap/round'
 
 import { palmScale, PalmPat } from '../games/bounce-tap/pat'
 
+const themes = ['garden', 'ginger', 'reef'] as const
+const themeIndex = ref(Math.floor(Math.random() * themes.length))
+const themeImages = computed(() => {
+  const path = import.meta.env.BASE_URL + 'images/bounce-tap/' + themes[themeIndex.value]
+  return { '--landscape': 'url("' + path + '.webp")', '--portrait': 'url("' + path + '-portrait.webp")' }
+})
+function returnToMenu() {
+  themeIndex.value = (themeIndex.value + 1 + Math.floor(Math.random() * (themes.length - 1))) % themes.length
+  phase.value = 'menu'
+}
+
 const garden = ref<HTMLElement>()
 const camera = ref<HTMLVideoElement>()
 const phase = ref<'menu' | 'play' | 'done'>('menu')
@@ -17,7 +28,7 @@ const notice = ref('')
 const music = new GardenMusic()
 const sound = ref(true)
 const soundStarted = ref(false)
-const hands = ref<{ x: number; y: number; left: boolean; pat: boolean }[]>([])
+const hands = ref<{ x: number; y: number; left: boolean; target?: string; pat: boolean }[]>([])
 const holding = ref('')
 const fill = ref(0)
 const tip = computed(() => cameraState.value === 'ready'
@@ -135,15 +146,15 @@ function detect(now: number) {
         const x = rect.left + (1 - palm.x) * rect.width
         const y = rect.top + palm.y * rect.height
         const side = sides[index]
+        const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('.target')?.dataset.hand
         let pat = false
         if (phase.value === 'play' && side && sides.indexOf(side) === sides.lastIndexOf(side)) {
           const tracker = pats.get(side) ?? new PalmPat()
           pats.set(side, tracker)
-          const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('.target')?.dataset.hand
           const scale = palmScale(points, result.worldLandmarks[index]!, video.videoWidth, video.videoHeight)
-          pat = tracker.update(now, scale, target ?? '')
+          pat = tracker.update({ time: now, scale, y: palm.y }, Boolean(target))
         }
-        return { pat, x, y, left: side === 'Left' }
+        return { pat, x, y, target, left: side === 'Left' }
       })
       interact(now)
     }
@@ -177,7 +188,7 @@ onBeforeUnmount(() => { disposed = true; releaseCamera(); music.stop(); clearTim
 </script>
 
 <template>
-  <div ref="garden" class="garden" :style="{ '--hold': fill }">
+  <div ref="garden" class="garden" :style="{ ...themeImages, '--hold': fill }">
     <video ref="camera" muted playsinline class="sensor"></video>
     <nav>
       <router-link class="pill" to="/" data-hand="exit" :class="{ dwell: holding === 'exit' }">‹ 游戏大厅</router-link>
@@ -201,18 +212,18 @@ onBeforeUnmount(() => { disposed = true; releaseCamera(); music.stop(); clearTim
       </div>
     </main>
     <template v-else-if="phase === 'play'">
-      <header class="play-head"><button class="pill" data-hand="menu" :class="{ dwell: holding === 'menu' }" @click="phase = 'menu'">‹ 选模式</button>
-        <div class="cue"><h2>拍拍 <em>{{ label(mode, next) }}</em></h2><small>对准目标，朝镜头拍一下</small></div><span>{{ next - 1 }} / {{ limit(mode) }}</span>
+      <header class="play-head"><button class="pill" data-hand="menu" :class="{ dwell: holding === 'menu' }" @click="returnToMenu">‹ 选模式</button>
+        <div class="cue"><h2>拍拍 <em>{{ label(mode, next) }}</em></h2><small>朝镜头拍，或抬手向下拍</small></div><span>{{ next - 1 }} / {{ limit(mode) }}</span>
       </header>
       <div class="field">
-        <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" class="target" :class="{ wiggle: wrong === t.value }" :data-hand="t.value"
+        <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" class="target" :class="{ wiggle: wrong === t.value, aimed: hands.some(hand => hand.target === String(t.value)) }" :data-hand="t.value"
           :style="{ gridColumn: t.cell % 3 + 1, gridRow: Math.floor(t.cell / 3) + 1, '--color': ['#ffb79c','#ffe18b','#b8dad3'][t.value % 3] }"
           @click="hit(t.value, $event.currentTarget as HTMLElement)">{{ label(mode,t.value) }}</button>
       </div>
       <span v-if="sparkle" :key="sparkle.key" class="sparkle" :style="{ left: sparkle.x+'px', top: sparkle.y+'px' }">✦</span>
     </template>
     <main v-else class="menu finish"><strong>✦</strong><h2>全部碰到了！</h2><p>你收集了 {{ limit(mode) }} 个{{ mode === 'numbers' ? '数字' : '字母' }}</p>
-      <button class="pill" data-hand="again" :class="{ dwell: holding === 'again' }" @click="phase = 'menu'">再玩一次</button>
+      <button class="pill" data-hand="again" :class="{ dwell: holding === 'again' }" @click="returnToMenu">再玩一次</button>
     </main>
     <img v-for="(hand,i) in hands" :key="i" alt="" class="glove" :src="glove" :style="{ left: hand.x+'px', top: hand.y+'px', scale: hand.left ? '-1 1' : '1 1' }" />
   </div>

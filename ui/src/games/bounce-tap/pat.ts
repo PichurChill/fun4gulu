@@ -15,45 +15,63 @@ export function palmScale(image: Point[], world: Point[], width: number, height:
   return Math.sqrt(pixelsSquared / metresSquared)
 }
 
-export class PalmPat {
-  private samples: { time: number; scale: number }[] = []
-  private peak = 0
-  private target = ''
+interface Sample {
+  time: number
+  scale: number
+  // 图像归一化纵坐标，向下为正。
+  y: number
+}
 
-  update(time: number, scale: number, target: string) {
+export class PalmPat {
+  private samples: Sample[] = []
+  private stroke?: { direction: 'forward' | 'down'; peak: number }
+
+  update(sample: Sample, overTarget: boolean) {
+    const { time, scale, y } = sample
     const last = this.samples.at(-1)
-    if (!Number.isFinite(scale) || scale <= 0) {
+    if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(y)) {
       this.reset()
       return false
     }
     if (last && time - last.time > 300) this.reset()
-    if (target !== this.target) {
-      this.samples = []
-      this.target = target
-    }
-    this.samples = this.samples.filter(s => time - s.time <= 400)
-    this.samples.push({ time, scale })
-    if (this.peak) {
-      this.peak = Math.max(scale, this.peak)
-      if (last && Math.max(last.scale, scale) <= this.peak * 0.90) {
-        this.peak = 0
-        this.samples = [{ time, scale }]
+    this.samples = this.samples.filter(s => time - s.time <= 480)
+    this.samples.push(sample)
+
+    if (this.stroke) {
+      const forward = this.stroke.direction === 'forward'
+      const position = forward ? scale : y
+      this.stroke.peak = Math.max(position, this.stroke.peak)
+      const release = forward ? this.stroke.peak / 1.08 : this.stroke.peak - 0.045
+      if (last && Math.max(position, forward ? last.scale : last.y) <= release) {
+        this.stroke = undefined
+        this.samples = [sample]
       }
       return false
     }
-    // 起点和终点各需连续两帧，单帧定位抖动不能构成前伸动作。
-    if (!target || this.samples.length < 4) return false
-    const end = Math.min(scale, this.samples.at(-2)!.scale)
-    const starts = this.samples.slice(0, -3)
-    if (starts.some((s, i) => end >= Math.max(s.scale, this.samples[i + 1]!.scale) * 1.16)) {
-      this.peak = scale
-      return true
+    // 全程记录起手，只有落点需要位于目标上。两端各取两帧排除单帧跳点。
+    if (!overTarget || this.samples.length < 4) return false
+    const endScale = Math.min(last!.scale, scale)
+    const endY = Math.min(last!.y, y)
+    for (let i = 1; i < this.samples.length - 2; i++) {
+      const a = this.samples[i - 1]!
+      const b = this.samples[i]!
+      if (endScale >= Math.max(a.scale, b.scale) * 1.10) {
+        this.stroke = { direction: 'forward', peak: scale }
+        return true
+      }
+      const travel = endY - Math.max(a.y, b.y)
+      // 下拍需有可见的中间行程，避免把重新定位时的坐标跳变当作挥拍。
+      if (travel >= 0.075 && travel * 1000 / (time - a.time) >= 0.35 &&
+          this.samples.slice(i + 1, -1).some(s => s.y > b.y + travel * 0.2 && s.y < endY - travel * 0.2)) {
+        this.stroke = { direction: 'down', peak: y }
+        return true
+      }
     }
     return false
   }
 
-  reset() {
+  private reset() {
     this.samples = []
-    this.peak = 0
+    this.stroke = undefined
   }
 }

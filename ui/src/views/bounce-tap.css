@@ -6,7 +6,7 @@
   isolation: isolate;
   overflow: hidden;
   color: var(--ink);
-  background: #c5e5df url('/images/bounce-tap/garden.webp') center / cover;
+  background: #c5e5df var(--landscape) center / cover;
   font-family: ui-rounded, "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
   cursor: auto;
 }
@@ -48,6 +48,7 @@ h1 span:last-child { color: #c67583; transform: rotate(7deg) }
 .play-head span { background: #fff8e3; padding: 6px 12px; border-radius: 20px; font-weight: 800 }
 .field { position: absolute; inset: 32% 4% 7%; display: grid; grid-template: repeat(2,1fr) / repeat(3,1fr); place-items: center }
 .target { background: var(--color); border-radius: 46% 51% 45% 48%; width: min(29vw,28vh,225px); aspect-ratio: 1; font: 900 clamp(36px,9vmin,104px)/1 "Chalkboard SE",ui-rounded,sans-serif !important }
+.target.aimed { outline: 5px solid #fff9dc; outline-offset: 3px }
 .wiggle { animation: shake .3s ease }
 @keyframes shake { 30% { transform: rotate(-8deg) } 70% { transform: rotate(8deg) } }
 .glove { position: fixed; z-index: 5; width: clamp(66px,12vmin,145px); translate: -50% -50%; pointer-events: none; filter: drop-shadow(0 3px 2px #66482855) }
@@ -57,5 +58,5 @@ h1 span:last-child { color: #c67583; transform: rotate(7deg) }
 @media (max-height: 490px) { .menu { inset: 13% 0 9% } h1 { font-size: 44px } .patch { height: 118px; width: min(42vw, 205px) } .patch strong { font-size: 34px } .instruction { margin: 4px 0 10px; padding: 3px 12px } .play-head { top: 18% } }
 @media (max-width: 480px) { nav { font-size: 12px } .menu { inset: 17% 0 26% } .cards { gap: 14px } }
 @media (orientation: portrait) {
-  .garden { background-image: url('/images/bounce-tap/garden-portrait.webp') }
+  .garden { background-image: var(--portrait) }
 }
