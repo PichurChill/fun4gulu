@@ -13,6 +13,10 @@ const messages = {
       loading: '加载中...',
       coming_soon: '更多游戏，敬请期待...',
       games: {
+        "bounce-tap": {
+          title: '蹦蹦跳碰碰',
+          desc: '挥挥小手，在布艺花园里按顺序碰碰数字和字母。'
+        },
         "jump-cat": {
           title: '跳跳猫',
           desc: '体感跳跃小游戏！站在摄像头前跳跃，小猫同步跳跃得分！'
@@ -645,6 +649,10 @@ const messages = {
       loading: 'Loading...',
       coming_soon: 'More games coming soon...',
       games: {
+        "bounce-tap": {
+          title: 'Hop and Tap',
+          desc: 'Move your hands to tap numbers and letters in a felt garden.'
+        },
         "jump-cat": {
           title: 'Jump Cat',
           desc: 'A motion-sensing jumping game! Stand in front of the camera and jump!'
@@ -1277,6 +1285,10 @@ const messages = {
       loading: 'ロード中...',
       coming_soon: 'もっと多くのゲームをお楽しみに...',
       games: {
+        "bounce-tap": {
+          title: 'ぴょんぴょんタッチ',
+          desc: '手を動かして、フェルトのお庭で数字と文字を順番にタッチ。'
+        },
         "jump-cat": {
           title: 'ジャンプ猫',
           desc: '体感ジャンプゲーム！カメラの前に立ってジャンプしよう！'
@@ -1909,6 +1921,10 @@ const messages = {
       loading: '로딩 중...',
       coming_soon: '더 많은 게임이 곧 제공됩니다...',
       games: {
+        "bounce-tap": {
+          title: '폴짝폴짝 톡톡',
+          desc: '펠트 정원에서 손을 움직여 숫자와 글자를 순서대로 톡톡!'
+        },
         "jump-cat": {
           title: '점프 고양이',
           desc: '체감 점프 게임! 카메라 앞에 서서 점프하세요!'
@@ -2541,6 +2557,10 @@ const messages = {
       loading: 'Chargement...',
       coming_soon: 'Plus de jeux à venir...',
       games: {
+        "bounce-tap": {
+          title: 'Saute et touche',
+          desc: 'Touche les nombres et les lettres dans l’ordre au jardin de feutrine.'
+        },
         "jump-cat": {
           title: 'Chat Sauteur',
           desc: 'Jeu de saut sensoriel ! Tenez-vous devant la caméra et sautez !'

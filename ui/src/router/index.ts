@@ -30,6 +30,11 @@ const router = createRouter({
       component: HurdleCatView
     },
     {
+      path: '/bounce-tap',
+      name: 'bounce-tap',
+      component: () => import('../views/BounceTapView.vue')
+    },
+    {
       path: '/tetris',
       name: 'tetris',
       component: TetrisView

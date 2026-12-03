@@ -61,6 +61,7 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const games = [
+  { id: 'bounce-tap', external: true },
   { id: 'ultraman', external: true },
   { id: 'ultraman-duel', external: true },
   { id: 'jump-cat', external: true },
@@ -71,6 +72,7 @@ const games = [
   { id: 'demo2' }
 ]
 function getIcon(id: string) {
+  if (id === 'bounce-tap') return import.meta.env.BASE_URL + 'images/bounce-tap/glove.svg'
   if (id === 'ultraman-duel') {
     // 光之格斗图标：迪迦青 VS 赛罗橙 双头对峙（内联 SVG，固定 48x48）
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(

@@ -69,6 +69,15 @@ async function loadVisionRuntime(): Promise<{ vision: TasksVisionModule; fileset
   return cachedVisionPromise
 }
 
+export async function createHandTracker(delegate: 'CPU' | 'GPU' = 'CPU') {
+  const { vision, fileset } = await loadVisionRuntime()
+  return vision.HandLandmarker.createFromOptions(fileset, {
+    runningMode: 'VIDEO',
+    numHands: 2,
+    baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
+  })
+}
+
 /**
  * 一欧元自适应低通滤波器（One-Euro Filter）：
  * 静止时强抑抖动，高速挥拳/踢腿/闪避时拉高截止频率，降低爆发瞬间的相位延迟与削峰。
@@ -368,11 +377,7 @@ export class UltraPoseTracker {
       this.landmarker = landmarker
 
       if (maxPoses === 1) {
-        const handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-          runningMode: 'VIDEO',
-          numHands: 2,
-          baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
-        })
+        const handLandmarker = await createHandTracker(delegate)
         if (session !== this.session) {
           handLandmarker.close()
           return
