@@ -213,7 +213,7 @@
   position: fixed;
   left: 50%;
   bottom: 12px;
-  width: 178px;
+  width: 130px;
   aspect-ratio: 4 / 3;
   transform: translateX(-50%) translateY(20px);
   background: var(--paper);
@@ -229,17 +229,6 @@
 .shared-cam-dock.battle-mini {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
-}
-
-.shared-cam-dock.wait-center {
-  opacity: 1;
-  bottom: auto;
-  top: 52%;
-  width: min(400px, 86vw);
-  padding: 6px;
-  transform: translate(-50%, -50%);
-  box-shadow: var(--shadow-lg);
-  z-index: 48;
 }
 
 .cam-video {
@@ -877,8 +866,8 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 26;
-  width: min(450px, 86vw);
-  padding: 6px 14px 8px;
+  width: min(340px, 70vw);
+  padding: 4px 10px 5px;
   background: rgba(244, 227, 186, 0.95);
   border: 2px solid var(--ink);
   border-top: 4px solid var(--red);
@@ -1021,8 +1010,8 @@
 
 /* 视口顶部敌方目标血条 */
 .enemy-target-bar {
-  width: min(312px, calc(100% - 92px));
-  padding: 6px 11px 8px;
+  width: min(240px, calc(100% - 92px));
+  padding: 4px 8px 5px;
   background: rgba(244, 227, 186, 0.94);
   border: 1.5px solid var(--ink);
   border-left: 4px solid var(--blue);
@@ -1133,8 +1122,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(306px, calc(100% - 20px));
-  padding: 9px 12px;
+  width: min(240px, calc(100% - 20px));
+  padding: 5px 8px;
   background: rgba(244, 227, 186, 0.95);
   border: 1.5px solid var(--ink);
   border-top: 4px solid var(--red);
@@ -1356,35 +1345,6 @@
   align-items: center;
   justify-content: center;
   background: rgba(26, 20, 13, 0.78);
-}
-
-.pair-wait-mask {
-  justify-content: space-between;
-  padding: 24px 20px 32px;
-}
-
-.pair-wait-header {
-  padding: 12px 22px;
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  border-top: 5px solid var(--red);
-  box-shadow: var(--shadow-md);
-  text-align: center;
-}
-
-.pair-wait-header h2 {
-  margin: 0 0 5px;
-  font-family: var(--display);
-  font-size: 22px;
-  font-weight: 900;
-  color: var(--red);
-}
-
-.pair-wait-header p {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-soft);
 }
 
 .loading-box {

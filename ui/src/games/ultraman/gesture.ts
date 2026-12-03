@@ -456,7 +456,7 @@ export class UltraGestureRecognizer {
       coverage: 'none',
       distanceHint: 'off-center',
       activeCue: now < this.lastCueUntil ? this.lastCue : 'none',
-      lean: this.smoothLean * 0.9,
+      lean: 0,
       lateralVelocity: 0,
       crouching: false,
       crouchDepth: 0,
@@ -875,14 +875,18 @@ export class UltraGestureRecognizer {
     out.beamArmSide = beamSide
     livePose.beamArmSide = beamSide
 
-    // 校验横臂确实向竖臂方向搭靠或与竖臂前臂相交（避免一臂外甩打拳误命中）
+    // 校验两段前臂相交或相接，兼容竖臂肘部搭在横臂中间的 L 型姿势
     const vertE = beamSide === 'left' ? le : re
     const vertW = beamSide === 'left' ? lw : rw
     const flatE = beamSide === 'left' ? re : le
     const flatW = beamSide === 'left' ? rw : lw
-    const flatWristToVert = segmentDistance(flatW, vertE, vertW) / scale
-    const flatPointsToVert = (flatW.x - flatE.x) * (vertE.x - flatE.x) > 0
-    const beamJoined = forearmsCross || (flatWristToVert < 0.44 && flatPointsToVert)
+    const forearmGap = Math.min(
+      segmentDistance(flatE, vertE, vertW),
+      segmentDistance(flatW, vertE, vertW),
+      segmentDistance(vertE, flatE, flatW),
+      segmentDistance(vertW, flatE, flatW),
+    ) / scale
+    const beamJoined = forearmsCross || forearmGap < 0.44
 
     const isBeamPose =
       allowSpecials &&

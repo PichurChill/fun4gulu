@@ -239,6 +239,7 @@ const messages = {
         splitKeys: 'P1：A/D 闪避 · S 防御 · F/G 出拳 · R 飞踢 · T 光轮 · V 光线 · Q 形态\nP2：←/→ 闪避 · ↓ 防御 · J/K 出拳 · I 飞踢 · U 光轮 · L 光线 · O 形态',
         music: '战斗曲',
         sortie: '出击 · 原创特摄曲',
+        musicExternalHint: '请在播放器中点击播放；可播放内容取决于所在地区和账户。',
         guideToggle: '招式图鉴',
         switchFormPreview: '切换形态预览',
         heroRoles: {
@@ -870,6 +871,7 @@ const messages = {
         splitKeys: 'P1: A/D Dodge · S Guard · F/G Punch · R Kick · T Slash · V Ray · Q Form\nP2: ←/→ Dodge · ↓ Guard · J/K Punch · I Kick · U Slash · L Ray · O Form',
         music: 'BGM',
         sortie: 'Sortie · Original Score',
+        musicExternalHint: 'Press play in the player. Availability depends on your region and account.',
         guideToggle: 'Move Guide',
         switchFormPreview: 'Switch Form',
         heroRoles: {
@@ -1501,6 +1503,7 @@ const messages = {
         splitKeys: 'P1: A/D回避 · S防御 · F/G拳 · R蹴 · T光輪 · V光線 · Qタイプ\nP2: ←/→回避 · ↓防御 · J/K拳 · I蹴 · U光輪 · L光線 · Oタイプ',
         music: 'BGM',
         sortie: '出撃 · 特撮スコア',
+        musicExternalHint: 'プレーヤーで再生してください。配信状況は地域とアカウントによって異なります。',
         guideToggle: '技ガイド',
         switchFormPreview: 'タイプ切替',
         heroRoles: {
@@ -2132,6 +2135,7 @@ const messages = {
         splitKeys: 'P1: A/D회피 · S방어 · F/G펀치 · R킥 · T광륜 · V광선 · Q폼\nP2: ←/→회피 · ↓방어 · J/K펀치 · I킥 · U광륜 · L광선 · O폼',
         music: '전투곡',
         sortie: '출격 · 오리지널 스코어',
+        musicExternalHint: '플레이어에서 재생을 누르세요. 이용 가능 여부는 지역과 계정에 따라 다릅니다.',
         guideToggle: '기술 가이드',
         switchFormPreview: '폼 전환',
         heroRoles: {
@@ -2763,6 +2767,7 @@ const messages = {
         splitKeys: "J1: A/D Esquive · S Garde · F/G Poing · R Pied · T Disque · V Rayon · Q Forme\nJ2: ←/→ Esquive · ↓ Garde · J/K Poing · I Pied · U Disque · L Rayon · O Forme",
         music: "Musique",
         sortie: "Sortie · Thème original",
+        musicExternalHint: "Lancez la lecture dans le lecteur. La disponibilité dépend de votre région et de votre compte.",
         guideToggle: "Guide des coups",
         switchFormPreview: "Changer forme",
         heroRoles: {

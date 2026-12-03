@@ -25,7 +25,7 @@ let duckRestoreTimer: number | null = null
 const albums: Record<string, string> = {
   tiga: 'https://embed.music.apple.com/jp/album/1593599180?i=1593599187',
   dyna: 'https://embed.music.apple.com/jp/album/534110680?i=534110805',
-  zeta: 'https://embed.music.apple.com/jp/album/1703538563?i=5341108564',
+  zeta: 'https://embed.music.apple.com/jp/album/1857554631?i=1857554637',
 }
 
 async function syncAudioPlayback() {
@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
       <span>{{ t('message.ultramanView.music') }}</span>
     </button>
     <div
-      v-show="panel || (playing && !muted && albums[track]) || blocked"
+      v-show="panel || blocked"
       class="music-panel"
       @click.stop
     >
@@ -140,6 +140,9 @@ onBeforeUnmount(() => {
         :title="t('message.ultramanView.music')"
         allow="autoplay; encrypted-media"
       />
+      <span v-if="playing && !muted && albums[track]" class="music-hint">
+        {{ t('message.ultramanView.musicExternalHint') }}
+      </span>
       <button v-if="blocked" type="button" class="unlock-btn" @click="syncAudioPlayback">
         <svg class="play-svg" viewBox="0 0 16 16" fill="currentColor">
           <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
@@ -250,5 +253,10 @@ iframe {
   border: 0;
   width: min(290px, 78vw);
   height: 150px;
+}
+
+.music-hint {
+  font-size: 11px;
+  line-height: 1.4;
 }
 </style>

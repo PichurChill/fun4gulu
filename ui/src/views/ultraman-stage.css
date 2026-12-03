@@ -426,19 +426,19 @@
 .live-cam-frame.battle-compact {
   left: 18px;
   bottom: 126px;
-  width: 174px;
+  width: 132px;
 }
 
 .live-cam-frame.battle-minimized {
   left: 18px;
   bottom: 126px;
-  width: 174px;
+  width: 132px;
 }
 
 .live-cam-frame.battle-expanded {
   left: 18px;
   bottom: 126px;
-  width: 268px;
+  width: 210px;
 }
 
 /* 幕 0 变身仪式：右侧胶片取景相框 */
@@ -2271,14 +2271,14 @@
     right: calc(10px + env(safe-area-inset-right));
     bottom: auto;
     top: calc(88px + env(safe-area-inset-top));
-    width: 108px;
+    width: 90px;
   }
   .live-cam-frame.battle-expanded {
     left: auto;
     right: calc(10px + env(safe-area-inset-right));
     bottom: auto;
     top: calc(88px + env(safe-area-inset-top));
-    width: 160px;
+    width: 140px;
   }
   .radar-footer {
     padding: 3px 6px;
@@ -2649,13 +2649,13 @@
     position: relative;
     inset: auto;
     align-self: end;
-    width: min(120px, 34vw);
+    width: min(92px, 26vw);
     margin: 6px var(--hud-right) 0 0;
     box-shadow: var(--shadow-sm);
   }
 
   .battle-layout > .live-cam-frame.battle-expanded {
-    width: min(158px, 37vw);
+    width: min(140px, 34vw);
   }
 
   .battle-layout .radar-viewport:not(.collapsed) {
@@ -2736,7 +2736,23 @@
     bottom: 84px;
     top: auto;
     right: auto;
-    width: 118px;
+    width: min(96px, 16vw);
+  }
+  .live-cam-frame.battle-expanded {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: 84px;
+    top: auto;
+    right: auto;
+    width: min(150px, 24vw);
+  }
+  .boss-slim-hud {
+    max-width: 300px;
+    justify-self: center;
+    width: 100%;
+  }
+  .hero-cockpit-panel {
+    width: min(210px, 30vw);
+    padding: 4px 7px;
   }
   .grapple-hud,
   .finisher-bar-hud {

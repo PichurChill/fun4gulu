@@ -49,7 +49,6 @@ const startingCamera = ref(false)
 const startingMatch = ref(false)
 const cameraError = ref('')
 const tracked = ref<[boolean, boolean]>([false, false])
-const forcePairBypass = ref(false)
 const floatingHits = [ref<FloatingDamageEvent[]>([]), ref<FloatingDamageEvent[]>([])] as const
 const floatTimers = new Map<number, number>()
 const slotFlash = ref<[PvpFighterHud['impactFlashKind'], PvpFighterHud['impactFlashKind']]>([
@@ -169,21 +168,12 @@ const stageLoadingText = computed(() => {
   }
   return ''
 })
-const pairReady = computed(
-  () =>
-    mode.value !== 'camera' ||
-    forcePairBypass.value ||
-    (tracked.value[0] && tracked.value[1]),
-)
-const needPairWaitOverlay = computed(
-  () => isBattleStage.value && mode.value === 'camera' && !pairReady.value,
-)
 const engineActive = computed(
   () =>
     foreground.value &&
     (hud.phase === 'menu' ||
       hud.phase === 'match-over' ||
-      (isBattleStage.value && pairReady.value)),
+      isBattleStage.value),
 )
 
 let engine: UltramanSplitPvpEngine | null = null
@@ -242,7 +232,7 @@ tracker.onPoses = (poses, now, width, height) => {
     }
   }
 
-  if (!isBattleStage.value || !pairReady.value) return
+  if (!isBattleStage.value) return
   slots.forEach((i) => {
     const pose = lanes[i]?.[0]
     engine?.feedPlayerPose(
@@ -311,7 +301,6 @@ async function handleStartDuel(overrideMode?: ControlMode) {
     engine.setControlMode(overrideMode)
   }
   cameraError.value = ''
-  forcePairBypass.value = false
   engine.audio.unlock()
   tracker.stop(videoRef.value)
 
@@ -345,7 +334,6 @@ async function handleStartDuel(overrideMode?: ControlMode) {
 function handleExitToMenu() {
   tracker.stop(videoRef.value)
   clearHeldKeys()
-  forcePairBypass.value = false
   tracked.value = [false, false]
   engine?.stopToMenu()
 }
@@ -559,7 +547,7 @@ onBeforeUnmount(() => {
             }}
           </span>
         </div>
-        <UltraSoundtrack inline :playing="isBattleStage && pairReady" :muted="muted" />
+        <UltraSoundtrack inline :playing="isBattleStage" :muted="muted" />
         <button type="button" class="tac-btn" @click="toggleMute">
           {{ msg(muted ? 'mute' : 'unmute') }}
         </button>
@@ -598,8 +586,7 @@ onBeforeUnmount(() => {
     <div
       class="shared-cam-dock"
       :class="{
-        'wait-center': needPairWaitOverlay,
-        'battle-mini': isBattleStage && mode === 'camera' && pairReady,
+        'battle-mini': isBattleStage && mode === 'camera',
       }"
     >
       <video ref="videoRef" muted autoplay playsinline class="cam-video" />
@@ -823,19 +810,6 @@ onBeforeUnmount(() => {
         <div class="loading-track">
           <div class="loading-fill" :style="{ width: hud.loadingProgress + '%' }" />
         </div>
-      </div>
-    </div>
-
-    <!-- ================= 双人体感入镜校准引导层 ================= -->
-    <div v-if="needPairWaitOverlay" class="overlay-mask pair-wait-mask">
-      <div class="pair-wait-header">
-        <h2>{{ msg('waitingPair') }}</h2>
-        <p>{{ msg('splitHelp') }}</p>
-      </div>
-      <div class="pair-wait-footer">
-        <button type="button" class="tac-btn accent" @click="forcePairBypass = true">
-          {{ msg('forceStartSingle') }}
-        </button>
       </div>
     </div>
 

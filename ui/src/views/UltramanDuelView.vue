@@ -925,7 +925,7 @@ onUnmounted(() => {
   position: fixed;
   right: 18px;
   bottom: 18px;
-  width: 224px;
+  width: 160px;
   border-radius: 12px;
   overflow: hidden;
   background: rgba(8, 15, 28, 0.88);
@@ -946,8 +946,8 @@ onUnmounted(() => {
 
 .pip-video {
   display: block;
-  width: 224px;
-  height: 168px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
   object-fit: cover;
   transform: scaleX(-1);
 }
@@ -956,8 +956,8 @@ onUnmounted(() => {
   position: absolute;
   top: 0;
   left: 0;
-  width: 224px;
-  height: 168px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
   pointer-events: none;
 }
 
@@ -1872,19 +1872,34 @@ onUnmounted(() => {
     justify-content: center;
   }
   .camera-pip {
-    width: 156px;
+    width: 120px;
     bottom: auto;
     top: 216px;
   }
   .pip-video,
   .pip-skeleton {
-    width: 156px;
-    height: 117px;
+    width: 100%;
+    height: auto;
   }
   .skill-banner {
     top: 58px;
     font-size: 15px;
     padding: 5px 14px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .camera-pip {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+    width: min(104px, 16vw);
+  }
+  .hud-tools-fixed {
+    top: 82px;
+  }
+  .pip-row {
+    padding: 1px 0;
   }
 }
 </style>
