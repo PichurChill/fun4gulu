@@ -4,6 +4,8 @@ import { createHandTracker } from '../games/ultraman/poseTracker'
 import { GardenMusic } from '../games/bounce-tap/music'
 import { label, limit, makeRound, type Mode } from '../games/bounce-tap/round'
 
+import { palmScale, PalmPat } from '../games/bounce-tap/pat'
+
 const garden = ref<HTMLElement>()
 const camera = ref<HTMLVideoElement>()
 const phase = ref<'menu' | 'play' | 'done'>('menu')
@@ -15,7 +17,7 @@ const notice = ref('')
 const music = new GardenMusic()
 const sound = ref(true)
 const soundStarted = ref(false)
-const hands = ref<{ x: number; y: number; left: boolean }[]>([])
+const hands = ref<{ x: number; y: number; left: boolean; pat: boolean }[]>([])
 const holding = ref('')
 const fill = ref(0)
 const tip = computed(() => cameraState.value === 'ready'
@@ -28,7 +30,7 @@ let frame = 0
 let disposed = false
 let lastTime = -1
 let holdStart = 0
-let contacts = new Set<string>()
+const pats = new Map<string, PalmPat>()
 let locked = ''
 const sparkle = ref<{ x: number; y: number; key: number }>()
 const wrong = ref(0)
@@ -48,6 +50,7 @@ function toggleSound() {
 function start(chosen: Mode) {
   void startMusic()
   mode.value = chosen
+  pats.clear()
   next.value = 1
   targets.value = makeRound(chosen, 1)
   phase.value = 'play'
@@ -73,21 +76,22 @@ function clearHover() {
   holding.value = ''
   fill.value = 0
   locked = ''
-  contacts.clear()
+  pats.clear()
 }
 function interact(now: number) {
   const touched = new Map<string, HTMLElement>()
+  const strikes = new Map<string, HTMLElement>()
   for (const hand of hands.value) {
     const el = document.elementFromPoint(hand.x, hand.y)?.closest<HTMLElement>('[data-hand]')
-    if (el && garden.value?.contains(el)) touched.set(el.dataset.hand!, el)
+    if (!el || !garden.value?.contains(el)) continue
+    const id = el.dataset.hand!
+    touched.set(id, el)
+    if (hand.pat && /^\d+$/.test(id)) strikes.set(id, el)
   }
-  const previous = contacts
-  contacts = new Set(touched.keys())
   const expected = String(next.value)
   if (phase.value === 'play') {
-    const entered = [...touched.keys()].filter(id => /^\d+$/.test(id) && !previous.has(id))
-    const id = entered.includes(expected) ? expected : entered[0]
-    if (id) hit(Number(id), touched.get(id)!)
+    const id = strikes.has(expected) ? expected : strikes.keys().next().value
+    if (id) hit(Number(id), strikes.get(id)!)
   }
   if (locked && !touched.has(locked)) locked = ''
   const controls = [...touched.keys()].filter(id => !/^\d+$/.test(id))
@@ -122,10 +126,24 @@ function detect(now: number) {
       lastTime = video.currentTime
       const result = detector!.detectForVideo(video, now)
       const rect = garden.value!.getBoundingClientRect()
+      const sides = result.handedness.map(categories => categories[0]?.categoryName)
+      for (const side of pats.keys()) {
+        if (sides.filter(s => s === side).length !== 1) pats.delete(side)
+      }
       hands.value = result.landmarks.map((points, index) => {
         const palm = points[9]!
-        return { x: rect.left + (1 - palm.x) * rect.width, y: rect.top + palm.y * rect.height,
-          left: result.handedness[index]?.[0]?.categoryName === 'Left' }
+        const x = rect.left + (1 - palm.x) * rect.width
+        const y = rect.top + palm.y * rect.height
+        const side = sides[index]
+        let pat = false
+        if (phase.value === 'play' && side && sides.indexOf(side) === sides.lastIndexOf(side)) {
+          const tracker = pats.get(side) ?? new PalmPat()
+          pats.set(side, tracker)
+          const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('.target')?.dataset.hand
+          const scale = palmScale(points, result.worldLandmarks[index]!, video.videoWidth, video.videoHeight)
+          pat = tracker.update(now, scale, target ?? '')
+        }
+        return { pat, x, y, left: side === 'Left' }
       })
       interact(now)
     }
@@ -184,7 +202,7 @@ onBeforeUnmount(() => { disposed = true; releaseCamera(); music.stop(); clearTim
     </main>
     <template v-else-if="phase === 'play'">
       <header class="play-head"><button class="pill" data-hand="menu" :class="{ dwell: holding === 'menu' }" @click="phase = 'menu'">‹ 选模式</button>
-        <h2>碰碰 <em>{{ label(mode, next) }}</em></h2><span>{{ next - 1 }} / {{ limit(mode) }}</span>
+        <div class="cue"><h2>拍拍 <em>{{ label(mode, next) }}</em></h2><small>对准目标，朝镜头拍一下</small></div><span>{{ next - 1 }} / {{ limit(mode) }}</span>
       </header>
       <div class="field">
         <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" class="target" :class="{ wiggle: wrong === t.value }" :data-hand="t.value"
