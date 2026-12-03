@@ -4,7 +4,7 @@ import { createHandTracker } from '../games/ultraman/poseTracker'
 import { GardenMusic } from '../games/bounce-tap/music'
 import { label, limit, makeRound, type Mode } from '../games/bounce-tap/round'
 
-import { palmScale, PalmPat } from '../games/bounce-tap/pat'
+import { measurePalm, PalmPat, touchedTarget } from '../games/bounce-tap/pat'
 
 const themes = ['garden', 'ginger', 'reef'] as const
 const themeIndex = ref(Math.floor(Math.random() * themes.length))
@@ -28,7 +28,9 @@ const notice = ref('')
 const music = new GardenMusic()
 const sound = ref(true)
 const soundStarted = ref(false)
-const hands = ref<{ x: number; y: number; left: boolean; target?: string; pat: boolean }[]>([])
+const hands = ref<{ x: number; y: number; left: boolean; target?: string }[]>([])
+const gloves = ref<HTMLImageElement[]>([])
+const targetButtons = ref<HTMLButtonElement[]>([])
 const holding = ref('')
 const fill = ref(0)
 const tip = computed(() => cameraState.value === 'ready'
@@ -89,15 +91,13 @@ function clearHover() {
   locked = ''
   pats.clear()
 }
-function interact(now: number) {
+function interact(now: number, strikes: Map<string, HTMLElement>) {
   const touched = new Map<string, HTMLElement>()
-  const strikes = new Map<string, HTMLElement>()
   for (const hand of hands.value) {
     const el = document.elementFromPoint(hand.x, hand.y)?.closest<HTMLElement>('[data-hand]')
     if (!el || !garden.value?.contains(el)) continue
     const id = el.dataset.hand!
     touched.set(id, el)
-    if (hand.pat && /^\d+$/.test(id)) strikes.set(id, el)
   }
   const expected = String(next.value)
   if (phase.value === 'play') {
@@ -138,25 +138,30 @@ function detect(now: number) {
       const result = detector!.detectForVideo(video, now)
       const rect = garden.value!.getBoundingClientRect()
       const sides = result.handedness.map(categories => categories[0]?.categoryName)
-      for (const side of pats.keys()) {
-        if (sides.filter(s => s === side).length !== 1) pats.delete(side)
-      }
+      const buttons = targetButtons.value.map(el => {
+        const box = el.getBoundingClientRect()
+        return { el, x: box.left + box.width / 2, y: box.top + box.height / 2, radius: box.width / 2 }
+      })
+      const gloveRadius = (gloves.value[0]?.getBoundingClientRect().width ?? 0) / 2
+      const strikes = new Map<string, HTMLElement>()
       hands.value = result.landmarks.map((points, index) => {
         const palm = points[9]!
         const x = rect.left + (1 - palm.x) * rect.width
         const y = rect.top + palm.y * rect.height
         const side = sides[index]
-        const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('.target')?.dataset.hand
-        let pat = false
+        const button = touchedTarget(x, y, gloveRadius, buttons)
+        const target = button?.el.dataset.hand
         if (phase.value === 'play' && side && sides.indexOf(side) === sides.lastIndexOf(side)) {
           const tracker = pats.get(side) ?? new PalmPat()
           pats.set(side, tracker)
-          const scale = palmScale(points, result.worldLandmarks[index]!, video.videoWidth, video.videoHeight)
-          pat = tracker.update({ time: now, scale, y: palm.y }, Boolean(target))
+          const palmLength = measurePalm(points, video.videoWidth / video.videoHeight)
+          if (tracker.update({ time: now, y: palm.y, palmLength }, target) && button && target) {
+            strikes.set(target, button.el)
+          }
         }
-        return { pat, x, y, target, left: side === 'Left' }
+        return { x, y, target, left: side === 'Left' }
       })
-      interact(now)
+      interact(now, strikes)
     }
     frame = requestAnimationFrame(detect)
   } catch (err) { failCamera(err) }
@@ -222,7 +227,7 @@ onBeforeUnmount(() => { viewportObserver.disconnect(); disposed = true; releaseC
         <div class="cue"><h2>拍拍 <em>{{ label(mode, next) }}</em></h2><small>朝镜头拍，或抬手向下拍</small></div><span>{{ next - 1 }} / {{ limit(mode) }}</span>
       </header>
       <div class="field">
-        <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" class="target" :class="{ wiggle: wrong === t.value, aimed: hands.some(hand => hand.target === String(t.value)) }" :data-hand="t.value"
+        <button v-for="t in targets.filter(t => t.value >= next)" :key="t.value" ref="targetButtons" class="target" :class="{ wiggle: wrong === t.value, aimed: hands.some(hand => hand.target === String(t.value)) }" :data-hand="t.value"
           :style="{ gridArea: 'slot' + t.cell, '--color': ['#ffb79c','#ffe18b','#b8dad3'][t.value % 3] }"
           @click="hit(t.value, $event.currentTarget as HTMLElement)">{{ label(mode,t.value) }}</button>
       </div>
@@ -231,7 +236,7 @@ onBeforeUnmount(() => { viewportObserver.disconnect(); disposed = true; releaseC
     <main v-else class="menu finish"><strong>✦</strong><h2>全部碰到了！</h2><p>你收集了 {{ limit(mode) }} 个{{ mode === 'numbers' ? '数字' : '字母' }}</p>
       <button class="pill" data-hand="again" :class="{ dwell: holding === 'again' }" @click="returnToMenu">再玩一次</button>
     </main>
-    <img v-for="(hand,i) in hands" :key="i" alt="" class="glove" :src="glove" :style="{ left: hand.x+'px', top: hand.y+'px', scale: hand.left ? '-1 1' : '1 1' }" />
+    <img v-for="(hand,i) in hands" :key="i" ref="gloves" alt="" class="glove" :src="glove" :style="{ left: hand.x+'px', top: hand.y+'px', scale: hand.left ? '-1 1' : '1 1' }" />
   </div>
 </template>
 
