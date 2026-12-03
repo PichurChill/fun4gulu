@@ -12,7 +12,7 @@ const props = withDefaults(
 )
 
 const { t } = useI18n()
-const track = ref('sortie')
+const track = defineModel<string>('track', { default: 'sortie' })
 const panel = ref(false)
 const player = ref<HTMLAudioElement>()
 const blocked = ref(false)
@@ -23,6 +23,7 @@ const BASE_VOLUME = 0.26
 let duckRestoreTimer: number | null = null
 
 const albums: Record<string, string> = {
+  tiga: 'https://embed.music.apple.com/jp/album/1593599180?i=1593599187',
   dyna: 'https://embed.music.apple.com/jp/album/534110680?i=534110805',
   zeta: 'https://embed.music.apple.com/jp/album/1703538563?i=5341108564',
 }
@@ -89,6 +90,7 @@ watch(
 )
 
 onMounted(() => {
+  void syncAudioPlayback()
   document.addEventListener('pointerdown', handleOutsideClick)
   window.addEventListener('ultra-bgm-duck', handleBgmDuck)
 })
@@ -126,6 +128,7 @@ onBeforeUnmount(() => {
     >
       <select v-show="panel" v-model="track" :aria-label="t('message.ultramanView.music')">
         <option value="sortie">{{ t('message.ultramanView.sortie') }}</option>
+        <option value="tiga">TV · {{ t('message.ultramanView.heroNames.tiga') }} · 光を継ぐもの</option>
         <option value="dyna">TV · {{ t('message.ultramanView.heroNames.dyna') }}</option>
         <option value="zeta">TV · {{ t('message.ultramanView.heroNames.zeta') }}</option>
         <option value="off">{{ t('message.ultramanView.mute') }}</option>

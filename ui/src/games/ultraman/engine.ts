@@ -724,6 +724,7 @@ export class UltramanGameEngine {
             burstColor: form.burstColor,
           }
         : this.heroProfile,
+      this.heroProfile.id === 'tiga' && form?.id === 'multi',
     )
   }
 
@@ -2493,12 +2494,13 @@ export class UltramanGameEngine {
             : 'hit'
     this.hero.triggerAction(hurtAction, hurtAction === 'hit-heavy' ? 0.54 : 0.4)
     this.hero.triggerHurtFlash(1)
-    this.audio.playHeroHurt()
-    this.addHitStop(0.075)
+    this.audio.playHeroHurt(attack)
+    this.addHitStop(hurtAction === 'hit-heavy' ? 0.075 : 0.035)
     this.addTrauma(0.56)
     this.triggerImpactFlash('hurt')
 
-    const hurtPos = new THREE.Vector3(this.hero.currentX, 9.5, this.hero.baseZ - 1.2)
+    const hurtPos = this.hero.getTargetCenter()
+    hurtPos.y += attack === 'melee-high' ? 2.4 : attack === 'melee-low' ? -4.5 : 0
     this.effects.spawnBurst(hurtPos, 0xff4444, 18, 22, 1.12)
     this.effects.spawnImpactRing(hurtPos, 0xff8888, 5.8)
     this.effects.spawnHitFlash(hurtPos, 0xff8888, 1.2)
@@ -2591,8 +2593,6 @@ export class UltramanGameEngine {
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt)
       dt = rawDt * 0.16
-      // 顿帧冻结期间单独驱动怪兽高频肉体微抖，呈现拳拳到肉的扎实硬直震感！
-      this.kaiju.stepHitstopVibration(rawDt)
     } else if (this.bulletTimeLeft > 0) {
       this.bulletTimeLeft = Math.max(0, this.bulletTimeLeft - rawDt)
       dt = rawDt * 0.42

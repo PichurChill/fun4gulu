@@ -1,4 +1,4 @@
-import type { ConcreteSceneTheme, HeroId, MonsterSpec } from './types'
+import type { ConcreteSceneTheme, HeroId, MonsterAttackKind, MonsterSpec } from './types'
 
 export type TransformSfxKind = 'rise' | 'open' | 'type'
 
@@ -623,7 +623,13 @@ export class UltraAudio {
     this.playSubBassHit(0.55, 0.18)
   }
 
-  public playHeroHurt() {
+  public playHeroHurt(attack?: MonsterAttackKind) {
+    if (attack === 'charge' || attack === 'melee' || attack === 'melee-high' || attack === 'melee-low') {
+      this.playSample(attack === 'charge' ? 'heavy-impact' : 'punch-2', {
+        volume: 0.78,
+        rate: attack === 'melee-low' ? 0.84 : 0.96,
+      })
+    }
     this.playSample('hero-hurt', { volume: 0.86, rate: 0.9, rateJitter: 0.05 })
     this.playSubBassHit(0.85, 0.24)
   }

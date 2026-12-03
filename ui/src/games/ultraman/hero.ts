@@ -571,7 +571,7 @@ export class HeroController {
       this.restAnkleY = Math.min(
         footL.getWorldPosition(new THREE.Vector3()).y,
         footR.getWorldPosition(new THREE.Vector3()).y,
-      )
+      ) - this.root.position.y
     }
 
     this.setForm(profile.forms?.[0] ?? null)
@@ -1650,7 +1650,14 @@ export class HeroController {
     }
 
     this.applyPresetPoseFrame(finalPose, progress)
-    this.applyBoneSmoothing(inputDt, this.action !== 'idle')
+    this.applyBoneSmoothing(dt, this.action !== 'idle')
+    // 用最终骨骼姿态校准支撑面，空翻绕腰旋转期间保留模型轴心。
+    const rotatingAroundWaist = this.action === 'backflip-land' && progress < 0.62
+    const preserveAirborneLegs = finalPose.legMode === 'custom' && this.combatVaultY > 0.05
+    if (!rotatingAroundWaist && !preserveAirborneLegs) {
+      this.alignStandingFeetAndGround(this.combatVaultY)
+      this.root.updateMatrixWorld(true)
+    }
   }
 
   private updateVictoryAscent(dt: number) {
@@ -1909,16 +1916,10 @@ export class HeroController {
           1,
           setVec3FromTuple(tmpPoseV2, legs.normR),
         )
-        // 地面单腿支撑踢腿/角力/变身时依然校准支腿脚底贴地
-        if (this.combatVaultY <= 0.05 && this.action !== 'backflip-land') {
-          this.alignStandingFeetAndGround(0)
-        }
       } else if (pose.legMode === 'relaxed') {
         this.applyRelaxedStandingLegs(pose.crouchFlex, strideAmp)
-        this.alignStandingFeetAndGround(this.combatVaultY)
       } else {
         this.applyAthleticStanceLegs(pose.crouchFlex, pose.jumpTuck, strideAmp)
-        this.alignStandingFeetAndGround(this.combatVaultY)
       }
 
       // 3. 骨盆 + 多节脊柱分级扭转 + 头部锁视目标

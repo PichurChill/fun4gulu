@@ -399,6 +399,7 @@ export class BattleEffects {
   private readonly heroImpactSprite: THREE.Sprite
   private heroBeamActive = false
   private heroBeamSuper = false
+  private zeperionBeam = false
   private heroBeamColorHex = 0x38d9ff
   private heroBeamTime = 0
   private heroBeamDuration = 1.4
@@ -1074,7 +1075,8 @@ export class BattleEffects {
     }
   }
 
-  public setHeroTheme(profile: HeroProfile) {
+  public setHeroTheme(profile: HeroProfile, zeperionBeam = false) {
+    this.zeperionBeam = zeperionBeam
     this.themeBeamColor = profile.beamColor
     this.themeBeamSuperColor = profile.beamSuperColor
     this.themeDiscColor = profile.discColor
@@ -1314,7 +1316,7 @@ export class BattleEffects {
     this.heroBeamTime = 0
     this.heroBeamDuration = durationOverride ?? (isSuper ? 2.1 : 1.35)
     this.heroBeamGroup.visible = true
-    const colorHex = isSuper ? this.themeBeamSuperColor : this.themeBeamColor
+    const colorHex = this.zeperionBeam ? 0xe8ddff : isSuper ? this.themeBeamSuperColor : this.themeBeamColor
     this.heroBeamColorHex = colorHex
     this.heroBeamOuter.material.uniforms.uColor!.value.setHex(colorHex)
     this.heroBeamInner.material.uniforms.uSurge!.value = isSuper ? 1 : 0.56
@@ -1747,6 +1749,7 @@ export class BattleEffects {
 
   /** 动态生成 3D 粗电弧条带（零 GC 复用临时向量） */
   private updateBeamLightningRibbons(
+    forearm: [THREE.Vector3, THREE.Vector3],
     from: THREE.Vector3,
     to: THREE.Vector3,
     impact: THREE.Vector3 | null,
@@ -1768,6 +1771,14 @@ export class BattleEffects {
       const arc = this.beamLightningRibbons[i]!
       for (let j = 0; j < arc.segments; j++) {
         const t = j / (arc.segments - 1)
+        if (this.zeperionBeam) {
+          // 四条平行光丝沿前臂排开，末端汇入受击点。
+          const offset = (i / (this.beamLightningRibbons.length - 1) - 0.58) * (1 - t ** 4)
+          arc.pts[j]!.lerpVectors(from, to, t)
+            .addScaledVector(forearm[1], offset)
+            .addScaledVector(forearm[0], -offset)
+          continue
+        }
         const phase = t * len * 0.92 - this.heroBeamTime * 17 + i * Math.PI * 0.5
         const ang = phase + Math.sin(phase * 3.0) * 0.22
         const spread = radius * Math.sin(t * Math.PI) * (1.05 + 0.24 * Math.sin(phase * 2.4))
@@ -1783,7 +1794,7 @@ export class BattleEffects {
         arc.baseWidth * (this.heroBeamSuper ? 1.25 : 0.95) * (this.clashActive ? 0.78 : 1.0),
         this.tmpCam,
       )
-      arc.mesh.material.opacity = 0.56 * fade
+      arc.mesh.material.opacity = (this.zeperionBeam ? 0.88 : 0.56) * fade
     }
 
     for (const arc of this.impactArcRibbons) {
@@ -1863,7 +1874,7 @@ export class BattleEffects {
         inner.uFade!.value = outer.uFade!.value = fade
         inner.uLength!.value = outer.uLength!.value = length
         this.alignCylinder(this.heroBeamInner, heroOrigin, end, baseR * 0.35 * pulse)
-        this.alignCylinder(this.heroBeamOuter, heroOrigin, end, baseR * pulse)
+        this.alignCylinder(this.heroBeamOuter, heroOrigin, end, baseR * pulse * (this.zeperionBeam ? 0.42 : 1))
 
         // 光束到达后才在护甲表面前方点亮命中，发射途中只显示向前推进的光束。
         const landed = !this.clashActive && reveal === 1
@@ -1871,7 +1882,7 @@ export class BattleEffects {
           ? this.tmpBeamImpact.copy(end).lerp(heroOrigin, 0.85 / Math.max(0.85, length))
           : null
         this.updateBeamLightningRibbons(
-          heroOrigin, end, this.clashActive && this.clashShowCore ? end : impact, baseR, fade,
+          heroBeamSegment, heroOrigin, end, this.clashActive && this.clashShowCore ? end : impact, baseR, fade,
         )
 
         if (!this.clashActive && prevBeamTime === 0) {

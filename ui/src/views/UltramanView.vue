@@ -58,6 +58,7 @@ const pendingGameMode = ref<GameMode>('story')
 const SCENE_THEMES: SceneTheme[] = ['auto', 'city', 'seaside', 'mountain', 'volcano']
 const CONCRETE_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volcano']
 const muted = ref(false)
+const soundtrack = ref('sortie')
 const showSkeleton = ref(true)
 const radarExpanded = ref(false)
 const radarMinimized = ref(false)
@@ -1366,7 +1367,7 @@ onUnmounted(() => {
             <span class="mini-spinner" />
             {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
-          <UltraSoundtrack inline :playing="false" :muted="muted" />
+          <UltraSoundtrack v-model:track="soundtrack" inline :playing="false" :muted="muted" />
           <button type="button" class="tac-btn" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
           </button>
@@ -1981,7 +1982,7 @@ onUnmounted(() => {
                 <strong>{{ t(`message.ultramanView.arenas.${hud.activeTheme}`) }}</strong>
               </button>
               <div class="menu-item-row">
-                <UltraSoundtrack inline :playing="isPlaying" :muted="muted" />
+                <UltraSoundtrack v-model:track="soundtrack" inline :playing="isPlaying" :muted="muted" />
                 <button type="button" class="tac-btn compact-btn" @click="toggleMute">
                   {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
                 </button>

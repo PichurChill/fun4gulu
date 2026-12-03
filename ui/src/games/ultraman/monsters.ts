@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { KaijuEncounter, WINDUP_TIME } from './encounter'
+import { KaijuEncounter, strikeExtension, WINDUP_TIME } from './encounter'
 import type { MonsterSpec, StrikeHeight } from './types'
 
 export const MONSTER_WAVES: MonsterSpec[] = [
@@ -145,12 +145,9 @@ export class KaijuController {
   public stageTargetX: number | null = null
   private smoothStageZ = -1.6
 
-  // 部位受击反馈与顿帧高频微抖状态
+  // 受击方向与部位
   private recoilSide = 0
   private recoilHeight: StrikeHeight = 'mid'
-  private hitVibrateTime = 0
-  private hitVibrateIntensity = 0
-  private hitVibratePhase = 0
   public hitFlash = 0
 
   private readonly upperDirection = new THREE.Vector3()
@@ -386,7 +383,6 @@ export class KaijuController {
     this.stageTargetX = null
     this.lungeOffsetZ = 0
     this.hitFlash = 0
-    this.hitVibrateTime = 0
     this.patrolPhase = 0
     this.stepPhase = 0
     this.encounter.reset()
@@ -482,24 +478,11 @@ export class KaijuController {
     this.recoilSide = side === 'left' ? 1 : side === 'right' ? -1 : 0
     this.recoilHeight = height
     this.hitFlash = Math.min(1, Math.max(this.hitFlash, strength))
-    this.hitVibrateTime = Math.max(this.hitVibrateTime, 0.14 + strength * 0.1)
-    this.hitVibrateIntensity = Math.max(this.hitVibrateIntensity, 0.35 + strength * 0.55)
   }
 
   /** 兼容旧调用 */
   public triggerHitFlash(strength = 1, side?: 'left' | 'right') {
     this.triggerHitReaction(strength, side, 'mid')
-  }
-
-  /** 在顿帧（Hitstop）冻结主逻辑期间单独驱动怪兽高频肉体震颤，强化硬核实打质感 */
-  public stepHitstopVibration(rawDt: number) {
-    if (!this.model || this.hitVibrateTime <= 0) return
-    this.hitVibrateTime = Math.max(0, this.hitVibrateTime - rawDt)
-    this.hitVibratePhase += rawDt * 95
-    const amp = this.hitVibrateIntensity * Math.min(1, this.hitVibrateTime * 6)
-    this.root.position.x = this.currentX + Math.sin(this.hitVibratePhase) * amp
-    this.root.position.z = this.currentZ + Math.cos(this.hitVibratePhase * 1.3) * amp * 0.5
-    this.root.updateMatrixWorld(true)
   }
 
   /** 根据英雄站位与当前怪兽真实前探深度，计算零穿模的推荐怪兽基础站位 Z */
@@ -551,7 +534,6 @@ export class KaijuController {
     }
 
     this.hitFlash = Math.max(0, this.hitFlash - dt * 4.8)
-    this.hitVibrateTime = Math.max(0, this.hitVibrateTime - dt)
     this.uHitFlash.value = this.hitFlash
     this.uRimColor.value.setHex(this.spec.accentColor)
 
@@ -711,7 +693,7 @@ export class KaijuController {
         pitchX = this.recoilHeight === 'high' ? -0.44 * p : this.recoilHeight === 'low' ? 0.24 * p : -0.28 * p
         posY += this.recoilHeight === 'low' ? -0.85 * p : 0
         this.lungeOffsetZ = -(this.recoilHeight === 'mid' ? 2.4 : 1.7) * p
-        rollZ = Math.sin(this.stateTime * 42) * 0.14 * p
+        rollZ = this.recoilSide * 0.14 * p
       } else if (this.state === 'staggered' || this.state === 'recovering') {
         const broken = this.state === 'staggered'
         const duration = broken ? 1.85 : 0.8
@@ -740,7 +722,7 @@ export class KaijuController {
         }
         rollZ = Math.sin(elapsedTime * 26) * 0.05 * p
       } else if (this.state === 'attack') {
-        const p = Math.sin(Math.min(1, this.stateTime / 0.66) * Math.PI)
+        const p = strikeExtension(this.stateTime)
         if (this.encounter.isMeleeLike(this.currentAttack)) {
           const maxSafeZ = this.heroAnchorZ - (this.frontExtentZ + 2.75)
           const meleeReach = Math.max(0.6, Math.min(this.currentAttack === 'charge' ? 5.6 : 4.2, maxSafeZ - baseZ))
@@ -759,12 +741,7 @@ export class KaijuController {
       this.currentZ = Math.min(baseZ + this.lungeOffsetZ, hardMaxZ)
     }
 
-    // 叠加局部受击微抖（不破坏真实 currentX/currentZ）
-    const vibAmp = this.hitVibrateTime > 0 ? this.hitVibrateIntensity * Math.min(1, this.hitVibrateTime * 6) : 0
-    const vibX = vibAmp > 0 ? Math.sin(elapsedTime * 95) * vibAmp : 0
-    const vibZ = vibAmp > 0 ? Math.cos(elapsedTime * 112) * vibAmp * 0.45 : 0
-
-    this.root.position.set(this.currentX + vibX, posY, this.currentZ + vibZ)
+    this.root.position.set(this.currentX, posY, this.currentZ)
     this.root.rotation.set(
       pitchX,
       yawY + this.recoilSide * this.hitFlash * (this.recoilHeight === 'high' ? 0.36 : 0.24),
@@ -786,7 +763,7 @@ export class KaijuController {
       const crouch =
         this.state === 'staggered' || this.state === 'stunned'
           ? 0.48
-          : this.state === 'guarding' || this.state === 'grapple' || this.currentAttack === 'melee-low'
+          : this.state === 'guarding' || this.state === 'grapple' || ((this.state === 'windup' || this.state === 'attack') && this.currentAttack === 'melee-low')
             ? 0.32
             : 0.12
       if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + step * 0.28
@@ -801,7 +778,7 @@ export class KaijuController {
             ? 0.72 + 0.25 * Math.sin(elapsedTime * 18)
             : 0
       if (this.rig.jaw) this.rig.jaw.rotation.x += open * 0.55
-      const pincers = this.state === 'windup' ? this.stateTime / WINDUP_TIME : open
+      const pincers = this.state === 'windup' ? Math.min(1, this.stateTime / WINDUP_TIME) : open
       if (this.rig.clawL) this.rig.clawL.rotation.z += pincers * 0.55
       if (this.rig.clawR) this.rig.clawR.rotation.z -= pincers * 0.55
 
@@ -870,7 +847,7 @@ export class KaijuController {
         lower.y += p * 0.65
       }
     } else if (this.state === 'attack') {
-      const p = Math.sin(Math.min(1, this.stateTime / 0.66) * Math.PI)
+      const p = strikeExtension(this.stateTime)
       if (this.currentAttack === 'melee-high') {
         // 高位横扫挥臂（从外向内扫过头顶高度）
         upper.set(side * (0.7 - p * 1.25), 0.45, 0.35 + p * 0.85)

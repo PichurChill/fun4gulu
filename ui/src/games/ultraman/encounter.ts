@@ -30,6 +30,17 @@ export type EncounterEvent =
 
 export type Impact = 'light' | 'heavy' | 'beam' | 'disc'
 export const WINDUP_TIME = 1.25
+const STRIKE_CONTACT_TIME = 0.28
+const STRIKE_DURATION = 0.72
+
+/** 前探在命中时达到最大，随后平滑回收。 */
+export function strikeExtension(time: number): number {
+  const phase = time <= STRIKE_CONTACT_TIME
+    ? time / STRIKE_CONTACT_TIME
+    : (STRIKE_DURATION - time) / (STRIKE_DURATION - STRIKE_CONTACT_TIME)
+  const t = Math.max(0, Math.min(1, phase))
+  return t * t * (3 - 2 * t)
+}
 
 export interface HitResolution {
   damage: number
@@ -336,8 +347,8 @@ export class KaijuEncounter {
         this.enter('attack')
         if (!this.isMeleeLike(this.attack)) return 'strike'
       } else if (this.state === 'attack') {
-        if (this.isMeleeLike(this.attack) && previous < 0.3 && this.time >= 0.3) return 'strike'
-        if (this.time >= 0.72) this.enter('recovering')
+        if (this.isMeleeLike(this.attack) && previous < STRIKE_CONTACT_TIME && this.time >= STRIKE_CONTACT_TIME) return 'strike'
+        if (this.time >= STRIKE_DURATION) this.enter('recovering')
       }
       return
     }
@@ -419,10 +430,10 @@ export class KaijuEncounter {
       }
 
       case 'attack':
-        if (this.isMeleeLike(this.attack) && previous < 0.28 && this.time >= 0.28) {
+        if (this.isMeleeLike(this.attack) && previous < STRIKE_CONTACT_TIME && this.time >= STRIKE_CONTACT_TIME) {
           return 'strike'
         }
-        if (this.time >= 0.74) this.enter('recovering')
+        if (this.time >= STRIKE_DURATION) this.enter('recovering')
         break
 
       case 'roaring':
