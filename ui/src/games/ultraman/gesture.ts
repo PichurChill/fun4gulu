@@ -839,10 +839,10 @@ export class UltraGestureRecognizer {
     const crossedWrists = (lw.x - rw.x) * (ls.x - rs.x) < 0
 
     // 实时手速与出拳活跃窗口：高速出拳与连击期间屏蔽大招蓄力，杜绝出拳误触发必杀光线/光轮/展翼
+    // 平稳只看 2D 手速：世界坐标的深度抖动会让静止手腕的 3D 手速长期高于阈值，导致蓄力永远攒不满
     const maxWristSpd = Math.max(this.wristKin[0].speed2D, this.wristKin[1].speed2D)
-    const maxWristSpd3D = Math.max(this.wristKin[0].speed3D, this.wristKin[1].speed3D)
     const inPunchLockout = now - this.lastPunchAt < 380
-    const armsCalmForSpecial = !inPunchLockout && maxWristSpd < 1.95 && maxWristSpd3D < 2.25
+    const armsCalmForSpecial = !inPunchLockout && maxWristSpd < 1.95
 
     // 招式 S：双臂水平展翼蓄力（T 字平展，要求双臂平稳非大摆拳挥过）
     const wristSpan = Math.abs(lw.x - rw.x) / scale

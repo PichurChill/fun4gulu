@@ -18,11 +18,84 @@ function pose(mirrored: boolean, joined: boolean): PoseLandmark[] {
   return points
 }
 
-function recognize(points: PoseLandmark[], allowSpecials = true) {
+/** 与 2D 姿势对应的世界坐标（肩宽 0.36m），手腕深度逐帧正负跳 depthJitter，模拟追踪抖动 */
+function worldLandmarks(
+  points: PoseLandmark[],
+  frame: number,
+  depthJitter: number,
+): PoseLandmark[] {
+  const wristJitter = depthJitter > 0 ? (frame % 2 ? depthJitter : -depthJitter) : 0
+  return points.map((point, index) => ({
+    x: (point.x - 0.5) * 1.8,
+    y: (point.y - 0.4) * 1.8,
+    z: index === 15 || index === 16 ? wristJitter : 0,
+    visibility: point.visibility,
+  }))
+}
+
+function recognizeFrames(frames: PoseLandmark[][], allowSpecials = true, depthJitter = 0) {
   const recognizer = new UltraGestureRecognizer()
-  return Array.from({ length: 12 }, (_, frame) =>
-    recognizer.update(points, frame * 60, 1000, 1000, null, false, undefined, null, allowSpecials),
+  return frames.map((points, frame) =>
+    recognizer.update(
+      points,
+      frame * 60,
+      1000,
+      1000,
+      worldLandmarks(points, frame, depthJitter),
+      false,
+      undefined,
+      null,
+      allowSpecials,
+    ),
   )
+}
+
+function recognize(points: PoseLandmark[], allowSpecials = true, depthJitter = 0) {
+  return recognizeFrames(Array.from({ length: 12 }, () => points), allowSpecials, depthJitter)
+}
+
+/** 护颌抱架为基准，传入左右肘腕坐标覆盖成出拳瞬间的姿势 */
+function guardPose(
+  arms: Partial<Record<'le' | 'lw' | 're' | 'rw', [number, number]>> = {},
+): PoseLandmark[] {
+  const points = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.7, z: 0, visibility: 0 }))
+  const set = (index: number, [x, y]: [number, number]) => {
+    points[index] = { x, y, z: 0, visibility: 1 }
+  }
+  set(0, [0.5, 0.28])
+  set(11, [0.4, 0.4])
+  set(12, [0.6, 0.4])
+  set(13, arms.le ?? [0.45, 0.55])
+  set(15, arms.lw ?? [0.4, 0.41])
+  set(14, arms.re ?? [0.55, 0.55])
+  set(16, arms.rw ?? [0.6, 0.41])
+  return points
+}
+
+function blend(a: PoseLandmark[], b: PoseLandmark[], t: number): PoseLandmark[] {
+  return a.map((point, index) => ({
+    ...point,
+    x: point.x + (b[index]!.x - point.x) * t,
+    y: point.y + (b[index]!.y - point.y) * t,
+  }))
+}
+
+/** 抱架 → 左摆拳横扫到右护臂前 → 收 → 右摆拳横扫到左护臂前 → 收，随后抱架站定 */
+function hookComboFrames(): PoseLandmark[][] {
+  const guard = guardPose()
+  const hookLeft = guardPose({ le: [0.4, 0.54], lw: [0.64, 0.42] })
+  const hookRight = guardPose({ re: [0.6, 0.54], rw: [0.36, 0.42] })
+  const sweep = (target: PoseLandmark[]) =>
+    [1 / 3, 2 / 3, 1, 2 / 3, 1 / 3].map((t) => blend(guard, target, t))
+  return [
+    guard,
+    guard,
+    guard,
+    ...sweep(hookLeft),
+    guard,
+    ...sweep(hookRight),
+    ...Array.from({ length: 8 }, () => guard),
+  ]
 }
 
 test('L 型两前臂相接时，无论左右手均可蓄力并触发一次', () => {
@@ -31,6 +104,21 @@ test('L 型两前臂相接时，无论左右手均可蓄力并触发一次', () 
     assert.equal(frames.filter((frame) => frame.beamTrigger).length, 1)
     assert.equal(frames.at(-1)?.beamCharge, 1)
   }
+})
+
+test('手腕静止但世界坐标深度抖动时，光线与展翼蓄力不受影响', () => {
+  const beam = recognize(pose(false, true), true, 0.06)
+  assert.equal(beam.filter((frame) => frame.beamTrigger).length, 1)
+  const spreadPose = guardPose({ le: [0.23, 0.4], lw: [0.1, 0.4], re: [0.77, 0.4], rw: [0.9, 0.4] })
+  const spread = recognize(spreadPose, true, 0.06)
+  assert.equal(spread.at(-1)?.isSpreading, true)
+  assert.equal(spread.at(-1)?.spreadProgress, 1)
+})
+
+test('护颌抱架下连续摆拳不会误触光线', () => {
+  const frames = recognizeFrames(hookComboFrames())
+  assert.equal(frames.some((frame) => frame.punch), true)
+  assert.equal(frames.some((frame) => frame.beamTrigger), false)
 })
 
 test('前臂分离或禁用特殊招式时不会触发光线', () => {
