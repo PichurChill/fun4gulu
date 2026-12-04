@@ -116,14 +116,6 @@ function elbowAngleDeg(s: Vec3, e: Vec3, w: Vec3): number {
   return (Math.acos(cos) * 180) / Math.PI
 }
 
-function segmentDistance(p: Vec3, a: Vec3, b: Vec3): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const lenSq = dx * dx + dy * dy
-  const t = lenSq > 1e-6 ? clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq, 0, 1) : 0
-  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t))
-}
-
 function segmentsCross(a: Vec3, b: Vec3, c: Vec3, d: Vec3): boolean {
   if (
     Math.max(a.x, b.x) < Math.min(c.x, d.x) ||
@@ -838,8 +830,7 @@ export class UltraGestureRecognizer {
     const forearmsCross = segmentsCross(le, lw, re, rw)
     const crossedWrists = (lw.x - rw.x) * (ls.x - rs.x) < 0
 
-    // 实时手速与出拳活跃窗口：高速出拳与连击期间屏蔽大招蓄力，杜绝出拳误触发必杀光线/光轮/展翼
-    // 平稳只看 2D 手速：世界坐标的深度抖动会让静止手腕的 3D 手速长期高于阈值，导致蓄力永远攒不满
+    // 展翼与光轮使用屏幕手速和出拳窗口，避免挥拳途中误蓄力。
     const maxWristSpd = Math.max(this.wristKin[0].speed2D, this.wristKin[1].speed2D)
     const inPunchLockout = now - this.lastPunchAt < 380
     const armsCalmForSpecial = !inPunchLockout && maxWristSpd < 1.95
@@ -865,7 +856,7 @@ export class UltraGestureRecognizer {
       this.holdCue('spread', now, 150)
     }
 
-    // 招式 B：必杀光线判定——严格要求“双手平稳定架 + 一臂明显竖举 + 一臂真实横向搭接/交叉”，彻底杜绝护颌+直拳/摆拳误触
+    // 招式 B：一侧前臂竖举，另一侧前臂向内横过胸前中线，持续保持才发射。
     const leftUpward = angles[0]! >= 45 && lw.y < le.y - scale * 0.24
     const rightUpward = angles[1]! >= 45 && rw.y < re.y - scale * 0.24
     const leftFlat = angles[0]! < 45 && Math.abs(lw.x - le.x) > scale * 0.34
@@ -875,34 +866,33 @@ export class UltraGestureRecognizer {
     out.beamArmSide = beamSide
     livePose.beamArmSide = beamSide
 
-    // 校验两段前臂相交或相接，兼容竖臂肘部搭在横臂中间的 L 型姿势
-    const vertE = beamSide === 'left' ? le : re
-    const vertW = beamSide === 'left' ? lw : rw
     const flatE = beamSide === 'left' ? re : le
     const flatW = beamSide === 'left' ? rw : lw
-    const forearmGap = Math.min(
-      segmentDistance(flatE, vertE, vertW),
-      segmentDistance(flatW, vertE, vertW),
-      segmentDistance(vertE, flatE, flatW),
-      segmentDistance(vertW, flatE, flatW),
-    ) / scale
-    const beamJoined = forearmsCross || forearmGap < 0.44
+    const inward = Math.sign(beamSide === 'left' ? ls.x - rs.x : rs.x - ls.x)
+    const shoulderMidline = (ls.x + rs.x) * 0.5
+    const crossesChest = (flatW.x - flatE.x) * inward > 0 && (flatW.x - shoulderMidline) * inward >= 0
     // 用有方向的前臂向量比较夹角，整体倾斜的直角仍然是 L 型。
     const forearmDot = (lw.x - le.x) * (rw.x - re.x) + (lw.y - le.y) * (rw.y - re.y)
     const forearmsPerpendicular = Math.abs(forearmDot) <= 0.5 * dist2D(le, lw) * dist2D(re, rw)
 
     const isBeamPose =
       allowSpecials &&
-      armsCalmForSpecial &&
       isClassicLOrCross &&
       forearmsPerpendicular &&
-      beamJoined &&
+      crossesChest &&
       inChestZone
 
     if (allowSpecials) {
       const beamElapsed = this.updateBeamHold(isBeamPose, now)
       const beamRequiredMs = 420
       if (isBeamPose || (beamElapsed > 80 && this.beamHold.isRecent(now) && armsCalmForSpecial)) {
+        // 摆拳扫过中线时也可能形成 L 型，已完成的拳路优先于静态姿势。
+        if (armScale > 0) this.evaluatePunchFromKinematics(pts, now, livePose, out)
+        if (out.punch) {
+          out.stance = this.commitStance('combat', now)
+          out.activeCue = this.lastCue
+          return out
+        }
         this.discRaiseStart = [null, null]
         this.discArmed = [null, null]
         this.guardSince = null

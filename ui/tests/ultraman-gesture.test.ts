@@ -125,6 +125,32 @@ test('横屏画面中倾斜的直角前臂仍然能触发 L 型光线', () => {
   assert.equal(frames.filter((frame) => frame.beamTrigger).length, 1)
 })
 
+test('横臂横过胸前且竖臂稍靠外时，手腕抖动也能完成蓄力', () => {
+  for (const side of ['left', 'right'] as const) {
+    const arms: Parameters<typeof guardPose>[0] = side === 'right'
+      ? { le: [0.3, 0.66], lw: [0.54, 0.67], re: [0.69, 0.59], rw: [0.65, 0.34] }
+      : { re: [0.7, 0.66], rw: [0.46, 0.67], le: [0.31, 0.59], lw: [0.35, 0.34] }
+    const points = guardPose(arms)
+    const recognizer = new UltraGestureRecognizer()
+    const frames = Array.from({ length: 21 }, (_, frame) => {
+      const wristJitter = frame % 2 ? 0.012 : -0.012
+      const landmarks = points.map((point, index) => ({
+        ...point,
+        x: 0.5 + (point.x - 0.5) * 0.75 + (index === 15 || index === 16 ? wristJitter : 0),
+      }))
+      return recognizer.update(landmarks, frame * 33, 640, 480, null, false)
+    })
+    const fired = frames.filter((frame) => frame.beamTrigger)
+    assert.equal(fired.length, 1)
+    assert.equal(fired[0]?.beamArmSide, side)
+  }
+})
+
+test('横臂朝身体外侧伸出时不会触发光线', () => {
+  const outward = guardPose({ le: [0.5, 0.55], lw: [0.29, 0.55], re: [0.51, 0.56], rw: [0.51, 0.34] })
+  assert.equal(recognize(outward).some((frame) => frame.beamTrigger), false)
+})
+
 test('满蓄力期间保持姿势，在战斗允许出招时只触发一次', () => {
   const points = pose(false, true)
   const recognizer = new UltraGestureRecognizer()
@@ -159,7 +185,22 @@ test('护颌抱架下连续摆拳不会误触光线', () => {
   assert.equal(frames.some((frame) => frame.beamTrigger), false)
 })
 
-test('前臂分离或禁用特殊招式时不会触发光线', () => {
+test('另一只手保持抱架时，横过胸前的左右摆拳均能出招', () => {
+  const elbows = { le: [0.4, 0.55], re: [0.6, 0.55] } satisfies Parameters<typeof guardPose>[0]
+  const guard = guardPose(elbows)
+  const leftSweep = [0.45, 0.45, 0.47, 0.56, 0.58, 0.46].map((x) =>
+    guardPose({ ...elbows, lw: [x, 0.53] }),
+  )
+  const rightSweep = [0.45, 0.47, 0.56, 0.58].map((x) =>
+    guardPose({ ...elbows, rw: [1 - x, 0.53] }),
+  )
+  const frames = recognizeFrames([...leftSweep, guard, ...rightSweep])
+  const strikes = frames.filter((frame) => frame.punch).map((frame) => [frame.punch, frame.punchStyle])
+  assert.deepEqual(strikes, [['left', 'hook'], ['right', 'hook']])
+  assert.equal(frames.some((frame) => frame.beamTrigger), false)
+})
+
+test('横臂未到胸前中线或禁用特殊招式时不会触发光线', () => {
   assert.equal(recognize(pose(false, false)).some((frame) => frame.beamTrigger), false)
   assert.equal(recognize(pose(false, true), false).some((frame) => frame.beamTrigger), false)
 })

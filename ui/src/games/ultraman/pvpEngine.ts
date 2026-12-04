@@ -20,7 +20,7 @@ import type { HandLandmarksInput } from './gesture'
 import { HERO_PROFILES } from './heroes'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { HeroController } from './hero'
-import { canTrackFeet, JumpKickRecognizer } from './jump'
+import { canTrackFeet } from './jump'
 import { KaijuController, MONSTER_WAVES } from './monsters'
 import type {
   CombatStyle,
@@ -118,7 +118,6 @@ interface FighterRuntime {
   hero: HeroController
   effects: BattleEffects
   gesture: UltraGestureRecognizer
-  jump: JumpKickRecognizer
   feetTracked: boolean
   hp: number
   guardStamina: number
@@ -409,7 +408,6 @@ export class UltramanSplitPvpEngine {
       hero: new HeroController(this.scene, { sideSign, baseZ: 8.4 }),
       effects: new BattleEffects(this.scene),
       gesture: new UltraGestureRecognizer(),
-      jump: new JumpKickRecognizer(),
       feetTracked: false,
       hp: PVP_MAX_HP,
       guardStamina: 100,
@@ -748,7 +746,6 @@ export class UltramanSplitPvpEngine {
   public resetTracking() {
     for (const f of this.fighters) {
       f.feetTracked = false
-      f.jump.reset()
       f.gesture.reset()
     }
   }
@@ -756,7 +753,6 @@ export class UltramanSplitPvpEngine {
   public recenter() {
     for (const f of this.fighters) {
       f.gesture.recenter()
-      f.jump.reset()
     }
   }
 
@@ -1046,20 +1042,12 @@ export class UltramanSplitPvpEngine {
       return
     }
 
-    const jumpedHalfBody = f.jump.update(
-      !fullBody && snap.tracking ? landmarks : null,
-      now,
-      width / height,
-    )
-    const halfBodyJump = !fullBody && (jumpedHalfBody || snap.jumpTrigger)
-    if (!halfBodyJump && snap.typeTrigger) {
+    if (snap.typeTrigger) {
       this.switchFormInBattle(slot)
       return
     }
     if (f.hero.isRecoveringFromCameraStrike()) return
-    if (halfBodyJump) {
-      this.executeKick(slot, 'right', true, true)
-    } else if (fullBody && snap.jumpTrigger) {
+    if (fullBody && snap.jumpTrigger && !snap.punch && !physicalKick) {
       f.hero.triggerAction('jump', 0.56, true)
       this.audio.playDodge()
     } else if (allowSpecials && snap.beamTrigger) {
@@ -1067,7 +1055,7 @@ export class UltramanSplitPvpEngine {
     } else if (allowSpecials && snap.discTrigger) {
       this.executeDisc(slot, snap.discTrigger)
     } else if (physicalKick) {
-      this.executeKick(slot, physicalKick, false, true)
+      this.executeKick(slot, physicalKick, true)
     } else if (snap.punch) {
       this.executePunch(slot, snap.punch, snap.punchStyle, snap.punchPower, true)
     }
@@ -1104,7 +1092,7 @@ export class UltramanSplitPvpEngine {
       this.pushBeamClash(slot, 0.105)
       return
     }
-    this.executeKick(slot, side, false)
+    this.executeKick(slot, side)
   }
 
   public triggerManualDisc(slot: PvpSlot, side: 'left' | 'right' = 'right') {
@@ -1232,22 +1220,17 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
-  private executeKick(slot: PvpSlot, side: 'left' | 'right', jumping: boolean, instant = false) {
+  private executeKick(slot: PvpSlot, side: 'left' | 'right', instant = false) {
     const f = this.fighters[slot]
     const opp = this.fighters[(1 - slot) as PvpSlot]
     if (f.effects.isHeroBeamActive() || f.hp <= 0) return
 
-    const dur = jumping ? 0.48 : 0.38
-    f.hero.triggerAction(
-      jumping ? 'jump-kick' : side === 'left' ? 'kick-left' : 'kick-right',
-      dur,
-      instant,
-    )
-    f.fovKick = jumping ? -3.2 : -2.2
+    f.hero.triggerAction(side === 'left' ? 'kick-left' : 'kick-right', 0.38, instant)
+    f.fovKick = -2.2
     const origin = f.hero.getFootOrigin(side)
     const target =
       this.splitMode === 'coop' ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
-    const damage = Math.round((jumping ? 32 : 24) * this.getDamageMul(slot))
+    const damage = Math.round(24 * this.getDamageMul(slot))
     if (this.splitMode === 'coop') {
       this.applyCoopDamageToKaiju(slot, damage, 'heavy', 'uppercut', side, '#fb923c')
     } else {
@@ -1255,7 +1238,7 @@ export class UltramanSplitPvpEngine {
     }
     f.effects.spawnBurst(origin, 0xf97316, 12, 18, 0.85)
     this.audio.playSwing(side, true)
-    this.showFighterBanner(slot, jumping ? 'bannerJumpKick' : 'bannerKick', 0.85)
+    this.showFighterBanner(slot, 'bannerKick', 0.85)
   }
 
   private executeDisc(slot: PvpSlot, side: 'left' | 'right') {

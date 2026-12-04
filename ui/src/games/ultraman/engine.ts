@@ -17,7 +17,7 @@ import type { EncounterEvent, Impact } from './encounter'
 import { ARENA_HQ_URLS, ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
 import type { HandLandmarksInput } from './gesture'
-import { canTrackFeet, JumpKickRecognizer } from './jump'
+import { canTrackFeet } from './jump'
 import { HERO_PROFILES } from './heroes'
 import { HeroController } from './hero'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
@@ -101,7 +101,6 @@ export class UltramanGameEngine {
 
   public readonly audio = new UltraAudio()
   private feetTracked = false
-  private readonly jump = new JumpKickRecognizer()
   private readonly gesture = new UltraGestureRecognizer()
   private readonly arena: ArenaManager
   private readonly hero: HeroController
@@ -806,36 +805,12 @@ export class UltramanGameEngine {
   }
 
   public triggerManualJump() {
-    if (this.phase !== 'fighting' || this.isFinishing()) return
-    if (this.gameMode === 'mocap-test') {
-      if (this.manualJumpTimer <= 0) {
-        this.manualJumpTimer = 0.56
-        this.hero.triggerAction('jump', 0.56)
-        this.audio.playDodge()
-        this.recordPlayerMove('jump')
-        this.emitHud()
-      }
-      return
-    }
-    if (this.manualJumpTimer <= 0) {
-      this.manualJumpTimer = 0.56
-      this.hero.triggerAction('jump-kick', 0.56)
-      this.audio.playSwing('right', true)
-      if (this.battleStage === 'melee') {
-        this.pendingMeleeStrike = {
-          damage: Math.round(58 * this.totalDamageMul),
-          impact: 'heavy',
-          style: 'uppercut',
-          color: '#fb923c',
-          isCritical: true,
-          isFinisher: true,
-          isKick: true,
-          action: 'jump-kick',
-          previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin('right')),
-          previousProgress: 0,
-        }
-      }
-    }
+    if (this.phase !== 'fighting' || this.isFinishing() || this.manualJumpTimer > 0) return
+    this.manualJumpTimer = 0.56
+    this.hero.triggerAction('jump', 0.56)
+    this.audio.playDodge()
+    this.recordPlayerMove('jump')
+    this.emitHud()
   }
 
   public setCombatStyle(style: CombatStyle) {
@@ -1023,7 +998,6 @@ export class UltramanGameEngine {
     const spec = MONSTER_WAVES[index]!
     this.audio.setMonster(spec.id)
     this.feetTracked = false
-    this.jump.reset()
     this.punchChain = 0
     this.manualPunchCycle = 0
     this.chainTimeLeft = 0
@@ -1255,7 +1229,7 @@ export class UltramanGameEngine {
         this.recordPlayerMove('kick')
         this.audio.playSwing(physicalKick, true)
         this.emitHud()
-      } else if (snap.jumpTrigger) {
+      } else if (snap.jumpTrigger && !snap.punch) {
         this.hero.triggerAction('jump', 0.56, true)
         this.recordPlayerMove('jump')
         this.audio.playDodge()
@@ -1334,13 +1308,7 @@ export class UltramanGameEngine {
       return
     }
 
-    const jumpedHalfBody = this.jump.update(
-      !fullBody && snap.tracking ? landmarks : null,
-      now,
-      width / height,
-    )
-    const halfBodyJump = !fullBody && (jumpedHalfBody || snap.jumpTrigger)
-    if (!halfBodyJump && snap.typeTrigger) {
+    if (snap.typeTrigger) {
       this.switchHeroForm()
       return
     }
@@ -1348,9 +1316,7 @@ export class UltramanGameEngine {
     if (this.hero.isRecoveringFromCameraStrike()) return
     if (snap.beamTrigger) {
       this.executeBeam()
-    } else if (halfBodyJump) {
-      this.executeKick('right', true, true)
-    } else if (fullBody && snap.jumpTrigger) {
+    } else if (fullBody && snap.jumpTrigger && !snap.punch && !physicalKick) {
       this.hero.triggerAction('jump', 0.56, true)
       this.jumpDodgeGrace = 0.52
       this.recordPlayerMove('jump')
@@ -1359,7 +1325,7 @@ export class UltramanGameEngine {
     } else if (snap.discTrigger) {
       this.executeDisc(snap.discTrigger)
     } else if (physicalKick) {
-      this.executeKick(physicalKick, false, true)
+      this.executeKick(physicalKick, true)
     } else if (snap.punch) {
       this.executePunch(snap.punch, snap.punchStyle, snap.punchPower, snap.punchHeight, true)
     }
@@ -1367,13 +1333,11 @@ export class UltramanGameEngine {
 
   public resetTracking() {
     this.feetTracked = false
-    this.jump.reset()
     this.gesture.reset()
   }
 
   public recenter() {
     this.gesture.recenter()
-    this.jump.reset()
   }
 
   public setManualLean(dir: -1 | 0 | 1) {
@@ -1789,24 +1753,16 @@ export class UltramanGameEngine {
     this.emitHud()
   }
 
-  private executeKick(side: 'left' | 'right', jumping = false, instant = false) {
+  private executeKick(side: 'left' | 'right', instant = false) {
     if (this.effects.isHeroBeamActive() || this.kickCooldown > 0) return
     this.kickCooldown = KICK_MIN_COOLDOWN
-    const useRoundhouse = !jumping && this.kickAltCount++ % 2 === 1
-    const action: HeroAction = jumping
-      ? 'jump-kick'
-      : useRoundhouse
-        ? side === 'left'
-          ? 'roundhouse-left'
-          : 'roundhouse-right'
-        : side === 'left'
-          ? 'kick-left'
-          : 'kick-right'
-    const dur = jumping ? 0.56 : 0.46
-    this.hero.triggerAction(action, dur, instant)
+    const useRoundhouse = this.kickAltCount++ % 2 === 1
+    const action: HeroAction = useRoundhouse
+      ? side === 'left' ? 'roundhouse-left' : 'roundhouse-right'
+      : side === 'left' ? 'kick-left' : 'kick-right'
+    this.hero.triggerAction(action, 0.46, instant)
     this.recordPlayerMove('kick')
-    if (jumping) this.jumpDodgeGrace = 0.28
-    this.fovKick = jumping ? -3.6 : -2.6
+    this.fovKick = -2.6
     this.deflectNearbyFireballs(6.6)
 
     const slashCenter = new THREE.Vector3(
@@ -1816,7 +1772,7 @@ export class UltramanGameEngine {
     )
     this.effects.spawnMeleeSlash(slashCenter, 0xf97316, [1.18, 0.15, 0], 1.5, -1.6)
     this.audio.playSwing(side, true)
-    this.showBanner(jumping ? 'bannerJumpKick' : 'bannerKick', 0.85)
+    this.showBanner('bannerKick', 0.85)
 
     // 近战踢击同样采用真实接触帧爆裂；远程踢击发射火旋踢波
     if (this.battleStage === 'ranged') {
@@ -1825,11 +1781,11 @@ export class UltramanGameEngine {
       this.effects.spawnKickWave(
         origin,
         target,
-        Math.round((jumping ? 64 : 48) * this.totalDamageMul),
+        Math.round(48 * this.totalDamageMul),
       )
     } else {
       this.pendingMeleeStrike = {
-        damage: Math.round((jumping ? 66 : 52) * this.totalDamageMul),
+        damage: Math.round(52 * this.totalDamageMul),
         impact: 'heavy',
         style: 'uppercut',
         color: '#fb923c',
@@ -1837,7 +1793,7 @@ export class UltramanGameEngine {
         isFinisher: true,
         isKick: true,
         action,
-        previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin(jumping ? 'right' : side)),
+        previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin(side)),
         previousProgress: 0,
       }
     }
@@ -2409,8 +2365,7 @@ export class UltramanGameEngine {
     const isJumping =
       this.manualJumpTimer > 0 ||
       this.gestureJumping ||
-      this.jumpDodgeGrace > 0 ||
-      this.hero.getAction() === 'jump-kick'
+      this.jumpDodgeGrace > 0
 
     // 1. 真实空间立体闪避判定：高位横扫靠深蹲潜闪、低位横扫靠起跳跃过、火球靠跨步侧移！
     if (attack === 'melee-high' && isCrouching) {

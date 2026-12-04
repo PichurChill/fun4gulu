@@ -345,7 +345,7 @@ const messages = {
           snapNow: '立即拍照'
         },
         bodySyncFull: '全身动捕同步',
-        bodySyncUpper: '半身同步 · 跃起飞踢',
+        bodySyncUpper: '半身同步',
         bodySyncNone: '扫描战士姿态...',
         startButton: '光之变身 · 出击！',
         loadingModel: '光之粒子汇聚中...',
@@ -369,8 +369,8 @@ const messages = {
         moves: {
           punch: '左右挥拳',
           punchDesc: '交替三连重击，可正面打碎火球',
-          jump: '腾空飞踢',
-          jumpDesc: '抬腿或跃起飞踹，直接踢碎怪兽护甲',
+          jump: '抬腿踢击',
+          jumpDesc: '让腿脚完整入镜，再抬腿踢击破甲',
           dodge: '左右侧闪',
           dodgeDesc: '侧倾身体极速闪避并回复能量',
           guard: '胸前交叉',
@@ -385,7 +385,7 @@ const messages = {
         keyMoves: {
           punch: 'J / K 左右拳',
           punchDesc: '交替三连重击，迎面击碎火球',
-          jump: 'I 腾空飞踢',
+          jump: 'I 踢击',
           jumpDesc: '高伤重踢直接击破怪兽防御架势',
           dodge: 'A / D 左右闪',
           dodgeDesc: '横向机动躲避火球并充能',
@@ -981,7 +981,7 @@ const messages = {
           snapNow: 'Snap Now'
         },
         bodySyncFull: 'Full-Body Sync',
-        bodySyncUpper: 'Upper Sync · Hop Kick',
+        bodySyncUpper: 'Upper-Body Sync',
         bodySyncNone: 'Scanning Pose...',
         startButton: 'ULTRA TRANSFORM · SORTIE!',
         loadingModel: 'Gathering Plasma Light...',
@@ -1005,8 +1005,8 @@ const messages = {
         moves: {
           punch: 'Jab & Cross',
           punchDesc: '3-hit rush & shatter fireballs',
-          jump: 'Jump Kick',
-          jumpDesc: 'Kick or hop to break kaiju guard',
+          jump: 'Kick',
+          jumpDesc: 'Keep your legs and feet in frame, then kick to break guard',
           dodge: 'Lean Dodge',
           dodgeDesc: 'Lean L/R to evade & gain energy',
           guard: 'Cross Guard X',
@@ -1021,7 +1021,7 @@ const messages = {
         keyMoves: {
           punch: 'J / K Punches',
           punchDesc: 'Alternate 3-hit combo & deflect fireballs',
-          jump: 'I Jump Kick',
+          jump: 'I Kick',
           jumpDesc: 'Heavy kick shatters enemy guard',
           dodge: 'A / D Sidestep',
           dodgeDesc: 'Evade fireballs & gain energy',
@@ -1617,7 +1617,7 @@ const messages = {
           snapNow: '今すぐ撮影'
         },
         bodySyncFull: '全身モーション連動',
-        bodySyncUpper: '上半身 · ジャンプ蹴り',
+        bodySyncUpper: '上半身同期',
         bodySyncNone: '姿勢スキャン中...',
         startButton: 'ウルトラ変身 · 出撃！',
         loadingModel: '光の粒子を集結中...',
@@ -1641,8 +1641,8 @@ const messages = {
         moves: {
           punch: '左右パンチ',
           punchDesc: '3連強打＆火球を殴り砕く',
-          jump: 'ジャンプキック',
-          jumpDesc: '蹴りまたはジャンプで装甲破壊',
+          jump: 'キック',
+          jumpDesc: '足先までカメラに入れてキックし、装甲を破壊',
           dodge: '左右回避',
           dodgeDesc: '体を傾け回避＆エネルギー回復',
           guard: '胸前でX交差',
@@ -1657,7 +1657,7 @@ const messages = {
         keyMoves: {
           punch: 'J / K パンチ',
           punchDesc: '交互3連撃＆火球撃砕',
-          jump: 'I ジャンプ蹴り',
+          jump: 'I キック',
           jumpDesc: '怪獣のガードを一撃粉砕',
           dodge: 'A / D ステップ',
           dodgeDesc: '火球を回避してチャージ',
@@ -2253,7 +2253,7 @@ const messages = {
           snapNow: '지금 촬영'
         },
         bodySyncFull: '전신 실시간 연동',
-        bodySyncUpper: '상반신 · 점프 킥',
+        bodySyncUpper: '상반신 연동',
         bodySyncNone: '포즈 스캔 중...',
         startButton: '울트라 변신 · 출격!',
         loadingModel: '빛의 입자 집결 중...',
@@ -2277,8 +2277,8 @@ const messages = {
         moves: {
           punch: '좌우 펀치',
           punchDesc: '3연속 강타 & 화염구 격파',
-          jump: '점프 킥',
-          jumpDesc: '발차기/점프로 괴수 방어 파괴',
+          jump: '발차기',
+          jumpDesc: '다리와 발이 카메라에 들어오도록 한 뒤 발차기로 방어 파괴',
           dodge: '좌우 회피',
           dodgeDesc: '몸을 기울여 회피 & 에너지 충전',
           guard: '가슴 X 교차',
@@ -2293,7 +2293,7 @@ const messages = {
         keyMoves: {
           punch: 'J / K 펀치',
           punchDesc: '3연타 강타 & 화염구 반사',
-          jump: 'I 점프 킥',
+          jump: 'I 발차기',
           jumpDesc: '괴수 가드를 단번에 파괴',
           dodge: 'A / D 스텝',
           dodgeDesc: '화염구 회피 & 충전',
@@ -2889,7 +2889,7 @@ const messages = {
           snapNow: "Capturer"
         },
         bodySyncFull: "Synchro complète",
-        bodySyncUpper: "Buste · Saut coup de pied",
+        bodySyncUpper: "Synchro du buste",
         bodySyncNone: "Scan en cours...",
         startButton: "TRANSFORMATION · SORTIE !",
         loadingModel: "Concentration du plasma...",
@@ -2913,8 +2913,8 @@ const messages = {
         moves: {
           punch: "Coups de poing",
           punchDesc: "3 coups & brise les boules de feu",
-          jump: "Pied sauté",
-          jumpDesc: "Brise la garde du kaiju",
+          jump: "Coup de pied",
+          jumpDesc: "Gardez les jambes et les pieds dans le cadre, puis frappez pour briser la garde",
           dodge: "Esquive G/D",
           dodgeDesc: "Évite et recharge l’énergie",
           guard: "Bras en X",
@@ -2929,7 +2929,7 @@ const messages = {
         keyMoves: {
           punch: "J / K Poings",
           punchDesc: "Combo 3 coups & renvoie les boules",
-          jump: "I Pied sauté",
+          jump: "I Coup de pied",
           jumpDesc: "Brise l’armure ennemie",
           dodge: "A / D Esquive",
           dodgeDesc: "Pas de côté & recharge",
