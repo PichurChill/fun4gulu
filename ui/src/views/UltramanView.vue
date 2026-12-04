@@ -1002,11 +1002,6 @@ function onKeyDown(e: KeyboardEvent) {
   pressedKeys.add(e.code)
   updateManualLeanFromKeys()
 
-  if (hud.finisherPhase === 'spread' && (e.code === 'Space' || e.code === 'KeyL')) {
-    engine.setManualSpread(true)
-    return
-  }
-
   if (
     e.code === 'KeyS' ||
     e.code === 'ArrowDown' ||
@@ -1033,7 +1028,7 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.code === 'KeyU') {
     engine.triggerManualDisc('right')
   } else if (e.code === 'Space' || e.code === 'KeyL') {
-    engine.triggerManualBeam()
+    handleBeamPress()
   } else if (e.code === 'KeyT') {
     engine.triggerManualTypeSwitch()
   }
@@ -1042,8 +1037,11 @@ function onKeyDown(e: KeyboardEvent) {
 function onKeyUp(e: KeyboardEvent) {
   pressedKeys.delete(e.code)
   updateManualLeanFromKeys()
-  if (e.code === 'Space' || e.code === 'KeyL') {
-    engine?.setManualSpread(false)
+  if (
+    (e.code === 'Space' || e.code === 'KeyL') &&
+    !pressedKeys.has('Space') && !pressedKeys.has('KeyL')
+  ) {
+    handleBeamRelease()
   }
   if (e.code === 'KeyC') {
     engine?.setManualCrouch(false)
@@ -1094,27 +1092,21 @@ function onTouchKick() {
 function onTouchDisc() {
   engine?.triggerManualDisc('right')
 }
-function onTouchBeamDown() {
+function handleBeamPress() {
+  engine?.triggerManualBeam()
   if (hud.finisherPhase === 'spread') {
     engine?.setManualSpread(true)
   }
-  engine?.triggerManualBeam()
 }
-function onTouchBeamUp() {
+function handleBeamRelease() {
   engine?.setManualSpread(false)
 }
 function onTouchCenterHudDown() {
   if (hud.grappleActive || hud.beamClashActive) {
     engine?.triggerManualPunch('right')
-  } else if (hud.finisherPhase === 'spread') {
-    engine?.setManualSpread(true)
-    engine?.triggerManualBeam()
-  } else if (hud.finisherPhase === 'beam') {
-    engine?.triggerManualBeam()
+  } else if (hud.finisherPhase !== 'none') {
+    handleBeamPress()
   }
-}
-function onTouchCenterHudUp() {
-  engine?.setManualSpread(false)
 }
 function onTouchTypeSwitch() {
   engine?.triggerManualTypeSwitch()
@@ -1191,7 +1183,7 @@ onUnmounted(() => {
     :class="{ 'battle-layout': isPlaying && !isMocapTest }"
     :style="{ '--hero-accent': activeHeroHex }"
   >
-    <!-- 3D 实景特摄战场全屏画布 + 轻质特摄暗角层 -->
+    <!-- 3D 战斗画布与场景特效 -->
     <div ref="stageRef" class="stage-canvas-wrap" />
     <div class="cinema-vignette" aria-hidden="true" />
 
@@ -1226,7 +1218,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 统一实时摄像头窗（随阶段平滑变形：变身光阵同框 / 战斗左下动捕雷达 / 胜利右侧双人合影窗） -->
+    <!-- 摄像头窗在开场、战斗与合影阶段切换位置 -->
     <div class="live-cam-frame" :class="camFrameMode">
       <div v-if="isPlaying" class="radar-header">
         <span class="radar-badge" :class="hud.bodyCoverage">
@@ -1898,7 +1890,7 @@ onUnmounted(() => {
 
     <!-- ================= 实战悦动元气机大屏极简影视 HUD ================= -->
     <div v-if="isPlaying && !isMocapTest" class="battle-hud">
-      <!-- 顶部三栏：左上精简分值与阶段徽章 / 正中细长锐利红色 Boss 血条 / 右上紧凑工具 -->
+      <!-- 分值、怪兽血量与战斗设置 -->
       <div class="hud-top">
         <div class="hud-top-left">
           <div class="hud-top-left-row">
@@ -2124,9 +2116,9 @@ onUnmounted(() => {
           v-else-if="hud.finisherPhase !== 'none' && actionCoachMeta"
           class="finisher-bar-hud interactive-hud"
           @pointerdown.prevent="onTouchCenterHudDown"
-          @pointerup="onTouchCenterHudUp"
-          @pointerleave="onTouchCenterHudUp"
-          @pointercancel="onTouchCenterHudUp"
+          @pointerup="handleBeamRelease"
+          @pointerleave="handleBeamRelease"
+          @pointercancel="handleBeamRelease"
         >
           <svg class="coach-icon inline-icon" viewBox="0 0 80 80" aria-hidden="true">
             <circle cx="40" cy="18" r="7" />
@@ -2212,8 +2204,9 @@ onUnmounted(() => {
                 <span
                   class="energy-status"
                   :class="{ full: hud.energy >= 100, ready: hud.energy >= 35 }"
+                  :title="energyStatusText"
                 >
-                  {{ energyStatusText }}
+                  {{ hud.energy }}%
                 </span>
               </div>
               <div class="energy-bar-shell">
@@ -2406,17 +2399,17 @@ onUnmounted(() => {
                   type="button"
                   class="deck-btn beam"
                   :class="{ ready: hud.energy >= 35 || hud.finisherReady || hud.finisherPhase !== 'none', full: hud.energy >= 100 || hud.finisherReady || hud.finisherPhase !== 'none' }"
-                  @pointerdown.prevent="onTouchBeamDown"
-                  @pointerup="onTouchBeamUp"
-                  @pointerleave="onTouchBeamUp"
-                  @pointercancel="onTouchBeamUp"
+                  @pointerdown.prevent="handleBeamPress"
+                  @pointerup="handleBeamRelease"
+                  @pointerleave="handleBeamRelease"
+                  @pointercancel="handleBeamRelease"
                 >
                   <div
                     v-if="hud.beamCooldownRatio > 0.02"
                     class="cd-veil"
                     :style="{ height: Math.round(hud.beamCooldownRatio * 100) + '%' }"
                   />
-                  <kbd>SPACE</kbd>
+                  <kbd>L / SPACE</kbd>
                   <span>{{ t('message.ultramanView.controls.beam') }}</span>
                 </button>
               </div>

@@ -1157,6 +1157,15 @@ export class UltramanGameEngine {
   ) {
     if (this.controlMode !== 'camera') return
     const allowSpecials = this.gameMode === 'mocap-test' || this.combatStyle === 'full'
+    const canTriggerBeam =
+      this.phase === 'fighting' &&
+      !this.paused &&
+      !this.hero.isRecoveringFromCameraStrike() &&
+      (this.gameMode === 'mocap-test' ||
+        ((this.battleStage === 'melee' || this.battleStage === 'ranged') &&
+          !this.beamClashActive &&
+          this.canStartBeam() &&
+          (this.energy >= 35 || this.gameMode === 'practice')))
     const snap = this.gesture.update(
       landmarks,
       now,
@@ -1167,6 +1176,7 @@ export class UltramanGameEngine {
       laneCenter,
       hands,
       allowSpecials,
+      canTriggerBeam,
     )
     this.gestureTracking = snap.tracking
     const fullBody = snap.coverage === 'full' && canTrackFeet(landmarks)
@@ -1206,7 +1216,7 @@ export class UltramanGameEngine {
 
     // 体感动作实验室：完整驱动所有预设姿态与招式匹配演示（不扣血/无怪兽）
     if (this.gameMode === 'mocap-test') {
-      if (this.phase !== 'fighting') return
+      if (this.phase !== 'fighting' || this.paused) return
       if (
         Math.abs(snap.lateralVelocity) > 2.3 &&
         this.elapsedTime - this.lastDodgeTriggerAt > 0.42
@@ -1273,7 +1283,7 @@ export class UltramanGameEngine {
       return
     }
 
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.paused) return
 
     // 主动触发残血终结技：残血就绪窗期间双臂稳展蓄力达标即可切入七彩棱镜必杀演出
     if (this.isFinisherReady() && snap.spreadProgress >= 0.72) {
@@ -1336,7 +1346,9 @@ export class UltramanGameEngine {
     }
     // 体感招式只在识别当下执行，收招期间的动作不入队。
     if (this.hero.isRecoveringFromCameraStrike()) return
-    if (halfBodyJump) {
+    if (snap.beamTrigger) {
+      this.executeBeam()
+    } else if (halfBodyJump) {
       this.executeKick('right', true, true)
     } else if (fullBody && snap.jumpTrigger) {
       this.hero.triggerAction('jump', 0.56, true)
@@ -1344,8 +1356,6 @@ export class UltramanGameEngine {
       this.recordPlayerMove('jump')
       this.audio.playDodge()
       this.emitHud()
-    } else if (snap.beamTrigger) {
-      this.executeBeam()
     } else if (snap.discTrigger) {
       this.executeDisc(snap.discTrigger)
     } else if (physicalKick) {
@@ -1851,9 +1861,13 @@ export class UltramanGameEngine {
     this.emitHud()
   }
 
+  private canStartBeam(): boolean {
+    return !this.effects.isHeroBeamActive() && this.beamCooldown <= 0
+  }
+
   private executeBeam() {
     if (this.combatStyle === 'melee-only' || this.gameMode === 'mocap-test') return
-    if (this.effects.isHeroBeamActive() || this.beamCooldown > 0) return
+    if (!this.canStartBeam()) return
     if (this.energy < 35 && this.gameMode !== 'practice') {
       this.spawnFloatingAtWorld(
         this.hero.root.position.clone().add(new THREE.Vector3(0, 14, 0)),
@@ -3017,7 +3031,7 @@ export class UltramanGameEngine {
     // 3. 主动终结技：双臂展翼七彩聚能 → 侧前方低机位展示超级光线
     if (this.battleStage === 'finisher-spread') {
       const spreading =
-        this.controlMode === 'camera' ? this.gestureSpreading : this.manualSpreadHeld
+        this.manualSpreadHeld || (this.controlMode === 'camera' && this.gestureSpreading)
       const chargeSpeed = spreading ? 1.9 : 0.65
       this.finisherSpreadProgress = Math.min(1, this.finisherSpreadProgress + rawDt * chargeSpeed)
       if (spreading && this.rainbowSfxCooldown <= 0) {
@@ -3033,7 +3047,11 @@ export class UltramanGameEngine {
     if (this.battleStage === 'finisher-beam') {
       if (!this.finisherBeamFired) {
         this.finisherBeamWaitTimer += rawDt
-        if (this.hero.getAction() === 'photon-edge' || this.finisherBeamWaitTimer >= 2.1) {
+        if (
+          this.manualSpreadHeld ||
+          this.hero.getAction() === 'photon-edge' ||
+          this.finisherBeamWaitTimer >= 2.1
+        ) {
           this.fireFinisherSuperBeam()
         }
       } else {
@@ -3351,11 +3369,11 @@ export class UltramanGameEngine {
       targetCam.set(
         this.hero.currentX * 0.48 + sideOffset,
         THREE.MathUtils.lerp(9.6, 10.6, portraitFactor) + giantPad * 0.22,
-        THREE.MathUtils.lerp(20.6, 26.2, portraitFactor) + giantPad + btZoom,
+        THREE.MathUtils.lerp(26.4, 30.2, portraitFactor) + giantPad + btZoom,
       )
       targetLook.set(
         this.hero.currentX * 0.28 + this.kaiju.currentX * 0.16 - THREE.MathUtils.lerp(0.4, 0.1, portraitFactor),
-        THREE.MathUtils.lerp(8.8, 7.4, portraitFactor),
+        THREE.MathUtils.lerp(7.1, 7.4, portraitFactor),
         0.5 - giantPad * 0.55,
       )
       desiredBaseFov = 46 + giantPad * 0.45

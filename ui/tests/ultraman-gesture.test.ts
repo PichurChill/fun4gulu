@@ -106,6 +106,44 @@ test('L 型两前臂相接时，无论左右手均可蓄力并触发一次', () 
   }
 })
 
+test('横屏画面中倾斜的直角前臂仍然能触发 L 型光线', () => {
+  const points = pose(false, true)
+  const center = points[14]!
+  const angle = Math.PI / 5
+  for (const index of [13, 15, 16]) {
+    const point = points[index]!
+    const dx = point.x - center.x
+    const dy = point.y - center.y
+    point.x = center.x + dx * Math.cos(angle) - dy * Math.sin(angle)
+    point.y = center.y + dx * Math.sin(angle) + dy * Math.cos(angle)
+  }
+  const recognizer = new UltraGestureRecognizer()
+  const landscapePoints = points.map((point) => ({ ...point, x: 0.5 + (point.x - 0.5) * 9 / 16 }))
+  const frames = Array.from({ length: 12 }, (_, frame) =>
+    recognizer.update(landscapePoints, frame * 60, 1280, 720, null, false),
+  )
+  assert.equal(frames.filter((frame) => frame.beamTrigger).length, 1)
+})
+
+test('满蓄力期间保持姿势，在战斗允许出招时只触发一次', () => {
+  const points = pose(false, true)
+  const recognizer = new UltraGestureRecognizer()
+  const frames = Array.from({ length: 18 }, (_, frame) =>
+    recognizer.update(points, frame * 60, 1000, 1000, null, false, undefined, null, true, frame >= 12),
+  )
+  assert.equal(frames[11]?.beamCharge, 1)
+  assert.deepEqual(frames.flatMap((frame, index) => frame.beamTrigger ? [index] : []), [12])
+})
+
+test('接触时单帧遮住手腕不重置累积蓄力，也不会在遮挡帧发射', () => {
+  const points = pose(false, true)
+  const occluded = points.map((point, index) => index === 15 ? { ...point, visibility: 0.1 } : point)
+  const frames = recognizeFrames(Array.from({ length: 18 }, (_, frame) => frame % 4 === 3 ? occluded : points))
+  const fired = frames.flatMap((frame, index) => frame.beamTrigger ? [index] : [])
+  assert.equal(fired.length, 1)
+  assert.notEqual(fired[0]! % 4, 3)
+})
+
 test('手腕静止但世界坐标深度抖动时，光线与展翼蓄力不受影响', () => {
   const beam = recognize(pose(false, true), true, 0.06)
   assert.equal(beam.filter((frame) => frame.beamTrigger).length, 1)

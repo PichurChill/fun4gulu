@@ -450,6 +450,7 @@ export class UltraGestureRecognizer {
     laneCenter?: number,
     hands?: HandLandmarksInput | null,
     allowSpecials = true,
+    canTriggerBeam = true,
   ): GestureSnapshot {
     const out: GestureSnapshot = {
       tracking: false,
@@ -540,6 +541,7 @@ export class UltraGestureRecognizer {
     if (!shouldersVisible || shoulderWidth < width * 0.036) {
       if (shouldersVisible) out.distanceHint = 'too-far'
       this.wristKin = [createWristKinematics(), createWristKinematics()]
+      this.updateBeamHold(false, now)
       return out
     }
     const scale = Math.max(shoulderWidth, height * 0.068)
@@ -785,7 +787,7 @@ export class UltraGestureRecognizer {
         : centerY + scale * 1.28
 
     if (!elbowsVisible || !isVisible(lw, 0.2) || !isVisible(rw, 0.2)) {
-      this.beamHold.reset()
+      this.updateBeamHold(false, now)
       this.typeHold.reset()
       this.discRaiseStart = [null, null]
       this.discArmed = [null, null]
@@ -831,8 +833,6 @@ export class UltraGestureRecognizer {
     const angles = forearms.map(
       ([e, w]) => (Math.atan2(Math.abs(w.y - e.y), Math.abs(w.x - e.x)) * 180) / Math.PI,
     )
-    const minAngle = Math.min(angles[0]!, angles[1]!)
-    const maxAngle = Math.max(angles[0]!, angles[1]!)
     const avgWristY = (lw.y + rw.y) * 0.5
     const inChestZone = avgWristY > centerY - scale * 0.92 && avgWristY < centerY + scale * 1.75
     const forearmsCross = segmentsCross(le, lw, re, rw)
@@ -866,10 +866,10 @@ export class UltraGestureRecognizer {
     }
 
     // 招式 B：必杀光线判定——严格要求“双手平稳定架 + 一臂明显竖举 + 一臂真实横向搭接/交叉”，彻底杜绝护颌+直拳/摆拳误触
-    const leftUpward = angles[0]! > 56 && lw.y < le.y - scale * 0.24
-    const rightUpward = angles[1]! > 56 && rw.y < re.y - scale * 0.24
-    const leftFlat = angles[0]! < 34 && Math.abs(lw.x - le.x) > scale * 0.34
-    const rightFlat = angles[1]! < 34 && Math.abs(rw.x - re.x) > scale * 0.34
+    const leftUpward = angles[0]! >= 45 && lw.y < le.y - scale * 0.24
+    const rightUpward = angles[1]! >= 45 && rw.y < re.y - scale * 0.24
+    const leftFlat = angles[0]! < 45 && Math.abs(lw.x - le.x) > scale * 0.34
+    const rightFlat = angles[1]! < 45 && Math.abs(rw.x - re.x) > scale * 0.34
     const isClassicLOrCross = (leftUpward && rightFlat) || (rightUpward && leftFlat)
     const beamSide: 'left' | 'right' = leftUpward && !rightUpward ? 'left' : 'right'
     out.beamArmSide = beamSide
@@ -887,17 +887,20 @@ export class UltraGestureRecognizer {
       segmentDistance(vertW, flatE, flatW),
     ) / scale
     const beamJoined = forearmsCross || forearmGap < 0.44
+    // 用有方向的前臂向量比较夹角，整体倾斜的直角仍然是 L 型。
+    const forearmDot = (lw.x - le.x) * (rw.x - re.x) + (lw.y - le.y) * (rw.y - re.y)
+    const forearmsPerpendicular = Math.abs(forearmDot) <= 0.5 * dist2D(le, lw) * dist2D(re, rw)
 
     const isBeamPose =
       allowSpecials &&
       armsCalmForSpecial &&
       isClassicLOrCross &&
-      maxAngle - minAngle > 32 &&
+      forearmsPerpendicular &&
       beamJoined &&
       inChestZone
 
     if (allowSpecials) {
-      const beamElapsed = this.beamHold.update(isBeamPose, now)
+      const beamElapsed = this.updateBeamHold(isBeamPose, now)
       const beamRequiredMs = 420
       if (isBeamPose || (beamElapsed > 80 && this.beamHold.isRecent(now) && armsCalmForSpecial)) {
         this.discRaiseStart = [null, null]
@@ -910,14 +913,12 @@ export class UltraGestureRecognizer {
         this.holdCue('beam', now, 180)
         out.activeCue = 'beam'
         out.stance = this.commitStance('beam-ready', now)
-        if (out.beamCharge >= 1 && !this.beamFired) {
+        if (isBeamPose && out.beamCharge >= 1 && !this.beamFired && canTriggerBeam) {
           out.beamTrigger = true
           this.beamFired = true
           out.hintKey = 'hintBeamFire'
         }
         return out
-      } else if (!this.beamHold.isRecent(now)) {
-        this.beamFired = false
       }
     } else {
       this.beamHold.reset()
@@ -1086,6 +1087,12 @@ export class UltraGestureRecognizer {
 
     out.activeCue = now < this.lastCueUntil ? this.lastCue : out.activeCue
     return out
+  }
+
+  private updateBeamHold(active: boolean, now: number): number {
+    const elapsed = this.beamHold.update(active, now)
+    if (!this.beamHold.isRecent(now)) this.beamFired = false
+    return elapsed
   }
 
   /**
