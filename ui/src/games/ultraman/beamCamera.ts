@@ -43,33 +43,3 @@ export function frameHeroBeam(
   )
   return fov
 }
-
-/** 同侧斜拍双人，沿前方拉开观察距离，避免一侧角色盖住另一侧。 */
-export function frameTeamBeam(
-  position: Vector3,
-  look: Vector3,
-  first: Vector3,
-  second: Vector3,
-  impact: Vector3,
-  aspect: number,
-  side: 1 | -1,
-): number {
-  const portrait = MathUtils.clamp((1.15 - aspect) / 0.6, 0, 1)
-  const spread = Math.abs(first.x - second.x)
-  const advance = 14.8 + spread * 0.34 + portrait * (4.5 + spread * 0.18)
-  const x = side * CAMERA_SIDE_X
-  const z = (first.z + second.z) * 0.5 - advance
-  position.set(x, 9.1, z)
-
-  const firstYaw = Math.atan2(first.x - x, first.z - z)
-  const secondYaw = Math.atan2(second.x - x, second.z - z)
-  const centerYaw = firstYaw + yawDelta(firstYaw, secondYaw) * 0.5
-  const impactYaw = Math.atan2(impact.x - x, impact.z - z)
-  const aimYaw = centerYaw + yawDelta(centerYaw, impactYaw) * 0.2 * (1 - portrait)
-  look.set(
-    x + Math.sin(aimYaw) * advance,
-    (first.y + second.y) * 0.5 + 7.6,
-    z + Math.cos(aimYaw) * advance,
-  )
-  return 55
-}

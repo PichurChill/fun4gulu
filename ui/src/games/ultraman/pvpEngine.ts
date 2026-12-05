@@ -10,7 +10,6 @@ import {
   subscribeAssetPreload,
 } from './assetCache'
 import { UltraAudio } from './audio'
-import { frameHeroBeam, frameTeamBeam } from './beamCamera'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
@@ -138,7 +137,6 @@ interface FighterRuntime {
   beamTickTimer: number
   beamDamagePerTick: number
   beamIsSuper: boolean
-  beamCameraSide: 1 | -1
   manualLean: -1 | 0 | 1
   manualGuard: boolean
   wasGuarding: boolean
@@ -244,7 +242,6 @@ export class UltramanSplitPvpEngine {
   private coopWarningSlots: [string | null, string | null] = [null, null]
   private coopResult: 'none' | 'victory' | 'defeat' = 'none'
   private coopTeamBeamActive = false
-  private coopBeamCameraSide: 1 | -1 = 1
   private coopTeamBeamNotified = false
   private coopWaveAdvancePending = false
 
@@ -428,7 +425,6 @@ export class UltramanSplitPvpEngine {
       beamTickTimer: 0,
       beamDamagePerTick: 22,
       beamIsSuper: false,
-      beamCameraSide: sideSign,
       manualLean: 0,
       manualGuard: false,
       wasGuarding: false,
@@ -1300,10 +1296,6 @@ export class UltramanSplitPvpEngine {
     }
 
     const dur = isSuper ? 1.65 : 1.25
-    f.beamCameraSide = f.hero.currentX > 0 ? -1 : 1
-    if (this.splitMode === 'coop' && !opp.effects.isHeroBeamActive()) {
-      this.coopBeamCameraSide = f.beamCameraSide
-    }
     f.hero.triggerAction('beam', dur)
     f.effects.startHeroBeam(isSuper, dur)
     f.effects.flashDynamicLight(
@@ -1315,7 +1307,6 @@ export class UltramanSplitPvpEngine {
     this.audio.playBeam(isSuper)
     this.addTrauma(slot, isSuper ? 0.55 : 0.38)
     this.addTrauma(oppSlot, 0.25)
-    f.fovKick = isSuper ? -2.4 : -1.8
 
     f.beamTicksRemaining = isSuper ? 5 : 3
     f.beamDamagePerTick = Math.round(
@@ -1358,7 +1349,6 @@ export class UltramanSplitPvpEngine {
       f.hero.triggerAction('beam', 2.0)
       f.effects.startHeroBeam(f.beamIsSuper, 2.0)
       this.addTrauma(s, 0.55)
-      f.fovKick = -3.8
     }
     this.syncBeamClashVisuals()
     this.audio.playBeam(responderSuper)
@@ -2522,31 +2512,12 @@ export class UltramanSplitPvpEngine {
       const midX = (f0.hero.currentX + f1.hero.currentX) * 0.5
       const spreadX = Math.abs(f1.hero.currentX - f0.hero.currentX)
       const giantPad = Math.max(0, this.kaiju.frontExtentZ - 6.0) * 0.45
-      const beam0 = f0.effects.isHeroBeamActive()
-      const beam1 = f1.effects.isHeroBeamActive()
       const targetCam = this.tmpCamTarget.set(0, 0, 0)
       const targetLook = this.tmpLookTarget.set(0, 0, 0)
-      let baseFov = 47
 
       if (this.phase === 'match-over' && this.coopResult === 'victory') {
         targetCam.set(midX, 9.6, 22.8)
         targetLook.set(midX, 7.6, 8.6)
-      } else if (this.phase === 'fighting' && (beam0 || beam1)) {
-        const impact = this.kaiju.getTargetCenter()
-        if (beam0 && beam1) {
-          baseFov = frameTeamBeam(
-            targetCam,
-            targetLook,
-            f0.hero.root.position,
-            f1.hero.root.position,
-            impact,
-            aspect,
-            this.coopBeamCameraSide,
-          )
-        } else {
-          const caster = beam0 ? f0 : f1
-          baseFov = frameHeroBeam(targetCam, targetLook, caster.hero.root.position, impact, aspect, caster.beamCameraSide)
-        }
       } else {
         const spreadPad = Math.max(0, spreadX - 8.4) * 0.45
         const camDistZ = THREE.MathUtils.lerp(26.2, 23.2, wideFactor) + giantPad + spreadPad
@@ -2567,7 +2538,7 @@ export class UltramanSplitPvpEngine {
       const combinedKick = Math.abs(f0.fovKick) >= Math.abs(f1.fovKick) ? f0.fovKick : f1.fovKick
       const narrowComp = Math.max(0, (1.35 - aspect) * 16)
       cam.aspect = aspect
-      cam.fov = THREE.MathUtils.clamp(baseFov + narrowComp + combinedKick, 39, 70)
+      cam.fov = THREE.MathUtils.clamp(47 + narrowComp + combinedKick, 39, 70)
       cam.updateProjectionMatrix()
 
       f0.shakeTrauma = Math.max(0, f0.shakeTrauma - dt * 1.8)
@@ -2595,20 +2566,10 @@ export class UltramanSplitPvpEngine {
 
       const targetCam = this.tmpCamTarget.set(0, 0, 0)
       const targetLook = this.tmpLookTarget.set(0, 0, 0)
-      let baseFov = 46
 
       if (this.phase === 'match-over' && this.matchWinner === slot) {
         targetCam.set(s * 3.2, 9.2, s * 22.5)
         targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7, 0))
-      } else if (this.beamClashActive) {
-        // 控制在 ±14.0 主干道安全走廊内并拉开纵深，避免路灯遮挡同时全景呈现双色光线对撞
-        const clashSideX = s * THREE.MathUtils.lerp(13.0, 14.0, wideFactor)
-        targetCam.set(clashSideX, 10.6, s * 11.4)
-        targetLook.set(0, 8.6, 0)
-      } else if (this.phase === 'fighting' && f.effects.isHeroBeamActive()) {
-        baseFov = frameHeroBeam(
-          targetCam, targetLook, f.hero.root.position, opp.hero.root.position, aspect, f.beamCameraSide,
-        )
       } else {
         const shoulderX = s * THREE.MathUtils.lerp(2.7, 4.1, wideFactor)
         const camDistZ = THREE.MathUtils.lerp(22.8, 20.6, wideFactor)
@@ -2627,7 +2588,7 @@ export class UltramanSplitPvpEngine {
       f.fovKick += (0 - f.fovKick) * (1 - Math.exp(-dt * 10))
       const narrowComp = Math.max(0, (1.18 - aspect) * 15)
       cam.aspect = aspect
-      cam.fov = THREE.MathUtils.clamp(baseFov + narrowComp + f.fovKick, 38, 70)
+      cam.fov = THREE.MathUtils.clamp(46 + narrowComp + f.fovKick, 38, 70)
       cam.updateProjectionMatrix()
 
       f.shakeTrauma = Math.max(0, f.shakeTrauma - dt * 1.8)
