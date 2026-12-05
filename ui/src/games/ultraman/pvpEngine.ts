@@ -994,6 +994,12 @@ export class UltramanSplitPvpEngine {
     if (this.controlMode !== 'camera') return
     const f = this.fighters[slot]
     const allowSpecials = this.combatStyle === 'full'
+    const canTriggerBeam =
+      this.phase === 'fighting' &&
+      !this.beamClashActive &&
+      !f.hero.isRecoveringFromCameraStrike() &&
+      this.canStartBeam(f) &&
+      f.energy >= 35
     const snap = f.gesture.update(
       landmarks,
       now,
@@ -1004,6 +1010,7 @@ export class UltramanSplitPvpEngine {
       laneCenter,
       hands,
       allowSpecials,
+      canTriggerBeam,
     )
     f.gestureTracking = snap.tracking
     const fullBody = snap.coverage === 'full' && canTrackFeet(landmarks)
@@ -1047,11 +1054,11 @@ export class UltramanSplitPvpEngine {
       return
     }
     if (f.hero.isRecoveringFromCameraStrike()) return
-    if (fullBody && snap.jumpTrigger && !snap.punch && !physicalKick) {
+    if (snap.beamTrigger) {
+      this.executeBeam(slot)
+    } else if (fullBody && snap.jumpTrigger && !snap.punch && !physicalKick) {
       f.hero.triggerAction('jump', 0.56, true)
       this.audio.playDodge()
-    } else if (allowSpecials && snap.beamTrigger) {
-      this.executeBeam(slot)
     } else if (allowSpecials && snap.discTrigger) {
       this.executeDisc(slot, snap.discTrigger)
     } else if (physicalKick) {
@@ -1260,12 +1267,14 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  private canStartBeam(fighter: FighterRuntime): boolean {
+    return fighter.hp > 0 && fighter.beamCooldown <= 0 && !fighter.effects.isHeroBeamActive()
+  }
+
   private executeBeam(slot: PvpSlot) {
     if (this.combatStyle === 'melee-only') return
     const f = this.fighters[slot]
-    const oppSlot = (1 - slot) as PvpSlot
-    const opp = this.fighters[oppSlot]
-    if (f.effects.isHeroBeamActive() || f.beamCooldown > 0 || f.hp <= 0) return
+    if (!this.canStartBeam(f)) return
     if (f.energy < 35) {
       this.spawnFloating(
         slot,
@@ -1282,6 +1291,8 @@ export class UltramanSplitPvpEngine {
     f.beamCooldown = BEAM_BASE_CD
     f.beamIsSuper = isSuper
 
+    const oppSlot = (1 - slot) as PvpSlot
+    const opp = this.fighters[oppSlot]
     // PvP 模式对手也在发光线则进入光线对波；Co-op 模式两人同时发光线则触发「双奥合体齐射」
     if (this.splitMode === 'pvp' && opp.effects.isHeroBeamActive()) {
       this.startPvpBeamClash(slot, isSuper)

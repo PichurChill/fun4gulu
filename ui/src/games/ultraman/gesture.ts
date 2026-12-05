@@ -856,7 +856,7 @@ export class UltraGestureRecognizer {
       this.holdCue('spread', now, 150)
     }
 
-    // 招式 B：一侧前臂竖举，另一侧前臂向内横过胸前中线，持续保持才发射。
+    // 招式 B：一侧前臂竖举，另一侧前臂向内伸到胸前中线附近，持续保持才发射。
     const leftUpward = angles[0]! >= 45 && lw.y < le.y - scale * 0.24
     const rightUpward = angles[1]! >= 45 && rw.y < re.y - scale * 0.24
     const leftFlat = angles[0]! < 45 && Math.abs(lw.x - le.x) > scale * 0.34
@@ -870,7 +870,8 @@ export class UltraGestureRecognizer {
     const flatW = beamSide === 'left' ? rw : lw
     const inward = Math.sign(beamSide === 'left' ? ls.x - rs.x : rs.x - ls.x)
     const shoulderMidline = (ls.x + rs.x) * 0.5
-    const crossesChest = (flatW.x - flatE.x) * inward > 0 && (flatW.x - shoulderMidline) * inward >= 0
+    const reachesChestCenter =
+      (flatW.x - flatE.x) * inward > 0 && (flatW.x - shoulderMidline) * inward >= -scale * 0.15
     // 用有方向的前臂向量比较夹角，整体倾斜的直角仍然是 L 型。
     const forearmDot = (lw.x - le.x) * (rw.x - re.x) + (lw.y - le.y) * (rw.y - re.y)
     const forearmsPerpendicular = Math.abs(forearmDot) <= 0.5 * dist2D(le, lw) * dist2D(re, rw)
@@ -879,12 +880,12 @@ export class UltraGestureRecognizer {
       allowSpecials &&
       isClassicLOrCross &&
       forearmsPerpendicular &&
-      crossesChest &&
+      reachesChestCenter &&
       inChestZone
 
     if (allowSpecials) {
       const beamElapsed = this.updateBeamHold(isBeamPose, now)
-      const beamRequiredMs = 420
+      const beamRequiredMs = 360
       if (isBeamPose || (beamElapsed > 80 && this.beamHold.isRecent(now) && armsCalmForSpecial)) {
         // 摆拳扫过中线时也可能形成 L 型，已完成的拳路优先于静态姿势。
         if (armScale > 0) this.evaluatePunchFromKinematics(pts, now, livePose, out)
