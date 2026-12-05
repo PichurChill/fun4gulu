@@ -231,6 +231,12 @@
   transform: translateX(-50%) translateY(0);
 }
 
+.shared-cam-dock.battle-mini.coop-cam-dock {
+  inset: 54px max(14px, env(safe-area-inset-right)) auto auto;
+  width: min(88px, 25vw);
+  transform: none;
+}
+
 .cam-video {
   width: 100%;
   height: 100%;
@@ -258,6 +264,11 @@
   font-family: Georgia, serif;
   font-size: 11px;
   font-weight: 900;
+}
+
+.coop-cam-dock .cam-lane-tags {
+  padding: 1px 4px;
+  font-size: 10px;
 }
 
 .cam-tag.p1 { color: var(--ink-soft); }
@@ -859,33 +870,31 @@
   border: 2px solid var(--ink);
 }
 
-/* 顶部中央 Co-op 共享巨兽 BOSS 血条 */
+/* 双人合战怪兽血条靠左，为画面中央留出空间 */
 .coop-boss-scoreboard {
   position: absolute;
   top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: max(14px, env(safe-area-inset-left));
   z-index: 26;
-  width: min(340px, 70vw);
-  padding: 4px 10px 5px;
+  width: min(216px, 57vw);
+  padding: 3px 6px 4px;
   background: rgba(244, 227, 186, 0.95);
   border: 2px solid var(--ink);
-  border-top: 4px solid var(--red);
-  box-shadow: var(--shadow-md);
+  border-top: 3px solid var(--red);
+  box-shadow: var(--shadow-sm);
 }
 
 .coop-boss-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
+  gap: 2px 4px;
   font-weight: 900;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
 }
 
 .coop-wave-pill {
-  padding: 1px 7px;
+  padding: 1px 4px;
   background: var(--red);
   color: var(--paper-bright);
   font-family: Georgia, serif;
@@ -895,8 +904,7 @@
 .coop-boss-name {
   font-family: var(--display);
   color: var(--ink);
-  font-size: 15px;
-  letter-spacing: 0.05em;
+  font-size: 12px;
 }
 
 .melee-mini-pill {
@@ -907,9 +915,11 @@
 }
 
 .coop-boss-hp {
+  margin-left: auto;
   font-family: Georgia, serif;
   color: var(--red);
-  font-size: 12px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .coop-tactic-tip {
@@ -938,6 +948,10 @@
 .pvp-split-cockpit.portrait .viewport-grid {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.coop-single-screen .viewport-grid {
+  inset-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
 
 .pvp-split-cockpit.portrait .pvp-battle-hud.coop-single-screen .viewport-grid {
@@ -1049,6 +1063,10 @@
   overflow: hidden;
 }
 
+.coop-single-screen .armor-track {
+  height: 6px;
+}
+
 .armor-trail {
   position: absolute;
   inset: 0 auto 0 0;
@@ -1133,6 +1151,47 @@
 .vp-p2 .self-status-panel {
   align-self: flex-end;
   border-top-color: var(--blue);
+}
+
+.coop-single-screen .self-status-panel {
+  width: min(184px, 100%);
+  gap: 5px;
+  padding: 3px 5px;
+  border-top-width: 3px;
+  box-shadow: var(--shadow-sm);
+}
+
+.coop-single-screen .self-color-timer {
+  width: 24px;
+  height: 24px;
+}
+
+.coop-single-screen .timer-gem {
+  width: 9px;
+  height: 9px;
+}
+
+.coop-single-screen .self-head {
+  flex-wrap: wrap;
+  column-gap: 4px;
+  font-size: 10px;
+}
+
+.coop-single-screen .self-hp-val {
+  white-space: nowrap;
+}
+
+.coop-single-screen .energy-track-pvp {
+  height: 5px;
+  margin-top: 3px;
+}
+
+.coop-single-screen .pvp-shield-row {
+  margin-top: 3px;
+}
+
+.coop-single-screen .self-combo-chip {
+  padding-inline: 4px;
 }
 
 .self-status-panel.downed {

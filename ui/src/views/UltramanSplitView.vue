@@ -587,6 +587,7 @@ onBeforeUnmount(() => {
       class="shared-cam-dock"
       :class="{
         'battle-mini': isBattleStage && mode === 'camera',
+        'coop-cam-dock': hud.splitMode === 'coop',
       }"
     >
       <video ref="videoRef" muted autoplay playsinline class="cam-video" />
@@ -850,7 +851,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <!-- 顶部中央：PvP 三局两胜记分牌 / Co-op 共享巨兽 BOSS 血条 -->
+      <!-- 双人合战共享怪兽血条与分屏对打记分牌 -->
       <div v-if="hud.splitMode === 'coop'" class="coop-boss-scoreboard">
         <div class="coop-boss-meta">
           <span class="coop-wave-pill">
@@ -969,7 +970,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
-          <!-- 视口顶部：PvP 模式显示锁定对手血条；Co-op 模式顶中已有共享 BOSS 血条，此处留空防拥挤 -->
+          <!-- 分屏对打显示对手血条，双人合战共用怪兽血条 -->
           <div v-if="hud.splitMode === 'pvp'" class="enemy-target-bar">
             <div class="enemy-meta">
               <span class="target-tag">
