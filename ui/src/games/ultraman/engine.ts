@@ -241,14 +241,10 @@ export class UltramanGameEngine {
   private gestureStrugglePower = 0
   private gestureTransformProgress = 0
 
-  // 视觉冲击帧与镜头动效
+  // 命中顿帧与战斗提示
   private hitStopTimer = 0
   private hitStopCooldown = 0
   private shadersWarmedUp = false
-  private shakeTrauma = 0
-  private fovKick = 0
-  private impactFlashKind: BattleHudState['impactFlashKind'] = 'none'
-  private impactFlashSeq = 0
   private skillBannerKey: string | null = null
   private skillBannerTimer = 0
   private floatingIdCounter = 1
@@ -694,11 +690,6 @@ export class UltramanGameEngine {
     this.energy = Math.min(100, this.energy + baseAmount * this.totalEnergyMul)
   }
 
-  private triggerImpactFlash(kind: BattleHudState['impactFlashKind']) {
-    this.impactFlashKind = kind
-    this.impactFlashSeq++
-  }
-
   /** 记录玩家本帧施展的有效招式（驱动体感实时招式识别徽标与试招靶场动作点亮清单） */
   private recordPlayerMove(moveKey: string) {
     this.lastMoveKey = moveKey
@@ -744,8 +735,6 @@ export class UltramanGameEngine {
     this.deflectNearbyFireballs(6.5)
 
     this.audio.playTransform('type')
-    this.addTrauma(0.32)
-    this.fovKick = -3.2
     this.showBanner(`bannerForm${form.bannerKey}`, 1.35)
     this.emitHud()
   }
@@ -983,8 +972,6 @@ export class UltramanGameEngine {
     this.transformHoldAfterTrigger = 0.9
     this.hero.triggerAction('transform', 1.2)
     this.audio.playTransform('rise')
-    this.addTrauma(0.55)
-    this.fovKick = -5.0
     const burstPos = new THREE.Vector3(0, 10.5, 12.0)
     this.effects.spawnBurst(burstPos, 0xfacc15, 42, 34, 1.55)
     this.effects.spawnEnergyShockSphere(burstPos, this.heroProfile.accentColor, 9.5)
@@ -1052,7 +1039,6 @@ export class UltramanGameEngine {
     } else {
       this.phase = 'intro'
       this.waveTransitionTimer = 1.05
-      this.addTrauma(0.38)
       this.showBanner('bannerWaveStart', 1.35)
     }
     this.emitHud()
@@ -1590,7 +1576,6 @@ export class UltramanGameEngine {
         this.effects.spawnBurst(hitPos, 0xfacc15, 24, 28, 1.3)
         this.effects.spawnImpactRing(hitPos, 0xfef08a, 6.8)
         this.effects.spawnHitFlash(hitPos, 0xffffff, 1.4)
-        this.effects.flashDynamicLight(hitPos, 0xfacc15, 28, 0.28)
         this.effects.spawnPalmBolt(
           hitPos,
           kaijuCenter,
@@ -1601,8 +1586,6 @@ export class UltramanGameEngine {
         this.gainEnergy(20)
         this.score += 360
         this.addHitStop(0.06)
-        this.addTrauma(0.35)
-        this.triggerImpactFlash('parry')
         this.spawnFloatingAtWorld(
           hitPos.clone().add(new THREE.Vector3(0, 2.2, 0)),
           'DEFLECT!',
@@ -1708,7 +1691,6 @@ export class UltramanGameEngine {
     this.pendingMeleeStrike = null
     this.hero.triggerAction(mapped.action, mapped.dur, instant)
     this.recordPlayerMove(style)
-    if (isFinisher) this.fovKick = -2.8
 
     const slashCenter = new THREE.Vector3(
       this.hero.currentX + (side === 'left' ? -0.6 : 0.6),
@@ -1763,7 +1745,6 @@ export class UltramanGameEngine {
       : side === 'left' ? 'kick-left' : 'kick-right'
     this.hero.triggerAction(action, 0.46, instant)
     this.recordPlayerMove('kick')
-    this.fovKick = -2.6
     this.deflectNearbyFireballs(6.6)
 
     const slashCenter = new THREE.Vector3(
@@ -1862,8 +1843,6 @@ export class UltramanGameEngine {
       0.45,
     )
     this.audio.playBeam(isSuper)
-    this.addTrauma(isSuper ? 0.65 : 0.42)
-    this.fovKick = isSuper ? -2.4 : -1.8
     this.beamDamageTicksRemaining = isSuper ? 5 : 4
     this.beamDamagePerTick = Math.round((isSuper ? 38 : 26) * this.totalDamageMul)
     this.beamTickTimer = 0.18
@@ -1907,8 +1886,6 @@ export class UltramanGameEngine {
     )
     this.lookAnchor.set(0, 8.5 - portrait * 0.7, midZ)
     this.audio.playRoar()
-    this.addTrauma(0.48)
-    this.fovKick = -2.6
     this.showBanner('bannerStageGrapple', 1.5)
     this.emitHud()
   }
@@ -1916,7 +1893,6 @@ export class UltramanGameEngine {
   private boostGrapple(delta: number) {
     if (this.battleStage !== 'grapple') return
     this.grappleProgress = Math.min(1, this.grappleProgress + delta)
-    this.addTrauma(0.14)
     const clashZ = this.hero.root.position.z - 2.6
     const clashPos = new THREE.Vector3(0, 9.4, clashZ)
     this.effects.spawnBurst(clashPos, 0x38e8ff, 8, 20, 0.9)
@@ -1943,9 +1919,6 @@ export class UltramanGameEngine {
       this.audio.playHeavyImpact()
       this.audio.playExplosion()
       this.addHitStop(0.095)
-      this.addTrauma(0.75)
-      this.fovKick = -4.5
-      this.triggerImpactFlash('heavy')
       this.gainEnergy(38)
       this.score += 1100
       this.combo += 5
@@ -1972,8 +1945,6 @@ export class UltramanGameEngine {
       this.heroHp = Math.max(12, this.heroHp - 12)
       this.totalHeroDamageTaken += 12
       this.audio.playHeroHurt()
-      this.addTrauma(0.45)
-      this.triggerImpactFlash('hurt')
     }
     this.emitHud()
   }
@@ -2021,7 +1992,6 @@ export class UltramanGameEngine {
     this.effects.spawnImpactRing(burstPos, 0x38e8ff, 10)
     this.effects.flashDynamicLight(burstPos, 0x38e8ff, 38, 0.4)
     this.audio.playTransform('type')
-    this.addTrauma(0.35)
     if (photonEdge) this.hero.triggerAction('photon-edge', PHOTON_EDGE_WINDUP + 2.4)
     this.showBanner(photonEdge ? 'bannerBeamGaia' : 'bannerFinisherFire', 1.8)
     this.emitHud()
@@ -2038,8 +2008,6 @@ export class UltramanGameEngine {
     this.kaiju.encounter.enter('finisher-hit')
     this.effects.startHeroBeam(!photonEdge, 2.3)
     this.audio.playBeam(true)
-    this.addTrauma(0.75)
-    this.fovKick = -2.8
     this.showBanner(photonEdge ? 'bannerBeamGaia' : `bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
     this.emitHud()
   }
@@ -2058,8 +2026,6 @@ export class UltramanGameEngine {
 
     this.audio.playBeam(isSuper)
     this.audio.playBeamClash()
-    this.addTrauma(0.6)
-    this.fovKick = -4.2
     this.showBanner('bannerBeamClash', 1.65)
     this.emitHud()
   }
@@ -2067,7 +2033,6 @@ export class UltramanGameEngine {
   private boostBeamClash(delta: number) {
     if (!this.beamClashActive) return
     this.beamClashProgress = Math.min(1, this.beamClashProgress + delta)
-    this.addTrauma(0.18)
     this.audio.playPunch(false)
     this.emitHud()
   }
@@ -2093,7 +2058,6 @@ export class UltramanGameEngine {
       this.kaiju.encounter.enter('stunned')
       this.gainEnergy(28)
       this.score += 750
-      this.triggerImpactFlash('heavy')
       this.showBanner('bannerClashWin', 1.25)
       this.applyDamageToMonster(
         Math.round(165 * this.totalDamageMul),
@@ -2116,10 +2080,6 @@ export class UltramanGameEngine {
     this.skillBannerTimer = duration
   }
 
-  private addTrauma(amount: number) {
-    this.shakeTrauma = Math.min(1.15, this.shakeTrauma + amount)
-  }
-
   private addHitStop(seconds: number) {
     // 收敛单次顿帧上限并引入 280ms 冷却，防止连击时连续叠顿帧让玩家感觉画面卡死
     if (this.hitStopCooldown > 0) return
@@ -2135,8 +2095,6 @@ export class UltramanGameEngine {
     this.gainEnergy(22)
     this.score += 380
     this.audio.playBulletTime()
-    this.fovKick = 4.2
-    this.triggerImpactFlash('dodge')
     this.effects.spawnImpactRing(
       new THREE.Vector3(this.hero.currentX, 7.5, this.hero.root.position.z),
       0x4ade80,
@@ -2242,39 +2200,24 @@ export class UltramanGameEngine {
       this.audio.playParry()
       this.showBanner('bannerInterrupt', 1.25)
       this.effects.spawnImpactRing(hitPos, 0xfacc15, 10.5)
-      this.effects.flashDynamicLight(hitPos, 0xfacc15, 40, 0.36)
-      this.triggerImpactFlash('parry')
     } else if (res.illusionBroken) {
       this.showBanner('bannerIllusionBreak', 1.2)
       this.effects.spawnImpactRing(hitPos, 0x38bdf8, 11)
-      this.effects.flashDynamicLight(hitPos, 0x38bdf8, 38, 0.38)
-      this.triggerImpactFlash('heavy')
     } else if (res.guardBroken) {
       this.showBanner('bannerGuardBreak', 1.15)
       this.effects.spawnDebris(hitPos, 10, 18)
-      this.triggerImpactFlash('heavy')
     }
 
     if (impact === 'heavy' || impact === 'disc' || res.guardBroken) {
       this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 5.8)
       this.addHitStop(res.guardBroken ? 0.042 : 0.036)
-      this.addTrauma(0.46)
-      this.fovKick = -3.2
       this.effects.spawnDebris(hitPos, 9, 16)
       this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 5.4)
       this.effects.spawnImpactRing(hitPos, 0xfef08a, 8.2)
-      this.effects.spawnHitFlash(hitPos, isCritical ? 0xfef08a : 0xffffff, 1.55)
-      this.effects.flashDynamicLight(hitPos, sparkHex, 30, 0.28)
-      this.triggerImpactFlash('heavy')
     } else if (impact === 'light') {
       this.addHitStop(0.018)
-      this.addTrauma(0.24)
-      this.fovKick = -1.5
       this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 3.6)
       this.effects.spawnImpactRing(hitPos, this.heroProfile.burstColor, 5.0)
-      this.effects.spawnHitFlash(hitPos, 0xffffff, 1.08)
-    } else {
-      this.addTrauma(0.14)
     }
 
     this.spawnFloatingAtWorld(
@@ -2304,9 +2247,6 @@ export class UltramanGameEngine {
     this.kaiju.encounter.enter('dying')
     this.audio.playExplosion()
     this.addHitStop(0.14)
-    this.addTrauma(0.98)
-    this.fovKick = -5.0
-    this.triggerImpactFlash('heavy')
 
     const center = this.kaiju.getTargetCenter()
     this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 12.5)
@@ -2414,11 +2354,8 @@ export class UltramanGameEngine {
         this.gainEnergy(30)
         this.score += 480
         this.addHitStop(0.085)
-        this.addTrauma(0.38)
-        this.triggerImpactFlash('parry')
         this.effects.spawnBurst(shieldPos, 0xfef08a, 28, 28, 1.3)
         this.effects.spawnImpactRing(shieldPos, 0xfef08a, 8.2)
-        this.effects.flashDynamicLight(shieldPos, 0xfef08a, 34, 0.3)
         this.spawnFloatingAtWorld(
           new THREE.Vector3(this.hero.currentX, 14.6, this.hero.baseZ),
           'PARRY!',
@@ -2436,7 +2373,6 @@ export class UltramanGameEngine {
         this.gainEnergy(10)
         this.score += 120
         this.addHitStop(0.035)
-        this.addTrauma(0.22)
         this.effects.spawnBurst(shieldPos, 0x7dd3fc, 14, 22, 1.05)
         this.effects.spawnImpactRing(shieldPos, 0x38bdf8, 5.2)
         if (this.guardStamina <= 0) {
@@ -2484,15 +2420,11 @@ export class UltramanGameEngine {
     this.hero.triggerHurtFlash(1)
     this.audio.playHeroHurt(attack)
     this.addHitStop(hurtAction === 'hit-heavy' ? 0.075 : 0.035)
-    this.addTrauma(0.56)
-    this.triggerImpactFlash('hurt')
 
     const hurtPos = this.hero.getTargetCenter()
     hurtPos.y += attack === 'melee-high' ? 2.4 : attack === 'melee-low' ? -4.5 : 0
     this.effects.spawnBurst(hurtPos, 0xff4444, 18, 22, 1.12)
     this.effects.spawnImpactRing(hurtPos, 0xff8888, 5.8)
-    this.effects.spawnHitFlash(hurtPos, 0xff8888, 1.2)
-    this.effects.flashDynamicLight(hurtPos, 0xff3b30, 26, 0.28)
     this.spawnFloatingAtWorld(
       new THREE.Vector3(this.hero.currentX, 14.5, this.hero.baseZ),
       this.gameMode === 'practice' ? 'HIT!' : `-${actualDmg}`,
@@ -2955,7 +2887,6 @@ export class UltramanGameEngine {
           0.95,
         )
       }
-      this.addTrauma(0.05)
 
       if (this.grappleProgress >= 0.98) {
         this.finishGrapple(true)
@@ -3043,7 +2974,6 @@ export class UltramanGameEngine {
         1.0,
       )
       this.effects.setBeamClash(true, this.beamClashProgress)
-      this.addTrauma(0.06)
 
       if (this.beamClashProgress >= 0.96) {
         this.finishBeamClash(true)
@@ -3160,7 +3090,6 @@ export class UltramanGameEngine {
     } else if (event === 'land' || event === 'roar' || event === 'collapse') {
       this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 5.5)
       this.audio.playFootstep(true)
-      this.addTrauma(event === 'roar' ? 0.34 : 0.45)
       if (event === 'roar') this.audio.playRoar()
     } else if (event === 'strike') {
       if (fight.attack === 'fireball') {
@@ -3260,8 +3189,7 @@ export class UltramanGameEngine {
     } else if (this.battleStage === 'grapple') {
       const sideDist = THREE.MathUtils.lerp(21.4, 23.2, wideFactor)
       const clashMidZ = (this.hero.root.position.z + this.kaiju.getFrontSurfaceZ()) * 0.5
-      const jitter = Math.sin(this.elapsedTime * 22) * 0.14
-      targetCam.set(sideDist, 9.6 + portraitFactor * 2.4 + jitter, clashMidZ + portraitFactor * 9.5)
+      targetCam.set(sideDist, 9.6 + portraitFactor * 2.4, clashMidZ + portraitFactor * 9.5)
       targetLook.set(0, THREE.MathUtils.lerp(8.5, 7.8, portraitFactor), clashMidZ)
       desiredBaseFov = 50 + portraitFactor * 6
     } else if (this.battleStage === 'grapple-finish') {
@@ -3319,13 +3247,12 @@ export class UltramanGameEngine {
       desiredBaseFov = 46
     } else {
       // 贴身自由激斗低机位斜后特摄仰拍（面对加坦杰厄等巨型怪兽自动后移微扩纵深，完整容纳巨兽与英雄零穿模）
-      const btZoom = this.bulletTimeLeft > 0 ? -1.8 : 0
       const giantPad = Math.min(7.2, Math.max(0, this.kaiju.frontExtentZ - 8.5) * 0.45)
       const sideOffset = THREE.MathUtils.lerp(1.8, 5.6, wideFactor)
       targetCam.set(
         this.hero.currentX * 0.48 + sideOffset,
         THREE.MathUtils.lerp(9.6, 10.6, portraitFactor) + giantPad * 0.22,
-        THREE.MathUtils.lerp(26.4, 30.2, portraitFactor) + giantPad + btZoom,
+        THREE.MathUtils.lerp(26.4, 30.2, portraitFactor) + giantPad,
       )
       targetLook.set(
         this.hero.currentX * 0.28 + this.kaiju.currentX * 0.16 - THREE.MathUtils.lerp(0.4, 0.1, portraitFactor),
@@ -3341,32 +3268,17 @@ export class UltramanGameEngine {
         : this.battleStage === 'grapple' || this.battleStage === 'finisher-spread'
           ? 8.5
           : 6.8
-    this.cameraAnchor.lerp(targetCam, 1 - Math.exp(-dt * camRate))
+    const cameraBlend = 1 - Math.exp(-dt * camRate)
+    this.cameraAnchor.lerp(targetCam, cameraBlend)
     this.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * (camRate + 1.6)))
     this.camera.position.copy(this.cameraAnchor)
-
-    this.fovKick += (0 - this.fovKick) * (1 - Math.exp(-dt * 10))
-    const narrowCompensation = Math.max(0, (1.18 - this.viewportAspect) * 14)
-    const desiredFov = THREE.MathUtils.clamp(desiredBaseFov + narrowCompensation + this.fovKick, 34, 70)
-    if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
-      this.camera.fov = desiredFov
-      this.camera.updateProjectionMatrix()
-    }
-
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.75)
-    const shakeAmount = this.shakeTrauma * this.shakeTrauma * 1.35
-    if (shakeAmount > 0.001) {
-      const t = this.elapsedTime
-      this.camera.position.x +=
-        (Math.sin(t * 47.3) * 0.62 + Math.sin(t * 31.7) * 0.38) * shakeAmount
-      this.camera.position.y +=
-        (Math.sin(t * 39.1) * 0.62 + Math.sin(t * 27.3) * 0.38) * shakeAmount
-      this.camera.position.z += Math.sin(t * 23.9) * 0.28 * shakeAmount
-    }
-
     this.camera.lookAt(this.lookAnchor)
-    if (shakeAmount > 0.001) {
-      this.camera.rotation.z += Math.sin(this.elapsedTime * 35.7) * 0.032 * shakeAmount
+
+    const narrowCompensation = Math.max(0, (1.18 - this.viewportAspect) * 14)
+    const desiredFov = THREE.MathUtils.clamp(desiredBaseFov + narrowCompensation, 34, 70)
+    if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, cameraBlend)
+      this.camera.updateProjectionMatrix()
     }
   }
 
@@ -3508,8 +3420,6 @@ export class UltramanGameEngine {
         finisherPhase === 'spread' ? this.finisherSpreadProgress : this.finisherBeamFired ? 1 : 0,
       actionGuide: this.resolveActionGuide(),
       activeSkillBannerKey: this.skillBannerKey,
-      impactFlashKind: this.impactFlashKind,
-      impactFlashSeq: this.impactFlashSeq,
       counterBonusLeft: Number(this.counterBonusTimer.toFixed(1)),
       lastMoveKey: this.lastMoveKey,
       lastMoveSeq: this.lastMoveSeq,

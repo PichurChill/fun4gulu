@@ -136,8 +136,6 @@ const hud = reactive<BattleHudState>({
   finisherProgress: 0,
   actionGuide: null,
   activeSkillBannerKey: null,
-  impactFlashKind: 'none',
-  impactFlashSeq: 0,
   counterBonusLeft: 0,
   lastMoveKey: null,
   lastMoveSeq: 0,
@@ -175,21 +173,6 @@ watch(
       recentMoveKey.value = null
       recentMoveTimer = null
     }, 1150)
-  },
-)
-
-const impactFlashActive = ref<BattleHudState['impactFlashKind']>('none')
-let impactFlashTimer: number | null = null
-watch(
-  () => hud.impactFlashSeq,
-  () => {
-    if (hud.impactFlashKind === 'none') return
-    impactFlashActive.value = hud.impactFlashKind
-    if (impactFlashTimer !== null) window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = window.setTimeout(() => {
-      impactFlashActive.value = 'none'
-      impactFlashTimer = null
-    }, 220)
   },
 )
 
@@ -478,11 +461,7 @@ watch(
     if (next === 'victory' && selectedMode.value === 'camera') {
       startPhotoCountdown()
     } else if (next === 'defeat') {
-      if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
-  stopCameraTracking()
+      stopCameraTracking()
     }
   },
 )
@@ -838,10 +817,6 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
   photoDataUrl.value = null
   engine.audio.unlock()
 
-  if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
   stopCameraTracking()
 
   if (selectedMode.value === 'camera') {
@@ -849,10 +824,6 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
     try {
       await poseTracker.start(videoRef.value!, 1)
     } catch (err: unknown) {
-      if (impactFlashTimer !== null) {
-        window.clearTimeout(impactFlashTimer)
-        impactFlashTimer = null
-      }
       stopCameraTracking()
       startingCamera.value = false
       cameraError.value = err instanceof Error ? err.message : String(err)
@@ -885,10 +856,6 @@ function handleTriggerFinisher() {
 
 function handleExitToMenu() {
   showBattleMenu.value = false
-  if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
   stopCameraTracking()
   pressedKeys.clear()
   engine?.setManualLean(0)
@@ -898,10 +865,6 @@ function handleExitToMenu() {
 }
 
 function handleGoHome() {
-  if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
   stopCameraTracking()
   engine?.stopToMenu()
   void router.push('/')
@@ -1163,10 +1126,6 @@ onUnmounted(() => {
     window.clearTimeout(timer)
   }
   floatTimers.clear()
-  if (impactFlashTimer !== null) {
-    window.clearTimeout(impactFlashTimer)
-    impactFlashTimer = null
-  }
   if (recentMoveTimer !== null) {
     window.clearTimeout(recentMoveTimer)
     recentMoveTimer = null
@@ -1189,15 +1148,6 @@ onUnmounted(() => {
 
     <!-- 拍照闪光幕 -->
     <div v-if="photoFlash" class="shutter-flash" />
-
-    <!-- 全屏战斗视觉冲击帧层（重击/弹反/子弹时间闪避/受击边缘光晕） -->
-    <div
-      v-if="impactFlashActive !== 'none'"
-      :key="hud.impactFlashSeq"
-      class="impact-screen-fx"
-      :class="impactFlashActive"
-      aria-hidden="true"
-    />
 
     <!-- 伤害与特技飘字层 -->
     <div class="floating-layer" aria-hidden="true">

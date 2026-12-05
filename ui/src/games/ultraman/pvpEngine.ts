@@ -159,8 +159,6 @@ interface FighterRuntime {
   bannerTimer: number
   impactFlashKind: PvpFighterHud['impactFlashKind']
   impactFlashSeq: number
-  shakeTrauma: number
-  fovKick: number
   camAnchor: THREE.Vector3
   lookAnchor: THREE.Vector3
 }
@@ -447,8 +445,6 @@ export class UltramanSplitPvpEngine {
       bannerTimer: 0,
       impactFlashKind: 'none',
       impactFlashSeq: 0,
-      shakeTrauma: 0,
-      fovKick: 0,
       camAnchor: new THREE.Vector3(sideSign * 2.5, 11.8, sideSign * 21.5),
       lookAnchor: new THREE.Vector3(0, 8.6, -sideSign * 8.4),
     }
@@ -1140,8 +1136,6 @@ export class UltramanSplitPvpEngine {
     f.effects.spawnImpactRing(pos, form.accentColor, 7.0)
     f.effects.flashDynamicLight(pos, form.accentColor, 26, 0.3)
     this.audio.playTransform('type')
-    this.addTrauma(slot, 0.3)
-    f.fovKick = -3.0
     this.showFighterBanner(slot, `bannerForm${form.bannerKey}`, 1.25)
     this.emitHud()
   }
@@ -1183,7 +1177,6 @@ export class UltramanSplitPvpEngine {
 
     const baseDur = finisher ? 0.4 : 0.3
     f.hero.triggerAction(action, baseDur, instant)
-    if (finisher) f.fovKick = -2.4
 
     const origin = f.hero.getFistOrigin(side)
     const target =
@@ -1229,7 +1222,6 @@ export class UltramanSplitPvpEngine {
     if (f.effects.isHeroBeamActive() || f.hp <= 0) return
 
     f.hero.triggerAction(side === 'left' ? 'kick-left' : 'kick-right', 0.38, instant)
-    f.fovKick = -2.2
     const origin = f.hero.getFootOrigin(side)
     const target =
       this.splitMode === 'coop' ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
@@ -1305,8 +1297,6 @@ export class UltramanSplitPvpEngine {
       0.4,
     )
     this.audio.playBeam(isSuper)
-    this.addTrauma(slot, isSuper ? 0.55 : 0.38)
-    this.addTrauma(oppSlot, 0.25)
 
     f.beamTicksRemaining = isSuper ? 5 : 3
     f.beamDamagePerTick = Math.round(
@@ -1318,8 +1308,6 @@ export class UltramanSplitPvpEngine {
     if (this.splitMode === 'coop' && opp.effects.isHeroBeamActive()) {
       this.coopTeamBeamActive = true
       this.showCenterBanner('bannerCoopTeamBeam', 1.6)
-      this.addTrauma(0, 0.4)
-      this.addTrauma(1, 0.4)
     } else {
       this.showFighterBanner(
         slot,
@@ -1348,7 +1336,6 @@ export class UltramanSplitPvpEngine {
       f.beamTicksRemaining = 0
       f.hero.triggerAction('beam', 2.0)
       f.effects.startHeroBeam(f.beamIsSuper, 2.0)
-      this.addTrauma(s, 0.55)
     }
     this.syncBeamClashVisuals()
     this.audio.playBeam(responderSuper)
@@ -1374,8 +1361,6 @@ export class UltramanSplitPvpEngine {
     const dir = slot === 0 ? 1 : -1
     this.beamClashBalance = THREE.MathUtils.clamp(this.beamClashBalance + dir * amount, 0, 1)
     this.syncBeamClashVisuals()
-    this.addTrauma(0, 0.14)
-    this.addTrauma(1, 0.14)
     this.audio.playPunch(false)
     this.emitHud()
   }
@@ -1446,8 +1431,6 @@ export class UltramanSplitPvpEngine {
         def.effects.spawnImpactRing(hitPos, 0xfef08a, 7.0)
         def.effects.flashDynamicLight(hitPos, 0xfef08a, 32, 0.28)
         this.addHitStop(0.068)
-        this.addTrauma(defenderSlot, 0.28)
-        this.addTrauma(attackerSlot, 0.28)
         this.triggerSlotFlash(defenderSlot, 'parry')
         this.spawnFloating(defenderSlot, hitPos, 'PARRY!', '#38bdf8', 1.28, 'guard')
         this.spawnFloating(attackerSlot, hitPos, 'PARRIED!', '#38bdf8', 1.14, 'guard')
@@ -1517,12 +1500,8 @@ export class UltramanSplitPvpEngine {
       def.effects.flashDynamicLight(hitPos, 0xfacc15, 32, 0.3)
       this.arena.groundImpact(def.hero.currentX, def.hero.worldZ, this.elapsedTime, 5.5)
       this.addHitStop(0.08)
-      this.addTrauma(defenderSlot, 0.48)
-      this.addTrauma(attackerSlot, 0.34)
     } else {
       this.addHitStop(0.045)
-      this.addTrauma(defenderSlot, 0.28)
-      this.addTrauma(attackerSlot, 0.18)
     }
 
     const txt = `-${rawDamage}${isHeavy ? '!' : ''}`
@@ -1623,9 +1602,6 @@ export class UltramanSplitPvpEngine {
         this.triggerSlotFlash(slot, 'heavy')
       }
       this.addHitStop(0.055)
-      this.addTrauma(slot, 0.34)
-    } else {
-      this.addTrauma(slot, 0.14)
     }
 
     if (res.counterInterrupted) {
@@ -1664,8 +1640,6 @@ export class UltramanSplitPvpEngine {
     this.fighters[0].effects.flashDynamicLight(center, 0xff6b2b, 54, 0.5)
     this.audio.playExplosion()
     this.addHitStop(0.11)
-    this.addTrauma(0, 0.65)
-    this.addTrauma(1, 0.65)
 
     if (this.coopWaveIndex + 1 < MONSTER_WAVES.length) {
       this.phase = 'round-ko'
@@ -1875,8 +1849,6 @@ export class UltramanSplitPvpEngine {
       this.resolveCoopMonsterStrike(spec)
     } else if (evt === 'roar') {
       this.audio.playRoar(spec.id)
-      this.addTrauma(0, 0.25)
-      this.addTrauma(1, 0.25)
     } else if (evt === 'absorb-release') {
       const slot = this.pickCoopAliveSlot()
       this.fighters[0].effects.spawnKaijuFireball(
@@ -1954,7 +1926,6 @@ export class UltramanSplitPvpEngine {
           this.kaiju.encounter.enter('staggered')
         }
         this.addHitStop(0.065)
-        this.addTrauma(slot, 0.28)
         this.triggerSlotFlash(slot, 'parry')
         this.spawnFloating(slot, hitPos, 'PARRY!', '#38bdf8', 1.3, 'guard')
         this.showFighterBanner(slot, 'bannerPerfectGuard', 0.9)
@@ -1988,7 +1959,6 @@ export class UltramanSplitPvpEngine {
     def.effects.spawnBurst(hitPos, 0xff5a36, isHeavy ? 22 : 14, 22, isHeavy ? 1.2 : 0.92)
     def.effects.spawnImpactRing(hitPos, 0xff8a65, isHeavy ? 6.8 : 4.6)
     this.addHitStop(isHeavy ? 0.07 : 0.04)
-    this.addTrauma(slot, isHeavy ? 0.48 : 0.28)
     this.spawnFloating(
       slot,
       hitPos,
@@ -2044,8 +2014,6 @@ export class UltramanSplitPvpEngine {
       this.fighters[loser].hero.triggerAction('defeat', 99)
       this.audio.playExplosion()
       this.addHitStop(0.12)
-      this.addTrauma(0, 0.7)
-      this.addTrauma(1, 0.7)
     }
 
     if (this.wins[0] >= WINS_NEEDED || this.wins[1] >= WINS_NEEDED) {
@@ -2097,10 +2065,6 @@ export class UltramanSplitPvpEngine {
   private showFighterBanner(slot: PvpSlot, key: string, duration: number) {
     this.fighters[slot].bannerKey = key
     this.fighters[slot].bannerTimer = duration
-  }
-
-  private addTrauma(slot: PvpSlot, amount: number) {
-    this.fighters[slot].shakeTrauma = Math.min(1.05, this.fighters[slot].shakeTrauma + amount)
   }
 
   private addHitStop(seconds: number) {
@@ -2365,8 +2329,6 @@ export class UltramanSplitPvpEngine {
         )
         this.syncBeamClashVisuals()
       }
-      this.addTrauma(0, 0.05)
-      this.addTrauma(1, 0.05)
 
       if (
         this.beamClashBalance >= 0.95 ||
@@ -2411,8 +2373,6 @@ export class UltramanSplitPvpEngine {
           this.gainEnergy(0, 12)
           this.gainEnergy(1, 12)
           this.addHitStop(0.05)
-          this.addTrauma(0, 0.22)
-          this.addTrauma(1, 0.22)
           this.spawnFloating(0, mid, 'CLASH!', '#fde047', 1.15, 'guard')
           this.spawnFloating(1, mid, 'CLASH!', '#fde047', 1.15, 'guard')
           break
@@ -2533,27 +2493,12 @@ export class UltramanSplitPvpEngine {
       f0.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 8.6))
       cam.position.copy(f0.camAnchor)
 
-      f0.fovKick += (0 - f0.fovKick) * (1 - Math.exp(-dt * 10))
-      f1.fovKick += (0 - f1.fovKick) * (1 - Math.exp(-dt * 10))
-      const combinedKick = Math.abs(f0.fovKick) >= Math.abs(f1.fovKick) ? f0.fovKick : f1.fovKick
       const narrowComp = Math.max(0, (1.35 - aspect) * 16)
       cam.aspect = aspect
-      cam.fov = THREE.MathUtils.clamp(47 + narrowComp + combinedKick, 39, 70)
+      cam.fov = THREE.MathUtils.clamp(47 + narrowComp, 39, 70)
       cam.updateProjectionMatrix()
 
-      f0.shakeTrauma = Math.max(0, f0.shakeTrauma - dt * 1.8)
-      f1.shakeTrauma = Math.max(0, f1.shakeTrauma - dt * 1.8)
-      const peakTrauma = Math.max(f0.shakeTrauma, f1.shakeTrauma)
-      const shake = peakTrauma * peakTrauma * 1.25
-      if (shake > 0.001) {
-        const t = this.elapsedTime
-        cam.position.x += (Math.sin(t * 47.3) * 0.6 + Math.sin(t * 31.7) * 0.4) * shake
-        cam.position.y += (Math.sin(t * 39.1) * 0.6 + Math.sin(t * 27.3) * 0.4) * shake
-      }
       cam.lookAt(f0.lookAnchor)
-      if (shake > 0.001) {
-        cam.rotation.z += Math.sin(this.elapsedTime * 35.7) * 0.026 * shake
-      }
       this.cameras[1].copy(cam)
       return
     }
@@ -2585,23 +2530,12 @@ export class UltramanSplitPvpEngine {
       f.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 9.0))
       cam.position.copy(f.camAnchor)
 
-      f.fovKick += (0 - f.fovKick) * (1 - Math.exp(-dt * 10))
       const narrowComp = Math.max(0, (1.18 - aspect) * 15)
       cam.aspect = aspect
-      cam.fov = THREE.MathUtils.clamp(46 + narrowComp + f.fovKick, 38, 70)
+      cam.fov = THREE.MathUtils.clamp(46 + narrowComp, 38, 70)
       cam.updateProjectionMatrix()
 
-      f.shakeTrauma = Math.max(0, f.shakeTrauma - dt * 1.8)
-      const shake = f.shakeTrauma * f.shakeTrauma * 1.3
-      if (shake > 0.001) {
-        const t = this.elapsedTime + slot * 7.1
-        cam.position.x += (Math.sin(t * 47.3) * 0.6 + Math.sin(t * 31.7) * 0.4) * shake
-        cam.position.y += (Math.sin(t * 39.1) * 0.6 + Math.sin(t * 27.3) * 0.4) * shake
-      }
       cam.lookAt(f.lookAnchor)
-      if (shake > 0.001) {
-        cam.rotation.z += Math.sin(this.elapsedTime * 35.7) * 0.03 * shake
-      }
     }
   }
 

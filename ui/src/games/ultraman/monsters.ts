@@ -450,11 +450,7 @@ export class KaijuController {
           float kNdotV = clamp( abs( dot( normalize( normal ), kViewDir ) ), 0.0, 1.0 );
           float kFresnel = pow( max( 1.0 - kNdotV, 0.0001 ), 2.2 );
           outgoingLight += uRimColor * ( kFresnel * uRimStrength );
-          outgoingLight = mix(
-            outgoingLight,
-            outgoingLight * 1.45 + vec3( 0.64, 0.38, 0.24 ) * ( 0.28 + 0.72 * kFresnel ),
-            uHitFlash
-          );
+          outgoingLight += vec3( 0.24, 0.10, 0.04 ) * ( kFresnel * uHitFlash );
           #include <opaque_fragment>
           `,
         )

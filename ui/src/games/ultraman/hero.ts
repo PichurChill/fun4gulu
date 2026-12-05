@@ -335,11 +335,7 @@ export class HeroController {
           float hNdotV = clamp( abs( dot( normalize( normal ), hViewDir ) ), 0.0, 1.0 );
           float hFresnel = pow( max( 1.0 - hNdotV, 0.0001 ), 2.5 );
           outgoingLight += uHeroRimColor * ( hFresnel * uHeroRimStrength );
-          outgoingLight = mix(
-            outgoingLight,
-            outgoingLight * 1.25 + vec3( 0.85, 0.16, 0.12 ) * ( 0.32 + 0.68 * hFresnel ),
-            uHeroHitFlash
-          );
+          outgoingLight += vec3( 0.28, 0.06, 0.04 ) * ( hFresnel * uHeroHitFlash );
           #include <opaque_fragment>
           `,
         )
