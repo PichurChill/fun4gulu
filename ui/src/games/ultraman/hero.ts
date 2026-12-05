@@ -1,3 +1,4 @@
+import { getHumanoidMotion, HumanoidMotionBinding, type HumanoidMotionLibrary } from './humanoidMotion'
 import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
@@ -115,6 +116,7 @@ export interface HeroControllerOptions {
   sideSign?: 1 | -1
   /** 站位距中心基准距离（正数，实际世界 Z = sideSign * baseZ） */
   baseZ?: number
+  motionLibrary?: HumanoidMotionLibrary
 }
 
 export interface StrikeContactInfo {
@@ -142,6 +144,8 @@ export class HeroController {
   private arenaYawOffset = 0
 
   private model: THREE.Object3D | null = null
+  private readonly motionLibrary?: HumanoidMotionLibrary
+  private motionBinding: HumanoidMotionBinding | null = null
   private modelBaseY = 0
   private profile: HeroProfile | null = null
   private loadGen = 0
@@ -176,6 +180,7 @@ export class HeroController {
   }[] = []
   private derivedTextures: THREE.Texture[] = []
   private currentForm: HeroFormSpec | null = null
+  private restToeY = 0
   private restAnkleY = 0.85
 
   public currentX = 0
@@ -211,6 +216,7 @@ export class HeroController {
   private lastLivePoseTime = -Infinity
 
   constructor(scene: THREE.Scene, opts?: HeroControllerOptions) {
+    this.motionLibrary = opts?.motionLibrary
     this.sideSign = opts?.sideSign ?? 1
     this.baseZ = opts?.baseZ ?? 13.2
     this.targetBaseZ = this.baseZ
@@ -581,6 +587,13 @@ export class HeroController {
     }
 
     this.setForm(profile.forms?.[0] ?? null)
+    if (this.motionLibrary) {
+      this.motionBinding = new HumanoidMotionBinding(this.root, this.motionLibrary, this.bones)
+      this.restToeY = Math.min(
+        this.bones.get('Toe_L')!.getWorldPosition(new THREE.Vector3()).y,
+        this.bones.get('Toe_R')!.getWorldPosition(new THREE.Vector3()).y,
+      ) - this.root.position.y
+    }
   }
 
   private calibrateBoneTips(model: THREE.Object3D, profile: HeroProfile) {
@@ -816,6 +829,7 @@ export class HeroController {
   }
 
   private unloadModel() {
+    this.motionBinding = null
     if (!this.model) return
     for (const entry of this.formSuitEntries) {
       entry.mat.map = entry.originalMap
@@ -1337,7 +1351,7 @@ export class HeroController {
     this.applyArenaEulerDelta(collarName, collarYaw, 0, collarRoll)
   }
 
-  private alignStandingFeetAndGround(extraJumpY = 0) {
+  private alignStandingFeetAndGround(extraJumpY = 0, orientFeet = true) {
     if (!this.profile || !this.model) return
     const rootWorldQ = this.root.getWorldQuaternion(tmpQ4)
 
@@ -1347,7 +1361,7 @@ export class HeroController {
     ] as const) {
       const footBone = this.bones.get(footName)
       const relQ = this.footRestRelQuats.get(side)
-      if (!footBone || !relQ || !footBone.parent) continue
+      if (!orientFeet || !footBone || !relQ || !footBone.parent) continue
       footBone.parent.updateWorldMatrix(true, false)
       tmpQ5.copy(rootWorldQ).multiply(relQ)
       const parentInv = footBone.parent.getWorldQuaternion(tmpQ1).invert()
@@ -1360,8 +1374,8 @@ export class HeroController {
       return
     }
 
-    const footL = this.logical.get('footL')
-    const footR = this.logical.get('footR')
+    const footL = orientFeet ? this.logical.get('footL') : this.bones.get('Toe_L')
+    const footR = orientFeet ? this.logical.get('footR') : this.bones.get('Toe_R')
     if (footL && footR) {
       this.model.position.y = this.modelBaseY
       this.model.updateMatrixWorld(false)
@@ -1371,7 +1385,7 @@ export class HeroController {
         footL.getWorldPosition(tmpV1).y,
         footR.getWorldPosition(tmpV2).y,
       )
-      const groundDelta = this.restAnkleY - (minFootY - this.root.position.y)
+      const groundDelta = (orientFeet ? this.restAnkleY : this.restToeY) - (minFootY - this.root.position.y)
       this.model.position.y = this.modelBaseY + groundDelta
     }
   }
@@ -1500,6 +1514,10 @@ export class HeroController {
   }
 
   public getFootOrigin(side: 'left' | 'right'): THREE.Vector3 {
+    if (this.motionBinding) {
+      const toe = this.bones.get(side === 'left' ? 'Toe_L' : 'Toe_R')!
+      return toe.getWorldPosition(new THREE.Vector3())
+    }
     const suffix = side === 'left' ? 'L' : 'R'
     const p = this.getBoneWorldPosition(
       `foot${suffix}`,
@@ -1620,11 +1638,13 @@ export class HeroController {
 
     if (this.action === 'victory') {
       this.updateVictoryAscent(dt)
+      this.applyEndingMotion('victory', this.victoryAscent)
       this.applyBoneSmoothing(inputDt, false)
       return
     }
     if (this.action === 'defeat') {
       this.updateDefeatKneel()
+      this.applyEndingMotion('defeat', this.actionTime)
       this.applyBoneSmoothing(inputDt, false)
       return
     }
@@ -1664,6 +1684,16 @@ export class HeroController {
     }
     this.currentPoseFrame = finalPose
 
+    const motion = this.motionBinding ? getHumanoidMotion(this.action, effectiveStance) : undefined
+    const motionWeight = !motion ? 0 : this.action === 'idle'
+      ? 0.42 * (1 - THREE.MathUtils.smoothstep(Math.abs(this.lateralSpeed), 0.35, 2.8))
+      : THREE.MathUtils.smoothstep(progress, 0, this.actionInstant ? 0.07 : 0.15)
+        * (1 - THREE.MathUtils.smoothstep(progress, 0.78, 1))
+        * (motion.legsOnly ? 0.42 : 1)
+    if (motion && !motion.legsOnly && (motion.name === 'kick-front' || motion.name === 'kick-roundhouse')) {
+      // 腰胯位移来自动画。根节点不再叠加一次正弦突进或旋转。
+      finalPose = { ...finalPose, rootYaw: finalPose.rootYaw * (1 - motionWeight), lungeZ: finalPose.lungeZ * (1 - motionWeight) }
+    }
     // 根部前进突刺与抛物线腾空均由预设动作曲线严格驱动，非空中动作强制迅速回零贴地
     this.combatLungeZ += (finalPose.lungeZ - this.combatLungeZ) * (1 - Math.exp(-inputDt * 26))
     this.combatVaultY += (finalPose.vaultY - this.combatVaultY) * (1 - Math.exp(-inputDt * 26))
@@ -1672,14 +1702,31 @@ export class HeroController {
     }
 
     this.applyPresetPoseFrame(finalPose, progress)
+    if (motion && motionWeight > 0) {
+      const duration = this.motionBinding!.duration(motion)
+      const phase = this.action === 'idle'
+        ? motion.name === 'defend' ? 0.3 : (elapsedTime % duration) / duration
+        : progress
+      this.motionBinding!.apply(motion, phase, this.actionInstant, motionWeight, this.combatVaultY > 0.05)
+    }
     this.applyBoneSmoothing(dt, this.action !== 'idle')
     // 用最终骨骼姿态校准支撑面，空翻绕腰旋转期间保留模型轴心。
     const rotatingAroundWaist = this.action === 'backflip-land' && progress < 0.62
     const preserveAirborneLegs = finalPose.legMode === 'custom' && this.combatVaultY > 0.05
     if (!rotatingAroundWaist && !preserveAirborneLegs) {
-      this.alignStandingFeetAndGround(this.combatVaultY)
+      this.alignStandingFeetAndGround(this.combatVaultY, motionWeight === 0)
       this.root.updateMatrixWorld(true)
     }
+  }
+
+  private applyEndingMotion(action: 'victory' | 'defeat', time: number) {
+    if (!this.motionBinding) return
+    const motion = getHumanoidMotion(action, 'combat')
+    const timeToSettle = action === 'defeat' ? 0.55 : 0.85
+    const progress = THREE.MathUtils.clamp(time / timeToSettle, 0, 1)
+    this.motionBinding.apply(motion, progress, false, 0.6 * Math.sqrt(progress), false)
+    this.alignStandingFeetAndGround(0, false)
+    this.root.updateMatrixWorld(true)
   }
 
   private updateVictoryAscent(dt: number) {
@@ -1727,7 +1774,7 @@ export class HeroController {
     const ease = 1 - Math.pow(1 - t, 3)
     const b = this.profile.bones
     this.model.position.y = this.modelBaseY
-    this.root.position.set(this.currentX, -2.5 * ease, this.sideSign * (this.baseZ + 1.4 * ease))
+    this.root.position.set(this.currentX, this.motionBinding ? 0 : -2.5 * ease, this.sideSign * (this.baseZ + 1.4 * ease))
     this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw, 0)
     this.root.updateMatrixWorld(true)
 

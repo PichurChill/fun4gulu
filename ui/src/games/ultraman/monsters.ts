@@ -1,3 +1,4 @@
+import { kaijuBodyMotion, sampleKaijuStrike } from './kaijuMotion'
 import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
@@ -168,7 +169,7 @@ export class KaijuController {
   private lungeOffsetZ = 0
   private heroAnchorZ = 8.6
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene, private readonly useActingMotion = false) {
     this.root.name = 'KaijuRoot'
     this.scene.add(this.root)
 
@@ -793,14 +794,19 @@ export class KaijuController {
     )
 
     if (this.rig) {
+      const bodyMotion = this.useActingMotion ? kaijuBodyMotion(this.state, this.stateTime, this.currentAttack) : 0
+      const sweep = this.currentAttack === 'melee-high' ? 0.25 : this.currentAttack === 'melee-low' ? -0.2 : 0
       const breath = Math.sin(elapsedTime * 2.4)
       if (this.rig.chest) {
         this.rig.chest.rotation.x += breath * 0.045 + (this.recoilHeight === 'mid' ? -this.hitFlash * 0.26 : 0)
+        this.rig.chest.rotation.y += sweep * bodyMotion
+        this.rig.chest.rotation.z -= this.recoilSide * bodyMotion * 0.09
       }
       if (this.rig.head) {
         const headHitSnap = this.recoilHeight === 'high' ? this.hitFlash * 0.55 : this.hitFlash * 0.2
         this.rig.head.rotation.y += Math.sin(elapsedTime * 1.4) * 0.09 + this.recoilSide * headHitSnap
-        this.rig.head.rotation.x -= headHitSnap * 0.65
+        this.rig.head.rotation.x -= headHitSnap * 0.65 + bodyMotion * 0.12
+        this.rig.head.rotation.y -= sweep * bodyMotion * 0.52
       }
 
       const step = Math.sin(this.stepPhase) * stride + chargeStep
@@ -810,10 +816,11 @@ export class KaijuController {
           : this.state === 'guarding' || this.state === 'grapple' || ((this.state === 'windup' || this.state === 'attack') && this.currentAttack === 'melee-low')
             ? 0.32
             : 0.12
-      if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + step * 0.28
-      if (this.rig.thighR) this.rig.thighR.rotation.x += crouch - step * 0.28
-      if (this.rig.shinL) this.rig.shinL.rotation.x -= crouch + Math.max(0, step) * 0.42
-      if (this.rig.shinR) this.rig.shinR.rotation.x -= crouch + Math.max(0, -step) * 0.42
+      const weightTransfer = bodyMotion * (this.currentAttack === 'charge' ? 0.24 : 0.12)
+      if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + step * 0.28 + weightTransfer
+      if (this.rig.thighR) this.rig.thighR.rotation.x += crouch - step * 0.28 - weightTransfer
+      if (this.rig.shinL) this.rig.shinL.rotation.x -= crouch + Math.max(0, step) * 0.42 + weightTransfer
+      if (this.rig.shinR) this.rig.shinR.rotation.x -= crouch + Math.max(0, -step) * 0.42 - weightTransfer
 
       const open =
         this.state === 'roaring'
@@ -821,7 +828,7 @@ export class KaijuController {
           : this.state === 'grapple' || this.state === 'finisher-hit' || this.state === 'absorbing'
             ? 0.72 + 0.25 * Math.sin(elapsedTime * 18)
             : 0
-      if (this.rig.jaw) this.rig.jaw.rotation.x += open * 0.55
+      if (this.rig.jaw) this.rig.jaw.rotation.x += open * 0.55 + Math.max(0, bodyMotion) * 0.23
       const pincers = this.state === 'windup' ? Math.min(1, this.stateTime / WINDUP_TIME) : open
       if (this.rig.clawL) this.rig.clawL.rotation.z += pincers * 0.55
       if (this.rig.clawR) this.rig.clawR.rotation.z -= pincers * 0.55
@@ -832,20 +839,23 @@ export class KaijuController {
       // 机械哥莫拉/海帕杰顿长尾自然摆动
       this.rig.tail.forEach((b, idx) => {
         b.rotation.y += Math.sin(elapsedTime * 2.4 - idx * 0.42) * (0.045 + idx * 0.01)
+        b.rotation.y -= bodyMotion * Math.cos(idx * 0.42) * (0.06 + Math.abs(sweep) * 0.3)
       })
       // 加恩Q 触手 & 加坦杰厄触手波动
       const tentacleAmp = this.state === 'attack' || this.state === 'windup' ? 0.22 : 0.1
       this.rig.tentacles.forEach((b, idx) => {
         b.rotation.z += Math.sin(elapsedTime * 3.4 + idx * 0.55) * tentacleAmp
         b.rotation.x += Math.cos(elapsedTime * 2.8 + idx * 0.4) * tentacleAmp * 0.85
+        b.rotation.x += bodyMotion * (this.currentAttack === 'melee-low' ? 0.28 : -0.24)
+        b.rotation.z += sweep * bodyMotion * Math.cos(idx * 0.55)
       })
       // 海帕杰顿光翼振翅律动
       const wingFlap = this.state === 'windup' || this.state === 'roaring' ? 0.16 : 0.06
       this.rig.wingsL.forEach((b, idx) => {
-        b.rotation.y += Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap
+        b.rotation.y += Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap + bodyMotion * 0.12
       })
       this.rig.wingsR.forEach((b, idx) => {
-        b.rotation.y -= Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap
+        b.rotation.y -= Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap + bodyMotion * 0.12
       })
 
       const blend = 1 - Math.exp(-dt * 18)
@@ -877,6 +887,8 @@ export class KaijuController {
     } else if (this.state === 'guarding' || this.state === 'absorbing') {
       upper.set(side * 0.36, -0.35, 0.86)
       lower.set(-side * 0.55, 0.78, 0.22)
+    } else if (this.useActingMotion && (this.state === 'windup' || this.state === 'attack')) {
+      sampleKaijuStrike(this.state, this.currentAttack, this.stateTime, side, upper, lower)
     } else if (this.state === 'windup') {
       const p = Math.min(1, this.stateTime / WINDUP_TIME)
       if (this.currentAttack === 'melee-high') {

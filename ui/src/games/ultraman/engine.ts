@@ -1,3 +1,4 @@
+import humanoidMotions from './humanoidMotions.json'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -314,10 +315,10 @@ export class UltramanGameEngine {
     this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
 
     this.arena = new ArenaManager(this.scene, this.renderer)
-    this.hero = new HeroController(this.scene, { baseZ: 7.4 })
-    this.previewHero2 = new HeroController(this.scene, { sideSign: 1, baseZ: 11.2 })
+    this.hero = new HeroController(this.scene, { baseZ: 7.4, motionLibrary: humanoidMotions })
+    this.previewHero2 = new HeroController(this.scene, { sideSign: 1, baseZ: 11.2, motionLibrary: humanoidMotions })
     this.previewHero2.root.visible = false
-    this.kaiju = new KaijuController(this.scene)
+    this.kaiju = new KaijuController(this.scene, true)
     this.effects = new BattleEffects(this.scene)
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize())
