@@ -1402,7 +1402,6 @@ onUnmounted(() => {
             >
               <strong>{{ t(`message.ultramanView.consoleMenu.${entry.title}`) }}</strong>
               <span class="mode-players">{{ entry.players }}</span>
-              <span class="mode-enter-arrow" aria-hidden="true">↗</span>
             </button>
           </nav>
           <p class="mode-description">{{ t(`message.ultramanView.consoleMenu.${currentEntry.desc}`) }}</p>
