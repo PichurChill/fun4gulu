@@ -24,6 +24,7 @@ import { HeroController } from './hero'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { KaijuController, MONSTER_WAVES } from './monsters'
 import { PHOTON_EDGE_WINDUP } from './poseLibrary'
+import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   ActionGuideKind,
   BattleHudState,
@@ -68,22 +69,18 @@ interface PendingMeleeStrike {
 interface BufferedCombatInput {
   kind: 'punch' | 'kick' | 'disc' | 'beam'
   side: 'left' | 'right'
-  style: PunchStyle
-  power: number
-  height: StrikeHeight
+  punchStyle?: PunchStyle
   expiresAt: number
 }
 
 const DISC_MAX_COOLDOWN = 1.65
 const BEAM_MAX_COOLDOWN = 1.6
-const MELEE_PUNCH_COOLDOWN = 0.24
-const RANGED_PALM_COOLDOWN = 0.3
-const KICK_MIN_COOLDOWN = 0.44
-const INPUT_BUFFER_WINDOW = 0.16
+const INPUT_BUFFER_WINDOW = 0.22
+const MANUAL_PUNCH_STYLES = ['jab', 'hook', 'chop', 'uppercut'] as const
 
 /**
  * 3D 奥特曼体感格斗主引擎（自由动作连招 + 接触帧硬核打击感 + 条件触发特摄名场面）：
- * - 1:1 动作风格映射（左右直拳/摆拳/上勾/手刀/推掌/飞踢）+ 160ms 输入缓冲零吃招
+ * - 1:1 动作风格映射（左右直拳/摆拳/上勾/手刀/推掌/飞踢）+ 短输入缓冲
  * - 近战真实接触帧判定（淘汰隔空甜甜圈，在拳/脚接触窗口于真实骨骼处炸裂火花/碎石/动态点光）
  * - 分层顿帧 + 顿帧期间怪兽 48Hz 高频震颤 + 部位差异受击动画
  * - 真实空间闪避（深蹲躲高位、起跳躲低位、跨步躲火球）触发 0.36s 子弹时间 + 反击增伤
@@ -171,6 +168,7 @@ export class UltramanGameEngine {
 
   // 接触帧近战挂起槽与 160ms 输入缓冲
   private pendingMeleeStrike: PendingMeleeStrike | null = null
+  private pendingSwing: { action: TimedStrike; progress: number; emit: () => void } | null = null
   private bufferedInput: BufferedCombatInput | null = null
 
   // 子弹时间、反击增伤窗口与起跳闪避宽容期
@@ -203,8 +201,6 @@ export class UltramanGameEngine {
   private beamCooldown = 0
   private beamCameraSide: 1 | -1 = 1
   private discCooldown = 0
-  private punchCooldown = 0
-  private kickCooldown = 0
   private beamClashActive = false
   private beamClashTimer = 0
   private beamClashProgress = 0.5
@@ -877,6 +873,7 @@ export class UltramanGameEngine {
     this.lastMoveKey = null
     this.practiceMasteredSet.clear()
     this.pendingMeleeStrike = null
+    this.pendingSwing = null
     this.bufferedInput = null
     this.manualLean = 0
     this.manualGuard = false
@@ -898,8 +895,6 @@ export class UltramanGameEngine {
     this.gestureStrugglePower = 0
     this.beamCooldown = 0
     this.discCooldown = 0
-    this.punchCooldown = 0
-    this.kickCooldown = 0
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.beamClashProgress = 0.5
@@ -990,6 +985,7 @@ export class UltramanGameEngine {
     this.manualPunchCycle = 0
     this.chainTimeLeft = 0
     this.pendingMeleeStrike = null
+    this.pendingSwing = null
     this.bufferedInput = null
     this.waveIndex = index
     this.monsterMaxHp = spec.maxHp
@@ -1051,6 +1047,7 @@ export class UltramanGameEngine {
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.pendingMeleeStrike = null
+    this.pendingSwing = null
     this.bufferedInput = null
     this.bulletTimeLeft = 0
     this.hitStopTimer = 0
@@ -1205,16 +1202,16 @@ export class UltramanGameEngine {
         this.emitHud()
       } else if (physicalKick) {
         const useRoundhouse = this.kickAltCount++ % 2 === 1
-        const kickAction: HeroAction = useRoundhouse
+        const kickAction: TimedStrike = useRoundhouse
           ? physicalKick === 'left'
             ? 'roundhouse-left'
             : 'roundhouse-right'
           : physicalKick === 'left'
             ? 'kick-left'
             : 'kick-right'
-        this.hero.triggerAction(kickAction, 0.46, true)
+        this.hero.triggerStrike(kickAction, true)
         this.recordPlayerMove('kick')
-        this.audio.playSwing(physicalKick, true)
+        this.queueSwing(kickAction, true, () => this.audio.playSwing(physicalKick, true))
         this.emitHud()
       } else if (snap.jumpTrigger && !snap.punch) {
         this.hero.triggerAction('jump', 0.56, true)
@@ -1223,9 +1220,10 @@ export class UltramanGameEngine {
         this.emitHud()
       } else if (snap.punch) {
         const mapped = this.mapPunchToHeroAction(snap.punch, snap.punchStyle, false)
-        this.hero.triggerAction(mapped.action, mapped.dur, true)
+        const side = snap.punch
+        this.hero.triggerStrike(mapped.action, true)
         this.recordPlayerMove(snap.punchStyle)
-        this.audio.playSwing(snap.punch, false)
+        this.queueSwing(mapped.action, true, () => this.audio.playSwing(side, false))
         this.emitHud()
       }
       return
@@ -1351,15 +1349,15 @@ export class UltramanGameEngine {
 
   public triggerManualPunch(side: 'left' | 'right', styleOverride?: PunchStyle) {
     if (this.gameMode === 'mocap-test') {
-      if (this.phase !== 'fighting') return
+      if (this.phase !== 'fighting' || this.hero.isStrikeRecovering()) return
       const styleCycle: PunchStyle[] = ['jab', 'hook', 'chop', 'uppercut', 'palm']
       const idx = this.manualPunchCycle % styleCycle.length
       this.manualPunchCycle++
       const style = styleOverride ?? styleCycle[idx]!
       const mapped = this.mapPunchToHeroAction(side, style, false)
-      this.hero.triggerAction(mapped.action, mapped.dur)
+      this.hero.triggerStrike(mapped.action)
       this.recordPlayerMove(style)
-      this.audio.playSwing(side, false)
+      this.queueSwing(mapped.action, false, () => this.audio.playSwing(side, false))
       this.emitHud()
       return
     }
@@ -1386,20 +1384,10 @@ export class UltramanGameEngine {
       return
     }
 
-    // 键盘/触屏连续出拳自然演进：直拳 → 摆拳 → 手刀 → 上勾重拳
-    const styleCycle: PunchStyle[] = ['jab', 'hook', 'chop', 'uppercut']
-    const heightCycle: StrikeHeight[] = ['mid', 'mid', 'high', 'high']
-    const idx = this.manualPunchCycle % styleCycle.length
-    this.manualPunchCycle++
-    const style = styleOverride ?? styleCycle[idx]!
-    const height = heightCycle[idx]!
-
     this.dispatchCombatAction({
       kind: 'punch',
       side,
-      style,
-      power: style === 'uppercut' || style === 'hook' ? 0.92 : 0.72,
-      height,
+      punchStyle: styleOverride,
       expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
     })
   }
@@ -1407,17 +1395,18 @@ export class UltramanGameEngine {
   public triggerManualKick(side: 'left' | 'right' = 'right') {
     if (this.phase !== 'fighting') return
     if (this.gameMode === 'mocap-test') {
+      if (this.hero.isStrikeRecovering()) return
       const useRoundhouse = this.kickAltCount++ % 2 === 1
-      const action: HeroAction = useRoundhouse
+      const action: TimedStrike = useRoundhouse
         ? side === 'left'
           ? 'roundhouse-left'
           : 'roundhouse-right'
         : side === 'left'
           ? 'kick-left'
           : 'kick-right'
-      this.hero.triggerAction(action, 0.46)
+      this.hero.triggerStrike(action)
       this.recordPlayerMove('kick')
-      this.audio.playSwing(side, true)
+      this.queueSwing(action, false, () => this.audio.playSwing(side, true))
       this.emitHud()
       return
     }
@@ -1441,9 +1430,6 @@ export class UltramanGameEngine {
     this.dispatchCombatAction({
       kind: 'kick',
       side,
-      style: 'jab',
-      power: 0.94,
-      height: 'mid',
       expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
     })
   }
@@ -1474,9 +1460,6 @@ export class UltramanGameEngine {
     this.dispatchCombatAction({
       kind: 'disc',
       side,
-      style: 'chop',
-      power: 0.9,
-      height: 'mid',
       expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
     })
   }
@@ -1520,14 +1503,11 @@ export class UltramanGameEngine {
     this.dispatchCombatAction({
       kind: 'beam',
       side: 'right',
-      style: 'palm',
-      power: 1,
-      height: 'mid',
       expiresAt: this.elapsedTime + INPUT_BUFFER_WINDOW,
     })
   }
 
-  /** 手动输入在冷却结束前最多暂存 160ms。 */
+  /** 手动输入可短暂排队，在收招允许接续时执行。 */
   private dispatchCombatAction(input: BufferedCombatInput) {
     if (this.tryExecuteInput(input)) {
       this.bufferedInput = null
@@ -1537,14 +1517,16 @@ export class UltramanGameEngine {
   }
 
   private tryExecuteInput(input: BufferedCombatInput): boolean {
-    if (this.effects.isHeroBeamActive()) return false
+    if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return false
     if (input.kind === 'punch') {
-      if (this.punchCooldown > 0) return false
-      this.executePunch(input.side, input.style, input.power, input.height)
+      const style = input.punchStyle ?? MANUAL_PUNCH_STYLES[this.manualPunchCycle % MANUAL_PUNCH_STYLES.length]!
+      this.manualPunchCycle++
+      const power = style === 'uppercut' || style === 'hook' ? 0.92 : 0.72
+      const height = style === 'uppercut' || style === 'chop' ? 'high' : 'mid'
+      this.executePunch(input.side, style, power, height)
       return true
     }
     if (input.kind === 'kick') {
-      if (this.kickCooldown > 0) return false
       this.executeKick(input.side)
       return true
     }
@@ -1603,11 +1585,10 @@ export class UltramanGameEngine {
     side: 'left' | 'right',
     style: PunchStyle,
     isFinisher: boolean,
-  ): { action: HeroAction; dur: number; slashColor: number; slashEuler: [number, number, number]; impact: Impact } {
+  ): { action: TimedStrike; slashColor: number; slashEuler: [number, number, number]; impact: Impact } {
     if (style === 'uppercut') {
       return {
         action: side === 'left' ? 'uppercut-left' : 'uppercut-right',
-        dur: 0.44,
         slashColor: 0xfacc15,
         slashEuler: [0.65, side === 'left' ? 0.35 : -0.35, side === 'left' ? 0.95 : -0.95],
         impact: 'heavy',
@@ -1616,7 +1597,6 @@ export class UltramanGameEngine {
     if (style === 'hook') {
       return {
         action: side === 'left' ? 'hook-left' : 'hook-right',
-        dur: 0.4,
         slashColor: 0xff5a2c,
         slashEuler: [0.18, side === 'left' ? 0.25 : -0.25, side === 'left' ? -0.4 : 2.6],
         impact: isFinisher ? 'heavy' : 'light',
@@ -1625,7 +1605,6 @@ export class UltramanGameEngine {
     if (style === 'chop') {
       return {
         action: side === 'left' ? 'chop-left' : 'chop-right',
-        dur: 0.38,
         slashColor: 0x38e8ff,
         slashEuler: [-0.35, 0.15, side === 'left' ? -1.1 : 1.1],
         impact: isFinisher ? 'heavy' : 'light',
@@ -1634,7 +1613,6 @@ export class UltramanGameEngine {
     if (style === 'palm') {
       return {
         action: side === 'left' ? 'palm-left' : 'palm-right',
-        dur: 0.34,
         slashColor: this.heroProfile.beamColor,
         slashEuler: [0.12, 0, 0],
         impact: 'light',
@@ -1644,7 +1622,6 @@ export class UltramanGameEngine {
       action: side === 'left'
         ? isFinisher ? 'punch-heavy-left' : 'punch-left'
         : isFinisher ? 'punch-heavy' : 'punch-right',
-      dur: isFinisher ? 0.44 : 0.32,
       slashColor: isFinisher ? 0xfacc15 : this.heroProfile.burstColor,
       slashEuler: [0.22, 0.15, side === 'left' ? -0.5 : 2.5],
       impact: isFinisher ? 'heavy' : 'light',
@@ -1658,29 +1635,29 @@ export class UltramanGameEngine {
     height: StrikeHeight = 'mid',
     instant = false,
   ) {
-    if (this.effects.isHeroBeamActive() || this.punchCooldown > 0) return
+    if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return
 
     // 远程或明确推掌距离过远时：发射高速掌心奥特光弹
     const distZ = this.hero.root.position.z - this.kaiju.getFrontSurfaceZ()
     if (this.battleStage === 'ranged' || (style === 'palm' && distZ > 9.0)) {
-      this.punchCooldown = RANGED_PALM_COOLDOWN
-      this.hero.triggerAction(side === 'left' ? 'palm-left' : 'palm-right', 0.32, instant)
+      const action = side === 'left' ? 'palm-left' : 'palm-right'
+      this.hero.triggerStrike(action, instant)
+      this.pendingSwing = null
       if (this.deflectNearbyFireballs(6.8)) {
         this.emitHud()
         return
       }
-      const origin = this.hero.getFistOrigin(side)
-      const target = this.kaiju.getTargetCenter(height)
-      const dmg = Math.round((28 + power * 10) * this.totalDamageMul)
-      this.effects.spawnPalmBolt(origin, target, dmg, side)
-      this.effects.spawnBurst(origin, this.heroProfile.beamColor, 8, 15, 0.7)
-      this.audio.playPalmShot()
+      const damage = Math.round((28 + power * 10) * this.totalDamageMul)
+      this.queueSwing(action, instant, () => {
+        const origin = this.hero.getFistOrigin(side)
+        this.effects.spawnPalmBolt(origin, this.kaiju.getTargetCenter(height), damage, side)
+        this.effects.spawnBurst(origin, this.heroProfile.beamColor, 8, 15, 0.7)
+        this.audio.playPalmShot()
+      }, true)
       this.emitHud()
       return
     }
 
-    // 体感出拳直接进入发力段，完整播放收拳。
-    this.punchCooldown = MELEE_PUNCH_COOLDOWN
     this.punchChain = this.chainTimeLeft > 0 && this.lastPunchSide !== side ? this.punchChain + 1 : 1
     const isFinisher = this.punchChain >= 3 || style === 'uppercut'
     if (this.punchChain >= 3) this.punchChain = 3
@@ -1689,22 +1666,18 @@ export class UltramanGameEngine {
 
     const mapped = this.mapPunchToHeroAction(side, style, isFinisher)
     this.pendingMeleeStrike = null
-    this.hero.triggerAction(mapped.action, mapped.dur, instant)
+    this.hero.triggerStrike(mapped.action, instant)
     this.recordPlayerMove(style)
-
-    const slashCenter = new THREE.Vector3(
-      this.hero.currentX + (side === 'left' ? -0.6 : 0.6),
-      height === 'high' ? 10.6 : 9.1,
-      this.hero.root.position.z - 3.3,
-    )
-    this.effects.spawnMeleeSlash(
-      slashCenter,
-      mapped.slashColor,
-      mapped.slashEuler,
-      isFinisher ? 1.38 : 1.08,
-      side === 'left' ? -1 : 1,
-    )
-    this.audio.playSwing(side, false)
+    this.queueSwing(mapped.action, instant, () => {
+      this.effects.spawnMeleeSlash(
+        this.hero.getKnucklePosition(side),
+        mapped.slashColor,
+        mapped.slashEuler,
+        isFinisher ? 1.38 : 1.08,
+        side === 'left' ? -1 : 1,
+      )
+      this.audio.playSwing(side, false)
+    })
 
     if (this.deflectNearbyFireballs(style === 'palm' ? 7.8 : 6.5) && !isFinisher) {
       this.emitHud()
@@ -1737,35 +1710,25 @@ export class UltramanGameEngine {
   }
 
   private executeKick(side: 'left' | 'right', instant = false) {
-    if (this.effects.isHeroBeamActive() || this.kickCooldown > 0) return
-    this.kickCooldown = KICK_MIN_COOLDOWN
+    if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return
     const useRoundhouse = this.kickAltCount++ % 2 === 1
-    const action: HeroAction = useRoundhouse
+    const action: TimedStrike = useRoundhouse
       ? side === 'left' ? 'roundhouse-left' : 'roundhouse-right'
       : side === 'left' ? 'kick-left' : 'kick-right'
-    this.hero.triggerAction(action, 0.46, instant)
+    this.hero.triggerStrike(action, instant)
     this.recordPlayerMove('kick')
     this.deflectNearbyFireballs(6.6)
-
-    const slashCenter = new THREE.Vector3(
-      this.hero.currentX,
-      9.8,
-      this.hero.root.position.z - 3.6,
-    )
-    this.effects.spawnMeleeSlash(slashCenter, 0xf97316, [1.18, 0.15, 0], 1.5, -1.6)
-    this.audio.playSwing(side, true)
     this.showBanner('bannerKick', 0.85)
 
-    // 近战踢击同样采用真实接触帧爆裂；远程踢击发射火旋踢波
-    if (this.battleStage === 'ranged') {
+    const ranged = this.battleStage === 'ranged'
+    const waveDamage = Math.round(48 * this.totalDamageMul)
+    this.queueSwing(action, instant, () => {
       const origin = this.hero.getFootOrigin(side)
-      const target = this.kaiju.getTargetCenter('mid')
-      this.effects.spawnKickWave(
-        origin,
-        target,
-        Math.round(48 * this.totalDamageMul),
-      )
-    } else {
+      this.effects.spawnMeleeSlash(origin, 0xf97316, [1.18, 0.15, 0], 1.5, -1.6)
+      this.audio.playSwing(side, true)
+      if (ranged) this.effects.spawnKickWave(origin, this.kaiju.getTargetCenter('mid'), waveDamage)
+    }, ranged)
+    if (!ranged) {
       this.pendingMeleeStrike = {
         damage: Math.round(52 * this.totalDamageMul),
         impact: 'heavy',
@@ -1959,6 +1922,7 @@ export class UltramanGameEngine {
     this.finisherSpreadProgress = 0
     this.finisherBeamFired = false
     this.pendingMeleeStrike = null
+    this.pendingSwing = null
     this.bufferedInput = null
     this.effects.clearAllDynamic()
     this.hero.currentX = 0
@@ -2525,8 +2489,6 @@ export class UltramanGameEngine {
   private stepSimulation(dt: number, rawDt: number, nowMs: number) {
     if (this.beamCooldown > 0) this.beamCooldown = Math.max(0, this.beamCooldown - dt)
     if (this.discCooldown > 0) this.discCooldown = Math.max(0, this.discCooldown - dt)
-    if (this.punchCooldown > 0) this.punchCooldown = Math.max(0, this.punchCooldown - rawDt)
-    if (this.kickCooldown > 0) this.kickCooldown = Math.max(0, this.kickCooldown - rawDt)
     if (this.manualJumpTimer > 0) this.manualJumpTimer = Math.max(0, this.manualJumpTimer - rawDt)
     if (this.counterBonusTimer > 0) {
       this.counterBonusTimer = Math.max(0, this.counterBonusTimer - rawDt)
@@ -2559,7 +2521,7 @@ export class UltramanGameEngine {
       if (this.comboResetTimer <= 0) this.combo = 0
     }
 
-    // 消耗 160ms 输入缓冲队列
+    // 收招进入可接续阶段后，消费最近一次缓冲的输入
     if (this.bufferedInput && this.phase === 'fighting') {
       if (this.elapsedTime > this.bufferedInput.expiresAt) {
         this.bufferedInput = null
@@ -2661,6 +2623,7 @@ export class UltramanGameEngine {
     }
 
     this.hero.update(dt, this.elapsedTime, dangerTimer, nowMs, rawDt)
+    this.resolveSwing()
     if (this.phase === 'menu' && this.previewHero2.root.visible) {
       this.previewHero2.update(dt, this.elapsedTime, false, nowMs, rawDt)
     }
@@ -2819,6 +2782,23 @@ export class UltramanGameEngine {
       this.hudSyncAccumulator = 0
       this.emitHud()
     }
+  }
+
+  private queueSwing(action: TimedStrike, instant: boolean, emit: () => void, projectile = false) {
+    const phase = instant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    this.pendingSwing = { action, progress: projectile ? phase.peak : phase.start, emit }
+  }
+
+  private resolveSwing() {
+    const swing = this.pendingSwing
+    if (!swing) return
+    if (this.phase !== 'fighting' || this.hero.getAction() !== swing.action) {
+      this.pendingSwing = null
+      return
+    }
+    if (this.hero.getStrikeContactInfo().progress < swing.progress) return
+    this.pendingSwing = null
+    swing.emit()
   }
 
   private resolveMeleeContact() {

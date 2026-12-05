@@ -11,6 +11,7 @@ import {
   getPoseBlendDuration,
 } from './poseLibrary'
 import type { HeroPoseFrame, Vec3Tuple } from './poseLibrary'
+import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, STRIKE_TIMING, type TimedStrike } from './strikeTiming'
 import type { HeroAction, HeroStance, LiveBodyPose } from './types'
 
 const CAMERA_STRIKE_PAUSE = 0.14
@@ -29,7 +30,6 @@ const tmpPoseV1 = new THREE.Vector3()
 const tmpPoseV2 = new THREE.Vector3()
 const tmpPoseV3 = new THREE.Vector3()
 const tmpPoseV4 = new THREE.Vector3()
-const CAMERA_CONTACT_END = 0.34
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const tmpQ1 = new THREE.Quaternion()
 const tmpQ2 = new THREE.Quaternion()
@@ -192,6 +192,7 @@ export class HeroController {
   private actionDuration = 0.35
   private actionInstant = false
   private cameraStrikeRecovery = 0
+  private strikeChainTime = 0
   private beamChargeVisual = 0
   private discChargeVisual = 0
   private discChargeSide: 'left' | 'right' = 'right'
@@ -279,7 +280,8 @@ export class HeroController {
   }
 
   public getStrikeWindow(): readonly [number, number] {
-    return this.actionInstant ? [0.08, CAMERA_CONTACT_END] : [0.22, 0.42]
+    const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    return [phase.start, phase.end]
   }
 
   /** 查询当前招式是否处于真实物理接触窗口（Active Hit Frame）及发力肢体 */
@@ -991,7 +993,19 @@ export class HeroController {
     return now - this.lastLivePoseTime < 650
   }
 
+  public triggerStrike(action: TimedStrike, instant = false) {
+    const timing = STRIKE_TIMING[action]
+    const duration = instant ? timing.camera : timing.keyboard
+    this.triggerAction(action, duration, instant)
+    this.strikeChainTime = duration * timing.chain
+  }
+
+  public isStrikeRecovering(): boolean {
+    return this.actionTime < this.strikeChainTime
+  }
+
   public triggerAction(action: HeroAction, duration: number, instant = false) {
+    this.strikeChainTime = 0
     const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)
     this.beginPoseBlend(blendDur)
     this.action = action
@@ -1003,7 +1017,7 @@ export class HeroController {
       // 拳击到达打击极点后即可顺畅取消接下一拳，实现行云流水的左右连打
       this.cameraStrikeRecovery =
         limb === 'handL' || limb === 'handR'
-          ? duration * CAMERA_CONTACT_END
+          ? duration * CAMERA_STRIKE_PHASE.end
           : action === 'jump'
             ? duration * 0.45
             : duration * 0.56 + CAMERA_STRIKE_PAUSE * 0.4
@@ -1021,6 +1035,7 @@ export class HeroController {
     this.actionTime = 0
     this.actionInstant = false
     this.cameraStrikeRecovery = 0
+    this.strikeChainTime = 0
     this.arenaYawOffset = 0
     this.currentX = this.homeX
     this.targetX = this.homeX
@@ -1056,7 +1071,7 @@ export class HeroController {
   }
 
   public isRecoveringFromCameraStrike(): boolean {
-    return this.cameraStrikeRecovery > 0
+    return this.isStrikeRecovering() || this.cameraStrikeRecovery > 0
   }
 
   private aimBoneWorld(
@@ -1557,6 +1572,7 @@ export class HeroController {
         this.beginPoseBlend(0.14)
         this.action = 'idle'
         this.actionTime = 0
+        this.strikeChainTime = 0
         this.actionInstant = false
       }
     } else if (

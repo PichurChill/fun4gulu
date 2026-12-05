@@ -1,4 +1,5 @@
 import { Bone, MathUtils, Object3D, Quaternion, Vector3 } from 'three'
+import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE } from './strikeTiming'
 import type { HeroAction, HeroStance } from './types'
 
 interface MotionClip {
@@ -104,7 +105,7 @@ export function getHumanoidMotion(action: HeroAction, stance: HeroStance) {
 function sampleTime(cue: MotionCue, clip: MotionClip, progress: number, instant: boolean) {
   const end = cue.end ?? clip.duration
   if (cue.contact === undefined) return progress * end
-  const peak = instant ? 0.17 : 0.32
+  const peak = (instant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE).peak
   if (progress <= peak) {
     const start = instant ? cue.contact * 0.45 : 0
     return MathUtils.lerp(start, cue.contact, progress / peak)
