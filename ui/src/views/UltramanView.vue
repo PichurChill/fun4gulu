@@ -858,7 +858,7 @@ function handleExitToMenu() {
   showBattleMenu.value = false
   stopCameraTracking()
   pressedKeys.clear()
-  engine?.setManualLean(0)
+  engine?.setManualLean(0, true)
   engine?.setManualGuard(false)
   engine?.setManualSpread(false)
   engine?.stopToMenu()
@@ -1021,7 +1021,7 @@ function onKeyUp(e: KeyboardEvent) {
 
 function onWindowBlur() {
   pressedKeys.clear()
-  engine?.setManualLean(0)
+  engine?.setManualLean(0, true)
   engine?.setManualGuard(false)
   engine?.setManualCrouch(false)
   engine?.setManualSpread(false)

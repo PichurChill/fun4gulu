@@ -1574,24 +1574,22 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
     return sampleKeyframes(combatBase, frames, progress)
   }
 
-  // ---- 10. 左右急闪侧滑步 & 急蹲潜闪 ----
+  // ---- 10. 左右侧闪跨步 & 急蹲潜闪 ----
   if (action === 'dodge-left' || action === 'dodge-right') {
     const dir = action === 'dodge-left' ? -1 : 1
     const frames: PoseKeyframe[] = [
       { t: 0, pose: stanceBase },
       {
-        t: 0.38,
-        ease: 'out-cubic',
+        t: 0.4,
+        ease: 'smooth',
         pose: {
-          spineRoll: -dir * 0.32,
-          spineYaw: dir * 0.24,
-          spinePitch: 0.24,
-          crouchFlex: 0.38,
-          jumpTuck: 0.18,
-          lungeZ: -0.75,
-          vaultY: 0.58,
-          armL: { upper: [-0.6 - dir * 0.18, -0.2, -0.68], lower: [0.24, 0.48, -0.82], palm: GUARD_PALM_L, curl: 0.85, splay: 0 },
-          armR: { upper: [0.6 - dir * 0.18, -0.2, -0.68], lower: [-0.24, 0.48, -0.82], palm: GUARD_PALM_R, curl: 0.85, splay: 0 },
+          legMode: 'athletic',
+          spineRoll: -dir * 0.18,
+          spineYaw: dir * 0.08,
+          spinePitch: 0.14,
+          crouchFlex: 0.28,
+          armL: { upper: [-0.48, -0.32, -0.82], lower: [0.24, 0.48, -0.82], palm: GUARD_PALM_L, curl: 0.9, splay: 0 },
+          armR: { upper: [0.48, -0.32, -0.82], lower: [-0.24, 0.48, -0.82], palm: GUARD_PALM_R, curl: 0.9, splay: 0 },
         },
       },
       { t: 1, ease: 'smooth', pose: stanceBase },

@@ -185,6 +185,7 @@ export class HeroController {
 
   public currentX = 0
   private targetX = 0
+  private lateralResponse = 18
   private lateralSpeed = 0
   private strideCycle = 0
   private action: HeroAction = 'idle'
@@ -895,10 +896,11 @@ export class HeroController {
     this.minSafeWorldZ = z
   }
 
-  public setLean(lean: number) {
+  public setLean(lean: number, manual = false) {
     const moveMul = (this.profile?.baseMoveMul ?? 1) * (this.currentForm?.moveMul ?? 1)
     const rawX = this.homeX + this.sideSign * THREE.MathUtils.clamp(lean, -1, 1) * this.leanRange * moveMul
     this.targetX = THREE.MathUtils.clamp(rawX, -10.4, 10.4)
+    this.lateralResponse = manual ? 8 : 18
   }
 
   public setForm(form: HeroFormSpec | null) {
@@ -1593,7 +1595,7 @@ export class HeroController {
 
     this.baseZ += (this.targetBaseZ - this.baseZ) * (1 - Math.exp(-inputDt * 6.5))
     const prevX = this.currentX
-    this.currentX += (this.targetX - this.currentX) * (1 - Math.exp(-inputDt * 18))
+    this.currentX += (this.targetX - this.currentX) * (1 - Math.exp(-inputDt * this.lateralResponse))
     const instVelX = (this.currentX - prevX) / Math.max(0.004, inputDt)
     this.lateralSpeed += (instVelX - this.lateralSpeed) * (1 - Math.exp(-inputDt * 14))
     if (Math.abs(this.lateralSpeed) > 0.35) {

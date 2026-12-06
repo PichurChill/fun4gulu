@@ -76,6 +76,8 @@ interface BufferedCombatInput {
 const DISC_MAX_COOLDOWN = 1.65
 const BEAM_MAX_COOLDOWN = 1.6
 const INPUT_BUFFER_WINDOW = 0.22
+const SIDE_DODGE_DURATION = 0.52
+const MANUAL_DODGE_STEP_TIME = 0.18
 const MANUAL_PUNCH_STYLES = ['jab', 'hook', 'chop', 'uppercut'] as const
 
 /**
@@ -207,6 +209,7 @@ export class UltramanGameEngine {
 
   // 键盘/触屏输入状态
   private manualLean = 0
+  private manualDodgeStep: { direction: -1 | 1; until: number } | null = null
   private manualGuard = false
   private manualCrouch = false
   private manualJumpTimer = 0
@@ -889,6 +892,8 @@ export class UltramanGameEngine {
     this.pendingSwing = null
     this.bufferedInput = null
     this.manualLean = 0
+    this.manualDodgeStep = null
+    this.lastDodgeTriggerAt = -Infinity
     this.manualGuard = false
     this.manualCrouch = false
     this.manualJumpTimer = 0
@@ -1190,10 +1195,10 @@ export class UltramanGameEngine {
       if (this.phase !== 'fighting' || this.paused) return
       if (
         Math.abs(snap.lateralVelocity) > 2.3 &&
-        this.elapsedTime - this.lastDodgeTriggerAt > 0.42
+        this.elapsedTime - this.lastDodgeTriggerAt >= SIDE_DODGE_DURATION
       ) {
         this.lastDodgeTriggerAt = this.elapsedTime
-        this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', 0.3)
+        this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', SIDE_DODGE_DURATION)
         this.recordPlayerMove('dodge')
         this.audio.playDodge()
       }
@@ -1290,13 +1295,13 @@ export class UltramanGameEngine {
       return
     }
 
-    // 瞬时侧滑步触发
+    // 体感侧闪跨步
     if (
       Math.abs(snap.lateralVelocity) > 2.3 &&
-      this.elapsedTime - this.lastDodgeTriggerAt > 0.42
+      this.elapsedTime - this.lastDodgeTriggerAt >= SIDE_DODGE_DURATION
     ) {
       this.lastDodgeTriggerAt = this.elapsedTime
-      this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', 0.3)
+      this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', SIDE_DODGE_DURATION)
     }
 
     if (this.beamClashActive) {
@@ -1338,16 +1343,19 @@ export class UltramanGameEngine {
     this.gesture.recenter()
   }
 
-  public setManualLean(dir: -1 | 0 | 1) {
+  public setManualLean(dir: -1 | 0 | 1, cancelStep = false) {
+    if (cancelStep) this.manualDodgeStep = null
     if (
       this.phase === 'fighting' &&
+      !this.paused &&
       !this.isFinishing() &&
       dir !== 0 &&
-      dir !== this.manualLean &&
-      this.elapsedTime - this.lastDodgeTriggerAt > 0.34
+      dir !== this.manualLean
     ) {
       this.lastDodgeTriggerAt = this.elapsedTime
-      this.hero.triggerAction(dir < 0 ? 'dodge-left' : 'dodge-right', 0.28)
+      // 点按也完成撤出攻击线的第一步，松开后再回中。
+      this.manualDodgeStep = { direction: dir, until: this.elapsedTime + MANUAL_DODGE_STEP_TIME }
+      this.hero.triggerAction(dir < 0 ? 'dodge-left' : 'dodge-right', SIDE_DODGE_DURATION)
     }
     this.manualLean = dir
   }
@@ -2551,9 +2559,13 @@ export class UltramanGameEngine {
     const canMoveLateral =
       this.phase === 'fighting' &&
       (this.battleStage === 'melee' || this.battleStage === 'ranged')
+    if (this.manualDodgeStep && (!canMoveLateral || this.elapsedTime >= this.manualDodgeStep.until)) {
+      this.manualDodgeStep = null
+    }
+    const manualLean = this.manualDodgeStep?.direction ?? this.manualLean
     const combinedLean = canMoveLateral
-      ? this.manualLean !== 0
-        ? this.manualLean
+      ? manualLean !== 0
+        ? manualLean
         : this.controlMode === 'camera'
           ? this.gestureLean
           : 0
@@ -2587,7 +2599,7 @@ export class UltramanGameEngine {
       this.energy = Math.min(100, this.energy + dt * 3.8)
     }
 
-    this.hero.setLean(combinedLean)
+    this.hero.setLean(combinedLean, this.controlMode === 'keyboard' || manualLean !== 0)
     this.hero.setGuard(guarding)
     if (this.controlMode === 'keyboard') {
       const kbStance: HeroStance = this.manualCrouch
