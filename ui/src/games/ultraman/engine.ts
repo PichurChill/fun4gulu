@@ -260,6 +260,9 @@ export class UltramanGameEngine {
 
   private paused = false
   private viewportAspect = 16 / 9
+  private viewportWidth: number
+  private viewportHeight: number
+  private viewportResizePending = false
   private readonly resizeObserver: ResizeObserver
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
@@ -269,6 +272,8 @@ export class UltramanGameEngine {
     this.scene = new THREE.Scene()
     const w = Math.max(1, container.clientWidth || window.innerWidth)
     const h = Math.max(1, container.clientHeight || window.innerHeight)
+    this.viewportWidth = w
+    this.viewportHeight = h
     this.viewportAspect = w / h
 
     this.camera = new THREE.PerspectiveCamera(46, this.viewportAspect, 0.5, 450)
@@ -282,7 +287,7 @@ export class UltramanGameEngine {
     })
     const dpr = Math.min(window.devicePixelRatio, 2)
     this.renderer.setPixelRatio(dpr)
-    this.renderer.setSize(w, h)
+    this.renderer.setSize(w, h, false)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -313,7 +318,9 @@ export class UltramanGameEngine {
     this.kaiju = new KaijuController(this.scene, true)
     this.effects = new BattleEffects(this.scene)
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize())
+    this.resizeObserver = new ResizeObserver(() => {
+      this.viewportResizePending = true
+    })
     this.resizeObserver.observe(container)
 
     this.unsubPreload = subscribeAssetPreload((snap) => {
@@ -330,20 +337,26 @@ export class UltramanGameEngine {
   }
 
   public getSnapshotCanvas(): HTMLCanvasElement {
+    this.applyViewportResize()
     this.composer.render()
     return this.renderer.domElement
   }
 
-  private handleResize() {
-    if (this.disposed) return
-    const w = Math.max(1, this.container.clientWidth || window.innerWidth)
-    const h = Math.max(1, this.container.clientHeight || window.innerHeight)
+  private applyViewportResize(): boolean {
+    if (!this.viewportResizePending) return false
+    this.viewportResizePending = false
+    const w = this.container.clientWidth
+    const h = this.container.clientHeight
+    if (w <= 0 || h <= 0 || (w === this.viewportWidth && h === this.viewportHeight)) return false
+    this.viewportWidth = w
+    this.viewportHeight = h
     this.viewportAspect = w / h
     this.camera.aspect = this.viewportAspect
     this.camera.updateProjectionMatrix()
-    this.renderer.setSize(w, h)
+    this.renderer.setSize(w, h, false)
     this.composer.setSize(w, h)
     this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
+    return true
   }
 
   public setMenuPreviewMode(mode: GameMode) {
@@ -2466,7 +2479,12 @@ export class UltramanGameEngine {
     const deltaMs = now - this.lastTimestamp
     const rawDt = Math.min(0.05, Math.max(0.001, deltaMs / 1000))
     this.lastTimestamp = now
-    if (this.paused) return
+    // 画布重建与下一次绘制必须在同一帧完成，避免显示刚被清空的缓冲区。
+    const resized = this.applyViewportResize()
+    if (this.paused) {
+      if (resized) this.composer.render()
+      return
+    }
     this.elapsedTime += rawDt
 
     // 分层顿帧与完美闪避子弹时间流速调度

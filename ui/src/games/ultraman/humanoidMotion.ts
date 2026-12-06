@@ -11,7 +11,7 @@ interface MotionClip {
 
 export type HumanoidMotionLibrary = Record<string, MotionClip>
 
-interface MotionCue {
+export interface MotionCue {
   name: string
   mirror?: true
   /** 源动作的最远伸展时刻，单位秒。 */
@@ -19,6 +19,8 @@ interface MotionCue {
   end?: number
   /** 只取下肢支撑，保留招式手型。 */
   legsOnly?: true
+  /** 需要由招式姿态控制的手臂，避免源动作覆盖护架。 */
+  authoredArms?: 'L' | 'R' | 'both'
 }
 
 const FIGHTING_IDLE: MotionCue = { name: 'fighting-idle', legsOnly: true }
@@ -29,25 +31,25 @@ const LEFT_DRIVE: MotionCue = { name: 'fighting-left-jab', legsOnly: true, conta
 const RIGHT_DRIVE: MotionCue = { name: 'fighting-right-jab', legsOnly: true, contact: 0.333 }
 const LEFT_HEAVY_DRIVE: MotionCue = { name: 'punch-cross', legsOnly: true, mirror: true, contact: 0.359 }
 const RIGHT_HEAVY_DRIVE: MotionCue = { name: 'punch-cross', legsOnly: true, contact: 0.359 }
-const LEFT_FRONT: MotionCue = { name: 'kick-front', contact: 0.40, end: 1.066667 }
+const LEFT_FRONT: MotionCue = { name: 'kick-front', contact: 0.40, end: 1.066667, authoredArms: 'both' }
 const RIGHT_FRONT: MotionCue = { ...LEFT_FRONT, mirror: true }
-const LEFT_ROUNDHOUSE: MotionCue = { name: 'kick-roundhouse', contact: 0.423 }
+const LEFT_ROUNDHOUSE: MotionCue = { name: 'kick-roundhouse', contact: 0.423, authoredArms: 'both' }
 const RIGHT_ROUNDHOUSE: MotionCue = { ...LEFT_ROUNDHOUSE, mirror: true }
 
 const MOTIONS: Record<Exclude<HeroAction, 'idle'>, MotionCue> = {
   'pose-intro': FIGHTING_IDLE,
   transform: BRACE,
-  'punch-left': { name: LEFT_DRIVE.name, contact: LEFT_DRIVE.contact },
-  'punch-right': { name: RIGHT_DRIVE.name, contact: RIGHT_DRIVE.contact },
+  'punch-left': { name: LEFT_DRIVE.name, contact: LEFT_DRIVE.contact, authoredArms: 'R' },
+  'punch-right': { name: RIGHT_DRIVE.name, contact: RIGHT_DRIVE.contact, authoredArms: 'L' },
   'hook-left': LEFT_HEAVY_DRIVE,
   'hook-right': RIGHT_HEAVY_DRIVE,
   'uppercut-left': LEFT_HEAVY_DRIVE,
   'uppercut-right': RIGHT_HEAVY_DRIVE,
   'chop-left': LEFT_DRIVE,
   'chop-right': RIGHT_DRIVE,
-  'punch-heavy-left': { name: LEFT_HEAVY_DRIVE.name, mirror: true, contact: LEFT_HEAVY_DRIVE.contact },
-  'punch-heavy': { name: RIGHT_HEAVY_DRIVE.name, contact: RIGHT_HEAVY_DRIVE.contact },
-  'combo-1': { name: RIGHT_DRIVE.name, contact: RIGHT_DRIVE.contact },
+  'punch-heavy-left': { name: LEFT_HEAVY_DRIVE.name, mirror: true, contact: LEFT_HEAVY_DRIVE.contact, authoredArms: 'R' },
+  'punch-heavy': { name: RIGHT_HEAVY_DRIVE.name, contact: RIGHT_HEAVY_DRIVE.contact, authoredArms: 'L' },
+  'combo-1': { name: RIGHT_DRIVE.name, contact: RIGHT_DRIVE.contact, authoredArms: 'L' },
   'combo-2': LEFT_HEAVY_DRIVE,
   'combo-3': RIGHT_HEAVY_DRIVE,
   'combo-4': LEFT_DRIVE,
@@ -95,7 +97,12 @@ const STANCES: Record<HeroStance, MotionCue> = {
 }
 
 const LEG_BONES = /^(Thigh|Shin|Foot|Toe)_[LR]$/
+const ARM_BONES = /^(?:Collar|UpperArm|LowerArm|Hand)_([LR])$/
 const CURVE_SCALE = 1 / 32767
+
+export function usesAuthoredArm(cue: MotionCue | undefined, side: 'L' | 'R'): boolean {
+  return cue?.legsOnly === true || cue?.authoredArms === 'both' || cue?.authoredArms === side
+}
 
 export function getHumanoidMotion(action: HeroAction, stance: HeroStance) {
   return action === 'idle' ? STANCES[stance] : MOTIONS[action]
@@ -120,7 +127,7 @@ function sampleQuaternion(values: number[], index: number, output: Quaternion) {
 
 /** 源四元数存的是相对静息姿态的全身空间旋转，按目标角色自身的骨轴和尺寸重定向。 */
 export class HumanoidMotionBinding {
-  private readonly links: { bone: Bone; rest: Quaternion; source: string }[] = []
+  private readonly links: { bone: Bone; rest: Quaternion; source: string; side?: 'L' | 'R' }[] = []
   private readonly hip: Bone
   private readonly hipRest: Vector3
   private readonly legLength: number
@@ -152,7 +159,8 @@ export class HumanoidMotionBinding {
     for (const name of names) requireBone(name)
     root.traverse((node) => {
       if (node instanceof Bone && names.has(node.name)) {
-        this.links.push({ bone: node, rest: inverseRoot.clone().multiply(node.getWorldQuaternion(new Quaternion())), source: node.name })
+        const side = ARM_BONES.exec(node.name)?.[1] as 'L' | 'R' | undefined
+        this.links.push({ bone: node, rest: inverseRoot.clone().multiply(node.getWorldQuaternion(new Quaternion())), source: node.name, side })
       }
     })
   }
@@ -179,8 +187,8 @@ export class HumanoidMotionBinding {
     this.hip.position.lerp(this.position, weight)
 
     this.root.getWorldQuaternion(this.rootRotation)
-    for (const { bone, rest, source } of this.links) {
-      if (cue.legsOnly && !LEG_BONES.test(source)) continue
+    for (const { bone, rest, source, side } of this.links) {
+      if ((cue.legsOnly && !LEG_BONES.test(source)) || (side && usesAuthoredArm(cue, side))) continue
       const key = cue.mirror ? source.replace(/_([LR])$/, (_, side) => side === 'L' ? '_R' : '_L') : source
       const values = clip.joints[key]!
       sampleQuaternion(values, index, this.rotation).slerp(sampleQuaternion(values, next, this.nextRotation), fraction)

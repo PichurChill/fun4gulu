@@ -1,4 +1,4 @@
-import { getHumanoidMotion, HumanoidMotionBinding, type HumanoidMotionLibrary } from './humanoidMotion'
+import { getHumanoidMotion, HumanoidMotionBinding, usesAuthoredArm, type HumanoidMotionLibrary, type MotionCue } from './humanoidMotion'
 import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
@@ -10,7 +10,7 @@ import {
   evaluateActionPose,
   getPoseBlendDuration,
 } from './poseLibrary'
-import type { HeroPoseFrame, Vec3Tuple } from './poseLibrary'
+import type { ArmPose, HeroPoseFrame, Vec3Tuple } from './poseLibrary'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, STRIKE_TIMING, type TimedStrike } from './strikeTiming'
 import type { HeroAction, HeroStance, LiveBodyPose } from './types'
 
@@ -1706,21 +1706,16 @@ export class HeroController {
       // 腰胯位移来自动画。根节点不再叠加一次正弦突进或旋转。
       finalPose = { ...finalPose, rootYaw: finalPose.rootYaw * (1 - motionWeight), lungeZ: finalPose.lungeZ * (1 - motionWeight) }
     }
-    // 根部前进突刺与抛物线腾空均由预设动作曲线严格驱动，非空中动作强制迅速回零贴地
+    // 地面拳脚的重心由骨盆和支撑腿表现，跳跃和演出才使用根节点腾空。
+    const vaultY = this.strikeChainTime > 0 ? 0 : finalPose.vaultY
     this.combatLungeZ += (finalPose.lungeZ - this.combatLungeZ) * (1 - Math.exp(-inputDt * 26))
-    this.combatVaultY += (finalPose.vaultY - this.combatVaultY) * (1 - Math.exp(-inputDt * 26))
-    if (finalPose.vaultY <= 0.01 && this.combatVaultY <= 0.05) {
+    this.combatVaultY += (vaultY - this.combatVaultY) * (1 - Math.exp(-inputDt * 26))
+    if (vaultY <= 0.01 && this.combatVaultY <= 0.05) {
       this.combatVaultY = 0
     }
 
-    this.applyPresetPoseFrame(finalPose, progress)
-    if (motion && motionWeight > 0) {
-      const duration = this.motionBinding!.duration(motion)
-      const phase = this.action === 'idle'
-        ? motion.name === 'defend' ? 0.3 : (elapsedTime % duration) / duration
-        : progress
-      this.motionBinding!.apply(motion, phase, this.actionInstant, motionWeight, this.combatVaultY > 0.05)
-    }
+    const activeMotion = motionWeight > 0 ? motion : undefined
+    this.applyPresetPoseFrame(finalPose, progress, elapsedTime, activeMotion, motionWeight)
     this.applyBoneSmoothing(dt, this.action !== 'idle')
     // 用最终骨骼姿态校准支撑面，空翻绕腰旋转期间保留模型轴心。
     const rotatingAroundWaist = this.action === 'backflip-land' && progress < 0.62
@@ -1936,8 +1931,25 @@ export class HeroController {
     )
   }
 
+  private drivePoseArm(side: 'L' | 'R', arm: ArmPose) {
+    this.driveArenaArmChain(
+      side,
+      setVec3FromTuple(tmpPoseV1, arm.upper),
+      setVec3FromTuple(tmpPoseV2, arm.lower),
+      setVec3FromTuple(tmpPoseV3, arm.palm),
+      arm.curl,
+      arm.splay,
+    )
+  }
+
   /** 应用已融合的预设全身语义姿态帧（含解剖极向量防拧 + 强制双脚贴地） */
-  private applyPresetPoseFrame(pose: HeroPoseFrame, progress: number) {
+  private applyPresetPoseFrame(
+    pose: HeroPoseFrame,
+    progress: number,
+    elapsedTime: number,
+    motion: MotionCue | undefined,
+    motionWeight: number,
+  ) {
     if (!this.profile || !this.model) return
     const b = this.profile.bones
 
@@ -2013,23 +2025,20 @@ export class HeroController {
       }
       this.root.updateMatrixWorld(true)
 
-      // 4. 左右上肢解剖动力链（锁骨肩肱联动 + 肘背极向量防拧 + 掌心旋正 + 五指握拳/手刀）
-      this.driveArenaArmChain(
-        'L',
-        setVec3FromTuple(tmpPoseV1, pose.armL.upper),
-        setVec3FromTuple(tmpPoseV2, pose.armL.lower),
-        setVec3FromTuple(tmpPoseV3, pose.armL.palm),
-        pose.armL.curl,
-        pose.armL.splay,
-      )
-      this.driveArenaArmChain(
-        'R',
-        setVec3FromTuple(tmpPoseV1, pose.armR.upper),
-        setVec3FromTuple(tmpPoseV2, pose.armR.lower),
-        setVec3FromTuple(tmpPoseV3, pose.armR.palm),
-        pose.armR.curl,
-        pose.armR.splay,
-      )
+      // 出招手参与动作融合，护架在最终躯干朝向下独立求解。
+      const authoredL = usesAuthoredArm(motion, 'L')
+      const authoredR = usesAuthoredArm(motion, 'R')
+      if (!authoredL) this.drivePoseArm('L', pose.armL)
+      if (!authoredR) this.drivePoseArm('R', pose.armR)
+      if (motion && this.motionBinding) {
+        const duration = this.motionBinding.duration(motion)
+        const phase = this.action === 'idle'
+          ? motion.name === 'defend' ? 0.3 : (elapsedTime % duration) / duration
+          : progress
+        this.motionBinding.apply(motion, phase, this.actionInstant, motionWeight, this.combatVaultY > 0.05)
+      }
+      if (authoredL) this.drivePoseArm('L', pose.armL)
+      if (authoredR) this.drivePoseArm('R', pose.armR)
     } finally {
       this.arenaYawOffset = 0
     }

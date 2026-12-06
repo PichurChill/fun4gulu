@@ -7,14 +7,14 @@ interface StrikeTiming {
   chain: number
 }
 
-const JAB = { keyboard: 0.58, camera: 0.52, chain: 0.74 }
-const HOOK = { keyboard: 0.70, camera: 0.62, chain: 0.77 }
-const CHOP = { keyboard: 0.66, camera: 0.59, chain: 0.76 }
-const UPPERCUT = { keyboard: 0.80, camera: 0.70, chain: 0.80 }
-const HEAVY = { keyboard: 0.76, camera: 0.67, chain: 0.80 }
-const PALM = { keyboard: 0.60, camera: 0.53, chain: 0.75 }
-const FRONT_KICK = { keyboard: 0.76, camera: 0.66, chain: 0.83 }
-const ROUNDHOUSE = { keyboard: 0.90, camera: 0.78, chain: 0.87 }
+const JAB = { keyboard: 0.64, camera: 0.56, chain: 0.74 }
+const HOOK = { keyboard: 0.77, camera: 0.67, chain: 0.77 }
+const CHOP = { keyboard: 0.73, camera: 0.63, chain: 0.76 }
+const UPPERCUT = { keyboard: 0.88, camera: 0.75, chain: 0.80 }
+const HEAVY = { keyboard: 0.83, camera: 0.72, chain: 0.80 }
+const PALM = { keyboard: 0.66, camera: 0.57, chain: 0.75 }
+const FRONT_KICK = { keyboard: 0.84, camera: 0.71, chain: 0.83 }
+const ROUNDHOUSE = { keyboard: 0.98, camera: 0.84, chain: 0.87 }
 
 export const STRIKE_TIMING = {
   'punch-left': JAB,
