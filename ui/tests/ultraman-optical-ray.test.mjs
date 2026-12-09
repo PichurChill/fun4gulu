@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Vector3 } from 'three'
+import { Matrix4, Scene, Vector3 } from 'three'
 import { createJiti } from 'jiti'
 
 const { OpticalRay, RAY_TRAVEL } = createJiti(import.meta.url)('../src/games/ultraman/opticalRay.ts')
@@ -39,17 +39,19 @@ test('Gaia point emission remains slim; arm exposure widens super but not along 
   ray.dispose()
 })
 
-test('surface light and sparks wait for beam travel, follow contact, and stop after release', async () => {
-  const { Scene } = await import('three')
+function makeEffects() {
   const { BattleEffects } = createJiti(import.meta.url)('../src/games/ultraman/effects.ts')
   // Only the two original procedural sprite textures need a canvas in this logic test.
   const paint = new Proxy({}, {get: (_,key) => key === 'createRadialGradient' || key === 'createLinearGradient'
     ? () => ({addColorStop(){}}) : () => {}})
   const saved = globalThis.document
   globalThis.document = {createElement: () => ({getContext: () => paint})}
-  let fx
-  try { fx = new BattleEffects(new Scene()) }
+  try { return new BattleEffects(new Scene()) }
   finally { if (saved === undefined) delete globalThis.document; else globalThis.document = saved }
+}
+
+test('surface light and sparks wait for beam travel, follow contact, and stop after release', () => {
+  const fx = makeEffects()
   const arm = [v(0,6,0),v(0,8,0)], target=v(10,7,0), eye=v(3,10,12)
   const tick = dt => fx.update(dt,0,arm,target,target,arm[1],undefined,eye)
   fx.startHeroBeam(true,1.25)
@@ -70,5 +72,30 @@ test('surface light and sparks wait for beam travel, follow contact, and stop af
   assert.equal(fx.heroBeamGroup.visible,false)
   tick(.01)
   assert.equal(fx.impactLight.intensity,0)
+  fx.dispose()
+})
+
+test('sparks pack only living GPU instances and reliably face the lens', () => {
+  const fx = makeEffects(), mesh = fx.sparkInstMesh
+  const arm = [v(0,6,0),v(0,8,0)], target=v(10,7,0), eye=v(3,10,12)
+  const tick = dt => fx.update(dt,0,arm,target,target,arm[1],undefined,eye)
+  const normal = v(0,0,1), center = v(4,3,2), matrix = new Matrix4()
+  assert.equal(mesh.count,0)
+  fx.spawnBurst(center,0xffffff,3,16,1)
+  Object.assign(fx.sparkPool[0], { vx: 6, vy: 0, vz: 0 })
+  tick(.02)
+  assert.equal(mesh.count,3)
+  assert.deepEqual(mesh.instanceMatrix.updateRanges.map(r => [r.start,r.count]), [[0,48]])
+  assert.deepEqual(mesh.instanceColor.updateRanges.map(r => [r.start,r.count]), [[0,9]])
+  mesh.getMatrixAt(0,matrix)
+  normal.transformDirection(matrix)
+  assert.ok(normal.dot(eye.clone().sub(center).normalize()) > 0.28)
+  fx.sparkPool[1].life = fx.sparkPool[1].maxLife
+  tick(.02)
+  assert.equal(mesh.count,2)
+  assert.equal(mesh.instanceMatrix.updateRanges[0].count,32)
+  fx.clearAllDynamic()
+  assert.equal(mesh.count,0)
+  assert.equal(fx.debrisMesh.count,0)
   fx.dispose()
 })

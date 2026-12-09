@@ -12,8 +12,9 @@ import {
 } from './assetCache'
 import { UltraAudio } from './audio'
 import { frameHeroBeam } from './beamCamera'
-import { frameGroundFight } from './fightCamera'
-import { BattleEffects } from './effects'
+import { fitFightSilhouettes, frameGroundFight } from './fightCamera'
+import { BattleEffects, type Projectile } from './effects'
+import { heroFireballContact, shotContact } from './projectileContact'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
 import { ARENA_HQ_URLS, ArenaManager } from './environment'
@@ -1607,7 +1608,8 @@ export class UltramanGameEngine {
       if (proj.fromHero || proj.hitTriggered || proj.kind !== 'kaiju-fireball') continue
       const dz = this.hero.baseZ - proj.pos.z
       const dx = Math.abs(this.hero.currentX - proj.pos.x)
-      if (dz >= -1.2 && dz <= reachZ && dx <= 4.8) {
+      const dy = Math.abs(this.hero.root.position.y + 8.3 - proj.pos.y)
+      if (dz >= -1.2 && dz <= reachZ && dx <= 4.8 && dy <= 4.3) {
         const hitPos = proj.pos.clone()
         this.effects.removeProjectileAt(i)
         this.effects.spawnBurst(hitPos, 0xfacc15, 24, 28, 1.3)
@@ -2382,11 +2384,6 @@ export class UltramanGameEngine {
       this.triggerPerfectDodge('JUMP DODGE!')
       return
     }
-    if (attack === 'fireball' && Math.abs(this.hero.currentX - attackX) > 2.95) {
-      this.triggerPerfectDodge('PERFECT DODGE!')
-      return
-    }
-
     // 2. 机械哥莫拉/巨兽重装冲锋（charge）：正面迎击或抬盾自然切入高燃角力过肩摔！
     const isGuarding = this.isHeroGuarding()
     if (
@@ -2803,6 +2800,10 @@ export class UltramanGameEngine {
       }
     } else if (this.phase === 'fighting' && this.gameMode !== 'mocap-test') {
       this.stepCombat(dt, rawDt)
+      // Includes shots emitted by advanceEncounter this frame, before effects moves them.
+      if (this.phase === 'fighting' && (this.battleStage === 'melee' || this.battleStage === 'ranged')) {
+        this.resolveProjectileContacts(dt)
+      }
     }
 
     // 同步拳脚真实骨骼动态拖尾丝带（高速出招段在拳/脚尖拉出流光气劲）
@@ -3081,48 +3082,116 @@ export class UltramanGameEngine {
       }
     }
 
-    // 5. 远程抛射物碰撞与空中消弹
-    const stageBefore = this.battleStage
-    const kaijuCenter = this.kaiju.getTargetCenter()
-    for (let i = this.effects.projectiles.length - 1; i >= 0; i--) {
-      if (this.phase !== 'fighting' || this.battleStage !== stageBefore) return
-      const proj = this.effects.projectiles[i]
-      if (!proj || proj.hitTriggered) continue
+    if (this.phase === 'fighting') this.advanceEncounter(dt, true)
+  }
 
-      if (proj.fromHero) {
-        for (const other of this.effects.projectiles) {
-          if (!other.fromHero && !other.hitTriggered && other.kind === 'kaiju-fireball') {
-            if (proj.pos.distanceTo(other.pos) < 3.8) {
-              other.hitTriggered = true
-              this.effects.spawnBurst(other.pos, 0xfacc15, 18, 24, 1.15)
-              this.effects.spawnImpactRing(other.pos, 0xfef08a, 5.6)
-              this.audio.playDeflect()
-              this.gainEnergy(12)
-              this.score += 180
-              this.spawnFloatingAtWorld(other.pos, 'SHATTER!', '#fde047', 1.1, 'guard')
-            }
+  private readonly dodgedProjectiles = new WeakSet<Projectile>()
+
+  private resolveProjectileContacts(dt: number) {
+    type Path = { shot: Projectile; end: THREE.Vector3; liveFraction: number }
+    type Contact = {
+      t: number
+      path: Path
+      dodge?: boolean
+      intercepted?: Path
+      kaijuHit?: NonNullable<ReturnType<KaijuController['traceStrike']>>
+    }
+    // Effects integrates pos += vel * dt just after combat. Query that same
+    // interval rather than the previous point or a universal depth plane.
+    const shots = this.effects.projectiles
+    if (!shots.length || dt <= 0) return
+    const paths: Path[] = []
+    for (const shot of shots) {
+      if (shot.hitTriggered || shot.age >= shot.maxAge) continue
+      paths.push({
+        shot, end: shot.pos.clone().addScaledVector(shot.vel, dt),
+        liveFraction: Math.min(1, (shot.maxAge - shot.age) / dt),
+      })
+    }
+    const contacts: Contact[] = []
+    const opposing = paths.filter(({ shot }) => shot.kind === 'kaiju-fireball')
+    const hero = this.hero.root.position
+    const crouched = this.manualCrouch || this.gestureCrouching
+    const inverse = new THREE.Matrix4().copy(this.kaiju.root.matrixWorld).invert()
+    for (const path of paths) {
+      const { shot, end, liveFraction } = path
+      // The outer glow is not physical; use the visible bright inner volume.
+      const radius = shot.radius * (shot.kind === 'kaiju-fireball' ? 0.36 : 0.42)
+      if (!shot.fromHero) {
+        if (this.dodgedProjectiles.has(shot)) continue
+        const t = heroFireballContact(shot.pos, end, hero.x, hero.y, hero.z, crouched, radius)
+        if (t !== null && t <= liveFraction) contacts.push({ t, path })
+        else {
+          // Reward only after the shot has cleared the full depth of the body.
+          // A harmless shot drifting past idle stance is not a perfect dodge.
+          const exitZ = hero.z + 1.3 + radius
+          if (shot.pos.z < exitZ && end.z >= exitZ) {
+            const cross = (exitZ - shot.pos.z) / (end.z - shot.pos.z)
+            const dx = Math.abs(THREE.MathUtils.lerp(shot.pos.x, end.x, cross) - hero.x)
+            const y = THREE.MathUtils.lerp(shot.pos.y, end.y, cross)
+            const sideIntent = this.manualDodgeStep !== null
+              || this.hero.getAction() === 'dodge-left' || this.hero.getAction() === 'dodge-right'
+            const sideSlip = sideIntent && dx <= 5.5 && y >= hero.y + 0.45 && y <= hero.y + 13.8
+            const duckSlip = crouched && dx <= 1.5 + radius && y > hero.y + 6.9 && y <= hero.y + 13.8
+            const jumpSlip = hero.y > 1 && dx <= 1.5 + radius && y >= 0.45 && y < hero.y + 0.45
+            if (cross <= liveFraction && (sideSlip || duckSlip || jumpSlip)) contacts.push({ t: cross, path, dodge: true })
           }
         }
-
-        if (proj.pos.z <= kaijuCenter.z + 3.8) {
-          proj.hitTriggered = true
-          if (proj.kind === 'palm-bolt') {
-            this.applyDamageToMonster(proj.damage, '#67e8f9', false, 'bolt', { energy: 10, side: proj.punchSide })
-          } else if (proj.kind === 'kick-wave') {
-            this.applyDamageToMonster(proj.damage, '#fb923c', true, 'heavy', { energy: 16 })
-          } else if (proj.kind === 'ultra-disc') {
-            this.applyDamageToMonster(proj.damage, '#67e8f9', true, 'disc', { energy: 18 })
-          }
-        }
-      } else {
-        if (proj.pos.z >= this.hero.baseZ - 2.3) {
-          proj.hitTriggered = true
-          this.applyAttackOnHero(proj.damage, 'fireball', proj.pos.x)
+        continue
+      }
+      for (const other of opposing) {
+        const t = shotContact(shot.pos, end, other.shot.pos, other.end, radius + other.shot.radius * 0.36)
+        if (t !== null && t <= Math.min(liveFraction, other.liveFraction)) {
+          contacts.push({ t, path, intercepted: other })
         }
       }
+      if (shot.kind === 'punch-wave') continue // visual-only trail; the fist owns melee damage.
+      const from = shot.pos.clone().applyMatrix4(inverse)
+      const to = end.clone().applyMatrix4(inverse)
+      const hit = this.kaiju.traceStrike(from, to, radius)
+      if (!hit) continue
+      // traceStrike reports a clamped surface point, so recompute the actual sweep time
+      // by retaining its segment fraction (derived from the expanded box intersection).
+      if (hit.fraction <= liveFraction) contacts.push({ t: hit.fraction, path, kaijuHit: hit })
     }
 
-    if (this.phase === 'fighting') this.advanceEncounter(dt, true)
+    const stage = this.battleStage
+    contacts.sort((a, b) => a.t - b.t)
+    for (const { t, path, intercepted, kaijuHit, dodge } of contacts) {
+      if (this.phase !== 'fighting' || this.battleStage !== stage) return
+      const { shot, end } = path
+      if (shot.hitTriggered) continue
+      if (intercepted) {
+        const enemy = intercepted.shot
+        if (enemy.hitTriggered) continue
+        const point = enemy.pos.clone().lerp(intercepted.end, t)
+        enemy.hitTriggered = true
+        // The disc cleaves through; ordinary bolts trade with the fireball.
+        if (shot.kind !== 'ultra-disc') shot.hitTriggered = true
+        this.effects.spawnBurst(point, 0xfacc15, 18, 24, 1.15)
+        this.effects.spawnImpactRing(point, 0xfef08a, 5.6)
+        this.audio.playDeflect()
+        this.gainEnergy(12)
+        this.score += 180
+        this.spawnFloatingAtWorld(point, 'SHATTER!', '#fde047', 1.1, 'guard')
+      } else if (dodge) {
+        this.dodgedProjectiles.add(shot)
+        this.triggerPerfectDodge('PERFECT DODGE!')
+      } else if (kaijuHit) {
+        shot.hitTriggered = true
+        const { point, height } = kaijuHit
+        if (shot.kind === 'palm-bolt') {
+          this.applyDamageToMonster(shot.damage, '#67e8f9', false, 'bolt', { energy: 10, side: shot.punchSide, point, height })
+        } else if (shot.kind === 'kick-wave') {
+          this.applyDamageToMonster(shot.damage, '#fb923c', true, 'heavy', { energy: 16, point, height })
+        } else if (shot.kind === 'ultra-disc') {
+          this.applyDamageToMonster(shot.damage, '#67e8f9', true, 'disc', { energy: 18, point, height })
+        }
+      } else {
+        shot.hitTriggered = true
+        this.applyAttackOnHero(shot.damage, 'fireball', THREE.MathUtils.lerp(shot.pos.x, end.x, t))
+      }
+    }
   }
 
   private advanceEncounter(dt: number, fighting: boolean) {
@@ -3196,6 +3265,7 @@ export class UltramanGameEngine {
     const targetCam = this.tmpTargetCam.set(0, 0, 0)
     const targetLook = this.tmpTargetLook.set(0, 0, 0)
     let desiredBaseFov = 46
+    let protectFightSilhouettes = false
 
     if (this.phase === 'menu') {
       const sway = Math.sin(this.elapsedTime * 0.52) * 0.65
@@ -3325,6 +3395,7 @@ export class UltramanGameEngine {
       }
       desiredBaseFov = 46
     } else {
+      protectFightSilhouettes = this.kaiju.root.visible
       desiredBaseFov = frameGroundFight(
         targetCam,
         targetLook,
@@ -3335,6 +3406,16 @@ export class UltramanGameEngine {
         this.kaiju.currentZ,
         this.kaiju.frontExtentZ,
         (MONSTER_WAVES[this.waveIndex] ?? MONSTER_WAVES[0]!).targetHeight,
+      )
+    }
+
+    const narrowCompensation = Math.max(0, (1.18 - this.viewportAspect) * 14)
+    const desiredFov = THREE.MathUtils.clamp(desiredBaseFov + narrowCompensation, 34, 70)
+    if (protectFightSilhouettes) {
+      fitFightSilhouettes(
+        targetCam, targetLook, this.viewportAspect, desiredFov,
+        this.hero.currentX, this.hero.baseZ,
+        this.kaiju.currentX, this.kaiju.currentZ, this.kaiju.framingProfile,
       )
     }
 
@@ -3350,8 +3431,6 @@ export class UltramanGameEngine {
     this.camera.position.copy(this.cameraAnchor)
     this.camera.lookAt(this.lookAnchor)
 
-    const narrowCompensation = Math.max(0, (1.18 - this.viewportAspect) * 14)
-    const desiredFov = THREE.MathUtils.clamp(desiredBaseFov + narrowCompensation, 34, 70)
     if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, cameraBlend)
       this.camera.updateProjectionMatrix()

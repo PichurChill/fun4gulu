@@ -299,6 +299,7 @@ export class UltraPoseTracker {
   private session = 0
   private rafId = 0
   private vfcId = 0
+  private poseExpiryId: number | null = null
   private lastDetectTimestamp = 0
   private smoothInferMs = 8
   private filterBanks: [PoseLandmarkFilterBank, PoseLandmarkFilterBank] = [
@@ -307,7 +308,6 @@ export class UltraPoseTracker {
   ]
   private handFilterL = new HandLandmarkFilterBank()
   private handFilterR = new HandLandmarkFilterBank()
-  private lastValidTime = -Infinity
   private highIntensityCombat = false
 
   public onPoses: ((poses: TrackedPose[], now: number, width: number, height: number) => void) | null =
@@ -326,7 +326,6 @@ export class UltraPoseTracker {
     this.filterBanks[1].reset()
     this.handFilterL.reset()
     this.handFilterR.reset()
-    this.lastValidTime = -Infinity
     this.smoothInferMs = 8
 
     const isPortraitViewport = window.innerHeight > window.innerWidth
@@ -469,11 +468,7 @@ export class UltraPoseTracker {
 
     rawPoses.sort((a, b) => a.mirroredCenterX - b.mirroredCenterX)
 
-    if (rawPoses.length === 0) {
-      if (now - this.lastValidTime <= 180) return
-      this.onPoses?.([], now, video.videoWidth, video.videoHeight)
-      return
-    }
+    if (rawPoses.length === 0) return
 
     const filteredPoses: TrackedPose[] = rawPoses.map((pose, idx) => {
       const bank = this.filterBanks[Math.min(idx, 1)]!
@@ -514,12 +509,26 @@ export class UltraPoseTracker {
       }
     }
 
-    this.lastValidTime = now
+    // A frozen or interrupted camera may supply no callback at all. Let the
+    // last confirmed pose expire independently of the camera frame loop.
+    if (this.poseExpiryId !== null) window.clearTimeout(this.poseExpiryId)
+    this.poseExpiryId = window.setTimeout(() => {
+      this.poseExpiryId = null
+      this.filterBanks[0].reset()
+      this.filterBanks[1].reset()
+      this.handFilterL.reset()
+      this.handFilterR.reset()
+      this.onPoses?.([], performance.now(), video.videoWidth, video.videoHeight)
+    }, 180)
     this.onPoses?.(filteredPoses, now, video.videoWidth, video.videoHeight)
   }
 
   public stop(video: HTMLVideoElement | null) {
     this.session++
+    if (this.poseExpiryId !== null) {
+      window.clearTimeout(this.poseExpiryId)
+      this.poseExpiryId = null
+    }
     if (this.rafId) {
       cancelAnimationFrame(this.rafId)
       this.rafId = 0

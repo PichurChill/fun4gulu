@@ -168,6 +168,8 @@ export class KaijuController {
     low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3(),
   }
   private modelHeight = 17
+  /** Bind-pose outer silhouettes, not the unstable per-frame collider. */
+  public readonly framingProfile: THREE.Vector3[] = []
   private readonly beamAnchor = new THREE.Vector3()
   private beamAnchorFrame: THREE.Object3D = this.root
   /** 怪兽归一化缩放后向 +Z（英雄方向）探出的真实物理前端距离，用于防穿模 */
@@ -370,12 +372,28 @@ export class KaijuController {
     for (const box of Object.values(this.hurtBoxes)) box.makeEmpty()
     const vertex = new THREE.Vector3()
     const chestY = alignedBox.min.y + this.modelHeight * 0.57
+    // Keep each extreme's actual depth, avoiding a huge fake near corner
+    // for the big shell and forward tentacles.
+    const framing = [
+      new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(),
+      new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(),
+    ]
+    const framingScores = framing.map(() => -Infinity)
     let bestChest = -Infinity
     this.beamAnchor.set(0, chestY, 0)
     for (const mesh of this.meshes) {
       const count = mesh.geometry.getAttribute('position').count
       for (let i = 0; i < count; i++) {
         mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld)
+        for (let j = 0; j < framing.length; ++j) {
+          const score = j === 0 ? vertex.x : j === 1 ? -vertex.x
+            : j === 2 ? vertex.x + vertex.z * 0.60 : j === 3 ? -vertex.x + vertex.z * 0.60
+              : j === 4 ? vertex.y : -vertex.y
+          if (score > framingScores[j]!) {
+            framingScores[j] = score
+            framing[j]!.copy(vertex)
+          }
+        }
         const h = (vertex.y - alignedBox.min.y) / this.modelHeight
         this.hurtBoxes[h < 0.44 ? 'low' : h < 0.7 ? 'mid' : 'high'].expandByPoint(vertex)
         // Prefer a real forward vertex close to the central chest, not the
@@ -388,6 +406,15 @@ export class KaijuController {
           this.beamAnchor.copy(vertex)
         }
       }
+    }
+    this.framingProfile.length = 0
+    for (let i = 0; i < framing.length; i++) {
+      if (framingScores[i] === -Infinity) continue
+      const p = framing[i]!
+      // A little room for animated claws and broad stance changes.
+      p.x *= 1.05
+      p.z += 0.45
+      this.framingProfile.push(p)
     }
     this.beamAnchorFrame = this.rig.chest ?? this.root
     this.beamAnchor.z += 0.10 // Place sparks immediately outside the surface.
@@ -573,7 +600,7 @@ export class KaijuController {
     const point = new THREE.Vector3()
     const bounds = new THREE.Box3()
     let nearest = Infinity
-    let contact: { height: StrikeHeight; point: THREE.Vector3 } | null = null
+    let contact: { height: StrikeHeight; point: THREE.Vector3; fraction: number } | null = null
     for (const height of ['low', 'mid', 'high'] as const) {
       const body = this.hurtBoxes[height]
       if (body.isEmpty()) continue
@@ -583,7 +610,7 @@ export class KaijuController {
       const distance = point.distanceTo(from)
       if (distance > length || distance >= nearest) continue
       nearest = distance
-      contact = { height, point: this.root.localToWorld(body.clampPoint(point, new THREE.Vector3())) }
+      contact = { height, point: this.root.localToWorld(body.clampPoint(point, new THREE.Vector3())), fraction: length > 0 ? distance / length : 0 }
     }
     return contact
   }

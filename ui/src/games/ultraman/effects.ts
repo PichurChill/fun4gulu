@@ -142,18 +142,17 @@ function makeStreakSparkTexture(): THREE.CanvasTexture {
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')!
-  const grad = ctx.createRadialGradient(w / 2, h * 0.38, 1, w / 2, h / 2, h / 2)
+  // Paint in square coordinates, then stretch along the velocity axis.
+  ctx.scale(1, h / w)
+  const grad = ctx.createRadialGradient(w / 2, w * 0.37, 0, w / 2, w / 2, w / 2)
   grad.addColorStop(0, 'rgba(255,255,255,1)')
   grad.addColorStop(0.28, 'rgba(255,255,255,0.88)')
   grad.addColorStop(0.7, 'rgba(255,255,255,0.2)')
   grad.addColorStop(1, 'rgba(255,255,255,0)')
-  ctx.save()
-  ctx.scale(1, h / w)
   ctx.fillStyle = grad
   ctx.beginPath()
   ctx.arc(w / 2, w / 2, w / 2, 0, Math.PI * 2)
   ctx.fill()
-  ctx.restore()
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -333,6 +332,10 @@ export class BattleEffects {
   private readonly sparkInstMesh: THREE.InstancedMesh
   private readonly sparkPool: PooledSpark[] = []
   private readonly sparkDummy = new THREE.Object3D()
+  private readonly sparkBasis = new THREE.Matrix4()
+  private readonly sparkSight = new THREE.Vector3()
+  private readonly sparkSide = new THREE.Vector3()
+  private readonly sparkNormal = new THREE.Vector3()
   private readonly sparkColorTmp = new THREE.Color()
   private sparkCursor = 0
 
@@ -465,6 +468,8 @@ export class BattleEffects {
     })
     this.sparkInstMesh = new THREE.InstancedMesh(this.sparkQuadGeo, sparkMat, SPARK_POOL_SIZE)
     this.sparkInstMesh.frustumCulled = false
+    this.sparkInstMesh.count = 0
+    this.sparkInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.sparkDummy.scale.setScalar(0)
     this.sparkDummy.updateMatrix()
     this.sparkColorTmp.setHex(0xffffff)
@@ -490,7 +495,10 @@ export class BattleEffects {
       })
     }
     this.sparkInstMesh.instanceMatrix.needsUpdate = true
-    if (this.sparkInstMesh.instanceColor) this.sparkInstMesh.instanceColor.needsUpdate = true
+    if (this.sparkInstMesh.instanceColor) {
+      this.sparkInstMesh.instanceColor.setUsage(THREE.DynamicDrawUsage)
+      this.sparkInstMesh.instanceColor.needsUpdate = true
+    }
     this.group.add(this.sparkInstMesh)
 
     // 预分配震波环 / 能量球 / 刀光斩击 / 星芒爆点对象池（杜绝战斗中频繁 new ShaderMaterial 与 dispose）
@@ -637,6 +645,8 @@ export class BattleEffects {
     })
     this.debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, DEBRIS_POOL_SIZE)
     this.debrisMesh.frustumCulled = false
+    this.debrisMesh.count = 0
+    this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.debrisDummy.scale.setScalar(0)
     this.debrisDummy.updateMatrix()
     for (let i = 0; i < DEBRIS_POOL_SIZE; i++) {
@@ -1687,6 +1697,12 @@ export class BattleEffects {
     mesh.scale.set(radius, len, radius)
   }
 
+  private uploadParticleRows(attribute: THREE.InstancedBufferAttribute, count: number) {
+    attribute.clearUpdateRanges()
+    attribute.addUpdateRange(0, count * attribute.itemSize)
+    attribute.needsUpdate = true
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -1834,17 +1850,13 @@ export class BattleEffects {
     }
 
     // 4. 更新单 InstancedMesh 电光火花池
-    let sparksDirty = false
+    let sparkCount = 0
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
       const p = this.sparkPool[i]!
       if (!p.active) continue
-      sparksDirty = true
       p.life += dt
       if (p.life >= p.maxLife) {
         p.active = false
-        this.sparkDummy.scale.setScalar(0)
-        this.sparkDummy.updateMatrix()
-        this.sparkInstMesh.setMatrixAt(i, this.sparkDummy.matrix)
         continue
       }
       p.vy -= p.gravity * dt
@@ -1855,38 +1867,54 @@ export class BattleEffects {
       const speed = Math.hypot(p.vx, p.vy, p.vz)
       const ratio = 1 - p.life / p.maxLife
       this.sparkDummy.position.set(p.x, p.y, p.z)
-      if (speed > 0.05) {
-        this.tmpDir.set(p.vx / speed, p.vy / speed, p.vz / speed)
-        this.sparkDummy.quaternion.setFromUnitVectors(this.upAxis, this.tmpDir)
+      // World-space velocity stays on the streak's long axis, but its face
+      // rolls toward the camera instead of vanishing edge-on mid-hit.
+      this.sparkSight.subVectors(this.tmpCam, this.sparkDummy.position).normalize()
+      if (speed > 0.05) this.tmpDir.set(p.vx / speed, p.vy / speed, p.vz / speed)
+      else this.tmpDir.copy(this.upAxis)
+      this.sparkSide.crossVectors(this.tmpDir, this.sparkSight)
+      const axial = this.sparkSide.lengthSq() < 1e-6
+      if (axial) {
+        if (this.sparkSight.lengthSq() < 1e-6) this.sparkSight.set(0, 0, 1)
+        if (Math.abs(this.sparkSight.x) < 0.8) this.sparkSide.set(1, 0, 0)
+        else this.sparkSide.set(0, 0, 1)
+        this.tmpDir.crossVectors(this.sparkSight, this.sparkSide).normalize()
+        this.sparkSide.crossVectors(this.tmpDir, this.sparkSight)
       }
+      // When looking directly down a streak, show a tip spark, not a false long trail.
+
+      this.sparkSide.normalize()
+      this.sparkNormal.crossVectors(this.sparkSide, this.tmpDir)
+      this.sparkDummy.quaternion.setFromRotationMatrix(
+        this.sparkBasis.makeBasis(this.sparkSide, this.tmpDir, this.sparkNormal),
+      )
       const len = Math.max(
         p.baseWidth,
         p.baseWidth * p.lengthFactor * (0.4 + speed * 0.045) * ratio,
       )
-      this.sparkDummy.scale.set(p.baseWidth * ratio, len, p.baseWidth * ratio)
+      this.sparkDummy.scale.set(
+        p.baseWidth * ratio, axial ? p.baseWidth * ratio : len, p.baseWidth * ratio,
+      )
       this.sparkDummy.updateMatrix()
-      this.sparkInstMesh.setMatrixAt(i, this.sparkDummy.matrix)
+      this.sparkInstMesh.setMatrixAt(sparkCount, this.sparkDummy.matrix)
       const fade = Math.min(1, ratio * 1.35)
       this.sparkColorTmp.setRGB(p.r * fade, p.g * fade, p.b * fade)
-      this.sparkInstMesh.setColorAt(i, this.sparkColorTmp)
+      this.sparkInstMesh.setColorAt(sparkCount++, this.sparkColorTmp)
     }
-    if (sparksDirty) {
-      this.sparkInstMesh.instanceMatrix.needsUpdate = true
-      if (this.sparkInstMesh.instanceColor) this.sparkInstMesh.instanceColor.needsUpdate = true
+    this.sparkInstMesh.count = sparkCount
+    if (sparkCount > 0) {
+      this.uploadParticleRows(this.sparkInstMesh.instanceMatrix, sparkCount)
+      this.uploadParticleRows(this.sparkInstMesh.instanceColor!, sparkCount)
     }
 
     // 5. 更新微缩混凝土碎石池
-    let debrisDirty = false
+    let debrisCount = 0
     for (let i = 0; i < DEBRIS_POOL_SIZE; i++) {
       const d = this.debrisPool[i]!
       if (!d.active) continue
-      debrisDirty = true
       d.life += dt
       if (d.life >= d.maxLife) {
         d.active = false
-        this.debrisDummy.scale.setScalar(0)
-        this.debrisDummy.updateMatrix()
-        this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix)
         continue
       }
       d.vel.y -= 34 * dt
@@ -1905,11 +1933,10 @@ export class BattleEffects {
       this.debrisDummy.rotation.copy(d.rot)
       this.debrisDummy.scale.setScalar(d.scale * shrink)
       this.debrisDummy.updateMatrix()
-      this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix)
+      this.debrisMesh.setMatrixAt(debrisCount++, this.debrisDummy.matrix)
     }
-    if (debrisDirty) {
-      this.debrisMesh.instanceMatrix.needsUpdate = true
-    }
+    this.debrisMesh.count = debrisCount
+    if (debrisCount > 0) this.uploadParticleRows(this.debrisMesh.instanceMatrix, debrisCount)
 
     // 6. 刀锋震波环（零分配对象池）
     for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i++) {
@@ -2004,20 +2031,10 @@ export class BattleEffects {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       this.removeProjectileAt(i)
     }
-    this.sparkDummy.scale.setScalar(0)
-    this.sparkDummy.updateMatrix()
-    for (let i = 0; i < SPARK_POOL_SIZE; i++) {
-      this.sparkPool[i]!.active = false
-      this.sparkInstMesh.setMatrixAt(i, this.sparkDummy.matrix)
-    }
-    this.sparkInstMesh.instanceMatrix.needsUpdate = true
-    this.debrisDummy.scale.setScalar(0)
-    this.debrisDummy.updateMatrix()
-    for (let i = 0; i < DEBRIS_POOL_SIZE; i++) {
-      this.debrisPool[i]!.active = false
-      this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix)
-    }
-    this.debrisMesh.instanceMatrix.needsUpdate = true
+    for (const spark of this.sparkPool) spark.active = false
+    for (const debris of this.debrisPool) debris.active = false
+    this.sparkInstMesh.count = 0
+    this.debrisMesh.count = 0
 
     for (const tr of this.limbTrails.values()) {
       tr.active = false

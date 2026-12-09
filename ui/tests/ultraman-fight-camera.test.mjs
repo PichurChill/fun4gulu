@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createJiti } from 'jiti'
 import { PerspectiveCamera, Vector3 } from 'three'
 
-const { frameGroundFight } = createJiti(import.meta.url)('../src/games/ultraman/fightCamera.ts')
+const { frameGroundFight, fitFightSilhouettes } = createJiti(import.meta.url)('../src/games/ultraman/fightCamera.ts')
 
 test('fight camera keeps both bodies in view and shows enough separation in landscape and portrait', () => {
   for (const aspect of [16 / 9, 852 / 393, 393 / 852]) {
@@ -54,4 +54,29 @@ test('standard beam shot keeps the emitting hand and chest impact in frame at me
       }
     }
   }
+})
+
+test('silhouette fit restores actual wide extremities without swinging the camera axis', () => {
+  const heroX = -3, heroZ = 7.4, bossX = 1.7, bossZ = -6
+  const silhouette = [
+    new Vector3(-11.6, 4, 7), new Vector3(11.9, 7, 8),
+    new Vector3(-1, 18.5, 2), new Vector3(0, 0, 2),
+  ]
+  const pos = new Vector3(), look = new Vector3()
+  const aspect = 0.48
+  const fov = frameGroundFight(pos, look, aspect, heroX, heroZ, bossX, bossZ, 15, 19.2)
+    + Math.max(0, (1.18 - aspect) * 14)
+  const cam = new PerspectiveCamera(fov, aspect, 0.5, 450)
+  const targets = silhouette.map(p => p.clone().add(new Vector3(bossX, 0, bossZ)))
+  function project() {
+    cam.position.copy(pos)
+    cam.lookAt(look)
+    cam.updateMatrixWorld()
+    return targets.map(p => p.clone().project(cam))
+  }
+  assert.ok(project().some(p => Math.abs(p.x) > 1))
+  const direction = look.clone().sub(pos).normalize()
+  fitFightSilhouettes(pos, look, aspect, fov, heroX, heroZ, bossX, bossZ, silhouette)
+  assert.ok(look.clone().sub(pos).normalize().distanceTo(direction) < 1e-10)
+  assert.ok(project().every(p => Math.abs(p.x) <= 0.95 && Math.abs(p.y) <= 0.861), JSON.stringify(project()))
 })
