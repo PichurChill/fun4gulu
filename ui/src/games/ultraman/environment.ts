@@ -124,6 +124,13 @@ interface ScorchDecal {
  * - 翠绿山谷：山脊防卫队雷达前哨与松树岩礁群
  * - 熔岩火山：六棱柱状节理玄武岩巨岩簇 + 发光熔岩溪流
  */
+interface StaticInstanceBatch {
+  bounds: THREE.Box3[]
+  meshes: { instance: THREE.InstancedMesh; matrices: Float32Array }[]
+  active: number[]
+  scratch: number[]
+}
+
 export class ArenaManager {
   private theme: ConcreteSceneTheme = 'city'
   private selected: ConcreteSceneTheme | null = null
@@ -155,6 +162,10 @@ export class ArenaManager {
   private readonly pmrem: THREE.PMREMGenerator
   private readonly fixtures = new THREE.Group()
   private readonly glbTemplateCache = new Map<ArenaAssetKey, THREE.Object3D>()
+  private readonly staticInstanceBatches: StaticInstanceBatch[] = []
+  private readonly staticInstanceFrustum = new THREE.Frustum()
+  private readonly staticInstanceProjection = new THREE.Matrix4()
+  private readonly staticInstanceWorldBounds = new THREE.Box3()
   private readonly stageInstancedMeshes: THREE.InstancedMesh[] = []
   private readonly billboardFXMeshes: THREE.Mesh[] = []
   private readonly cityFlameMats: THREE.ShaderMaterial[] = []
@@ -459,28 +470,76 @@ export class ArenaManager {
       }
     })
 
+    // Use one conservative bound per prop (covering all submeshes), not one
+    // draw call per building. The original batch sphere is still valid after compaction.
+    const batch: StaticInstanceBatch | null = castShadow ? null : {
+      bounds: [],
+      meshes: [],
+      active: placements.map((_, i) => i),
+      scratch: [],
+    }
+    const localBounds = new THREE.Box3().setFromObject(tpl).applyMatrix4(rootInv)
     const worldObj = new THREE.Object3D()
+    const transforms = placements.map((p) => {
+      const sx = p.sx ?? 1
+      worldObj.position.set(p.x, p.y, p.z)
+      worldObj.rotation.set(0, p.rotY, 0)
+      worldObj.scale.set(sx, p.sy ?? sx, p.sz ?? sx)
+      worldObj.updateMatrix()
+      if (batch) batch.bounds.push(localBounds.clone().applyMatrix4(worldObj.matrix))
+      return worldObj.matrix.clone()
+    })
     const finalMat = new THREE.Matrix4()
     for (const { mesh, localMatrix } of subMeshes) {
       const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, placements.length)
       inst.castShadow = castShadow
       inst.receiveShadow = true
       for (let i = 0; i < placements.length; i++) {
-        const p = placements[i]!
-        const sx = p.sx ?? 1
-        const sy = p.sy ?? sx
-        const sz = p.sz ?? sx
-        worldObj.position.set(p.x, p.y, p.z)
-        worldObj.rotation.set(0, p.rotY, 0)
-        worldObj.scale.set(sx, sy, sz)
-        worldObj.updateMatrix()
-        finalMat.multiplyMatrices(worldObj.matrix, localMatrix)
+        finalMat.multiplyMatrices(transforms[i]!, localMatrix)
         inst.setMatrixAt(i, finalMat)
       }
       inst.instanceMatrix.needsUpdate = true
       inst.computeBoundingSphere()
       this.fixtures.add(inst)
       this.stageInstancedMeshes.push(inst)
+      if (batch) {
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        batch.meshes.push({ instance: inst, matrices: Float32Array.from(inst.instanceMatrix.array) })
+      }
+    }
+    if (batch) this.staticInstanceBatches.push(batch)
+  }
+
+  /** Cull off-camera extents once per actual draw, without splitting the GLB material batches. */
+  public cullStaticInstances(camera: THREE.Camera) {
+    if (!this.fixtures.visible || this.staticInstanceBatches.length === 0) return
+    camera.updateMatrixWorld()
+    this.staticInstanceProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    this.staticInstanceFrustum.setFromProjectionMatrix(this.staticInstanceProjection)
+    for (const batch of this.staticInstanceBatches) {
+      const next = batch.scratch
+      next.length = 0
+      for (let i = 0; i < batch.bounds.length; i++) {
+        this.staticInstanceWorldBounds.copy(batch.bounds[i]!).applyMatrix4(this.fixtures.matrixWorld)
+        if (this.staticInstanceFrustum.intersectsBox(this.staticInstanceWorldBounds)) next.push(i)
+      }
+      if (batch.active.length === next.length && batch.active.every((index, i) => index === next[i])) continue
+      for (const { instance, matrices } of batch.meshes) {
+        const target = instance.instanceMatrix.array
+        for (let i = 0; i < next.length; i++) {
+          const sourceStart = next[i]! * 16
+          for (let j = 0; j < 16; j++) target[i * 16 + j] = matrices[sourceStart + j]!
+        }
+        // Don't upload a matrix buffer when the entire batch is off-camera.
+        instance.count = next.length
+        if (next.length) {
+          instance.instanceMatrix.clearUpdateRanges()
+          instance.instanceMatrix.addUpdateRange(0, next.length * 16)
+          instance.instanceMatrix.needsUpdate = true
+        }
+      }
+      batch.scratch = batch.active
+      batch.active = next
     }
   }
 
@@ -1130,6 +1189,7 @@ export class ArenaManager {
       inst.dispose()
     }
     this.stageInstancedMeshes.length = 0
+    this.staticInstanceBatches.length = 0
     this.billboardFXMeshes.length = 0
     for (const tex of this.stageDisposableTextures) tex.dispose()
     this.stageDisposableTextures.length = 0

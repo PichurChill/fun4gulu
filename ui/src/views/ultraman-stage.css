@@ -2864,3 +2864,17 @@
 @media (pointer: coarse) and (orientation: landscape) and (min-height: 370px) and (max-height: 500px) {
   .battle-layout .arcade-deck .deck-btn { min-height: 42px; font-size: 12px; }
 }
+
+/* One stable charge meter from wind-up through release. */
+button.finisher-bar-hud { text-align: start; font-family: inherit; }
+button.finisher-bar-hud:disabled { cursor: default; }
+.finisher-bar-hud .center-hud-body { min-width: 0; }
+.finisher-bar-hud .finisher-headline {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+}
+.finisher-bar-hud .finisher-percent { font-variant-numeric: tabular-nums; }
+.finisher-bar-hud :is(.finisher-progress-track, .finisher-progress-fill, .finisher-sub) { display: block; }
+.finisher-bar-hud[data-state='ready'] .finisher-progress-fill { background: #ffda8a; }
+.finisher-bar-hud[data-state='firing'] .finisher-progress-fill { background: var(--paper-bright); }

@@ -80,6 +80,8 @@ interface BufferedCombatInput {
 
 const DISC_MAX_COOLDOWN = 1.65
 const BEAM_MAX_COOLDOWN = 1.6
+const HERO_BEAM_WINDUP = 0.12
+const FINISHER_CONTACT_DURATION = 1.76
 const INPUT_BUFFER_WINDOW = 0.22
 const SIDE_DODGE_DURATION = 0.52
 const MANUAL_DODGE_STEP_TIME = 0.18
@@ -200,7 +202,8 @@ export class UltramanGameEngine {
   private finisherSpreadProgress = 0
   private finisherBeamFired = false
   private finisherBeamWaitTimer = 0
-  private finisherTickTimer = 0
+  private finisherContactHp: number | null = null
+  private finisherContactAge = 0
   private rainbowSfxCooldown = 0
   private lastDodgeTriggerAt = -Infinity
 
@@ -208,6 +211,9 @@ export class UltramanGameEngine {
   private beamDamageTicksRemaining = 0
   private beamTickTimer = 0
   private beamDamagePerTick = 28
+  private audibleHeroBeam: {
+    supercharged: boolean; duration: number; elapsed: number; playing: boolean
+  } | null = null
   private beamCooldown = 0
   private beamCameraSide: 1 | -1 = 1
   private discCooldown = 0
@@ -333,6 +339,7 @@ export class UltramanGameEngine {
       this.viewportResizePending = true
     })
     this.resizeObserver.observe(container)
+    document.addEventListener('visibilitychange', this.syncHeroBeamAudio)
 
     this.unsubPreload = subscribeAssetPreload((snap) => {
       if (this.disposed) return
@@ -388,6 +395,7 @@ export class UltramanGameEngine {
   }
 
   private renderScene(now: number, forceShadow = false): void {
+    this.arena.cullStaticInstances(this.camera)
     this.lastSceneRender = now
     const { shadowMs, bloom } = this.viewportSettings
     if (shadowMs > 0 && (forceShadow || now - this.lastShadowRender >= shadowMs - 1)) {
@@ -891,7 +899,7 @@ export class UltramanGameEngine {
     this.hero.setSideConfig(1, 0, 11.6)
     this.audio.unlock()
     this.resetTracking()
-    this.effects.clearAllDynamic()
+    this.clearBattleEffects()
 
     this.phase = 'loading'
     this.loadingProgress = this.assetsReady ? 65 : 10
@@ -1047,7 +1055,7 @@ export class UltramanGameEngine {
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.grappleTriggeredThisWave = false
-    this.effects.clearAllDynamic()
+    this.clearBattleEffects()
 
     this.battleStage = 'melee'
     this.stageTimer = 0
@@ -1109,7 +1117,7 @@ export class UltramanGameEngine {
     this.audio.setDangerAlarm(false)
     this.audio.setChargeHum(0)
     this.audio.setAmbience(this.arena.getTheme(), false)
-    this.effects.clearAllDynamic()
+    this.clearBattleEffects()
     this.hero.resetPose()
     this.hero.setLookTarget(null)
     this.hero.setLeanRange(5.5)
@@ -1122,6 +1130,7 @@ export class UltramanGameEngine {
 
   public setPaused(paused: boolean) {
     this.paused = paused
+    this.syncHeroBeamAudio()
     this.audio.setDangerAlarm(
       !paused && this.heroHp > 0 && this.heroHp <= this.heroMaxHp * 0.3 && this.phase === 'fighting',
     )
@@ -1130,6 +1139,7 @@ export class UltramanGameEngine {
 
   public setMuted(muted: boolean) {
     this.audio.muted = muted
+    this.syncHeroBeamAudio()
     if (muted) {
       this.audio.setDangerAlarm(false)
       this.audio.setChargeHum(0)
@@ -1853,17 +1863,17 @@ export class UltramanGameEngine {
     this.beamCameraSide = this.hero.currentX > 0 ? -1 : 1
     this.hero.triggerAction('beam', dur)
     this.recordPlayerMove('beam')
-    this.effects.startHeroBeam(isSuper, dur)
-    this.effects.flashDynamicLight(
-      this.hero.root.position.clone().add(new THREE.Vector3(0, 9.5, -2)),
-      isSuper ? this.heroProfile.beamSuperColor : this.heroProfile.beamColor,
-      36,
-      0.45,
-    )
-    this.audio.playBeam(isSuper)
-    this.beamDamageTicksRemaining = isSuper ? 5 : 4
-    this.beamDamagePerTick = Math.round((isSuper ? 38 : 26) * this.totalDamageMul)
-    this.beamTickTimer = 0.18
+    this.audio.playHeroBeamPrime(isSuper)
+    this.effects.startHeroBeam(isSuper, dur, {
+      windup: HERO_BEAM_WINDUP,
+      onLaunch: () => this.startHeroBeamAudio(isSuper, dur - HERO_BEAM_WINDUP),
+      onContact: () => {
+        this.beamDamageTicksRemaining = isSuper ? 5 : 4
+        this.beamDamagePerTick = Math.round((isSuper ? 38 : 26) * this.totalDamageMul)
+        this.audio.playHeroBeamContact(isSuper)
+        this.tickHeroBeamDamage()
+      },
+    })
     this.showBanner(
       isSuper
         ? `bannerSuperBeam${this.heroProfile.bannerKey}`
@@ -1871,6 +1881,46 @@ export class UltramanGameEngine {
       dur,
     )
     this.emitHud()
+  }
+
+  private startHeroBeamAudio(supercharged: boolean, duration: number) {
+    this.audibleHeroBeam = { supercharged, duration, elapsed: 0, playing: false }
+    this.syncHeroBeamAudio()
+  }
+
+  private readonly syncHeroBeamAudio = () => {
+    const beam = this.audibleHeroBeam
+    if (!beam) return
+    if (!this.effects.isHeroBeamActive()) {
+      this.audio.stopHeroBeam()
+      this.audibleHeroBeam = null
+      return
+    }
+    if (this.paused || this.audio.muted || document.hidden) {
+      if (beam.playing) this.audio.stopHeroBeam()
+      beam.playing = false
+    } else if (!beam.playing && beam.duration - beam.elapsed > 0.025) {
+      beam.playing = true
+      this.audio.startHeroBeam(beam.supercharged, beam.duration - beam.elapsed, beam.elapsed)
+    }
+  }
+
+  private stopHeroBeamCast() {
+    this.effects.stopHeroBeam()
+    this.audio.stopHeroBeam()
+    this.audibleHeroBeam = null
+    this.beamDamageTicksRemaining = 0
+  }
+
+  private clearBattleEffects() {
+    this.stopHeroBeamCast()
+    this.effects.clearAllDynamic()
+  }
+
+  private tickHeroBeamDamage() {
+    this.beamTickTimer = 0.24
+    this.beamDamageTicksRemaining -= 1
+    this.applyDamageToMonster(this.beamDamagePerTick, '#38e8ff', true, 'beam')
   }
 
   // ---- 条件自然触发特摄名场面（角力过肩摔 / 主动必杀终结 / 双光线对波） ----
@@ -1882,7 +1932,7 @@ export class UltramanGameEngine {
     this.grappleProgress = 0.46
     this.grappleTimeLeft = 6.2
     this.pendingMeleeStrike = null
-    this.effects.clearAllDynamic()
+    this.clearBattleEffects()
 
     const heroGrappleZ = 7.0
     const kaijuGrappleZ = heroGrappleZ - (this.kaiju.frontExtentZ + 4.4)
@@ -1979,7 +2029,7 @@ export class UltramanGameEngine {
     this.pendingMeleeStrike = null
     this.pendingSwing = null
     this.bufferedInput = null
-    this.effects.clearAllDynamic()
+    this.clearBattleEffects()
     this.hero.currentX = 0
     this.hero.setLeanRange(0)
     this.hero.setLean(0)
@@ -2003,7 +2053,8 @@ export class UltramanGameEngine {
     this.stageTimer = 0
     this.finisherBeamFired = false
     this.finisherBeamWaitTimer = 0
-    this.finisherTickTimer = 0
+    this.finisherContactHp = null
+    this.finisherContactAge = 0
     this.beamCameraSide = 1
     this.effects.updateRainbowGather(false, new THREE.Vector3(), 0, this.elapsedTime)
     const burstPos = this.hero.root.position.clone().add(new THREE.Vector3(0, 9.6, 0))
@@ -2024,9 +2075,19 @@ export class UltramanGameEngine {
     this.stageTimer = 0
     this.energy = 0
     if (!photonEdge) this.hero.triggerAction('beam', 2.4)
-    this.kaiju.encounter.enter('finisher-hit')
-    this.effects.startHeroBeam(!photonEdge, 2.3)
-    this.audio.playBeam(true)
+    const duration = 2.3
+    const windup = photonEdge ? 0 : HERO_BEAM_WINDUP
+    if (!photonEdge) this.audio.playHeroBeamPrime(true)
+    this.effects.startHeroBeam(!photonEdge, duration, {
+      windup,
+      onLaunch: () => this.startHeroBeamAudio(true, duration - windup),
+      onContact: () => {
+        this.kaiju.encounter.enter('finisher-hit')
+        this.finisherContactHp = this.monsterHp
+        this.finisherContactAge = 0
+        this.audio.playHeroBeamContact(true)
+      },
+    })
     this.showBanner(photonEdge ? 'bannerBeamGaia' : `bannerSuperBeam${this.heroProfile.bannerKey}`, 2.2)
     this.emitHud()
   }
@@ -2039,12 +2100,16 @@ export class UltramanGameEngine {
 
     this.kaiju.encounter.enter('attack')
     this.hero.triggerAction('beam', 1.8)
-    this.effects.startHeroBeam(isSuper, 1.8)
+    this.audio.playHeroBeamPrime(isSuper)
+    this.effects.startHeroBeam(isSuper, 1.8, {
+      windup: HERO_BEAM_WINDUP,
+      onLaunch: () => {
+        this.startHeroBeamAudio(isSuper, 1.8 - HERO_BEAM_WINDUP)
+        this.audio.playBeamClash()
+      },
+    })
     this.effects.startKaijuBeam(kaijuColor, 1.8)
     this.effects.setBeamClash(true, this.beamClashProgress)
-
-    this.audio.playBeam(isSuper)
-    this.audio.playBeamClash()
     this.showBanner('bannerBeamClash', 1.65)
     this.emitHud()
   }
@@ -2060,7 +2125,7 @@ export class UltramanGameEngine {
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.effects.setBeamClash(false, 0.5)
-    this.effects.stopHeroBeam()
+    this.stopHeroBeamCast()
     this.effects.stopKaijuBeam()
 
     if (won) {
@@ -2156,7 +2221,7 @@ export class UltramanGameEngine {
       // A sustained beam is one attack, not four separate fireballs for the shield.
       if (impact === 'beam') {
         this.beamDamageTicksRemaining = 0
-        this.effects.stopHeroBeam()
+        this.stopHeroBeamCast()
       }
       const emitPos = this.kaiju.getAttackEmitOrigin()
       this.effects.spawnBurst(emitPos, 0x38bdf8, 22, 24, 1.2)
@@ -2308,7 +2373,7 @@ export class UltramanGameEngine {
     this.beamClashActive = false
     this.pendingMeleeStrike = null
     this.effects.setBeamClash(false, 0.5)
-    this.effects.stopHeroBeam()
+    this.stopHeroBeamCast()
     this.kaiju.encounter.directorLocked = false
     this.kaiju.encounter.enter('dying')
     this.audio.playExplosion()
@@ -2404,6 +2469,7 @@ export class UltramanGameEngine {
       const shieldPos = new THREE.Vector3(this.hero.currentX, 9.2, this.hero.baseZ - 2.6)
 
       if (isJustGuard) {
+        if (this.effects.isHeroBeamActive()) this.stopHeroBeamCast()
         this.audio.playParry()
         this.hero.triggerAction('guard-parry', 0.44)
         this.guardStamina = 100
@@ -2437,6 +2503,7 @@ export class UltramanGameEngine {
         this.effects.spawnBurst(shieldPos, 0x7dd3fc, 14, 22, 1.05)
         this.effects.spawnImpactRing(shieldPos, 0x38bdf8, 5.2)
         if (this.guardStamina <= 0) {
+          if (this.effects.isHeroBeamActive()) this.stopHeroBeamCast()
           this.guardBrokenCooldown = 1.6
           this.manualGuard = false
           this.hero.triggerAction('hit-heavy', 0.55)
@@ -2461,7 +2528,8 @@ export class UltramanGameEngine {
       return
     }
 
-    // 4. 英雄实打实受击（方向/重击分化 + 皮套闪红 + 试招靶场不致死）
+    // 4. A real hit breaks the firing pose and its attached ray/sound.
+    if (this.effects.isHeroBeamActive()) this.stopHeroBeamCast()
     this.punchChain.reset()
     this.combo = 0
     const actualDmg = this.gameMode === 'practice' ? 0 : damage
@@ -2816,6 +2884,7 @@ export class UltramanGameEngine {
     const spec = MONSTER_WAVES[this.waveIndex] ?? MONSTER_WAVES[0]!
     const fight = this.kaiju.encounter
 
+    if (this.audibleHeroBeam) this.audibleHeroBeam.elapsed += dt
     this.effects.update(
       dt,
       this.elapsedTime,
@@ -2826,6 +2895,7 @@ export class UltramanGameEngine {
       this.camera.quaternion,
       this.camera.position,
     )
+    this.syncHeroBeamAudio()
     this.effects.updateShield(
       guarding,
       this.hero.currentX,
@@ -3031,23 +3101,13 @@ export class UltramanGameEngine {
         ) {
           this.fireFinisherSuperBeam()
         }
-      } else {
-        this.finisherTickTimer -= rawDt
-        if (this.finisherTickTimer <= 0) {
-          this.finisherTickTimer = 0.28
-          const hitPos = this.kaiju.getTargetCenter()
-          this.spawnFloatingAtWorld(
-            hitPos,
-            `-${Math.round(105 * this.totalDamageMul)}!`,
-            '#38e8ff',
-            1.4,
-            'crit',
-          )
-        }
-        if (this.stageTimer >= 2.15) {
-          this.monsterHp = 0
-          this.onMonsterDefeated(true)
-        }
+      } else if (this.finisherContactHp !== null) {
+        // The health strip tells the same story as the light: it doesn't
+        // lose health until contact, then actually drains without fake damage text.
+        this.finisherContactAge += dt
+        const p = Math.min(1, this.finisherContactAge / FINISHER_CONTACT_DURATION)
+        this.monsterHp = Math.ceil(this.finisherContactHp * (1 - p))
+        if (p === 1) this.onMonsterDefeated(true)
       }
       return
     }
@@ -3075,11 +3135,7 @@ export class UltramanGameEngine {
 
     if (this.beamDamageTicksRemaining > 0) {
       this.beamTickTimer -= dt
-      if (this.beamTickTimer <= 0) {
-        this.beamTickTimer = 0.24
-        this.beamDamageTicksRemaining -= 1
-        this.applyDamageToMonster(this.beamDamagePerTick, '#38e8ff', true, 'beam')
-      }
+      if (this.beamTickTimer <= 0) this.tickHeroBeamDamage()
     }
 
     if (this.phase === 'fighting') this.advanceEncounter(dt, true)
@@ -3603,6 +3659,7 @@ export class UltramanGameEngine {
     this.unsubPreload = null
     cancelAnimationFrame(this.rafId)
     this.resizeObserver.disconnect()
+    document.removeEventListener('visibilitychange', this.syncHeroBeamAudio)
     this.audio.dispose()
     this.effects.dispose()
     this.kaiju.clearCurrentModel()

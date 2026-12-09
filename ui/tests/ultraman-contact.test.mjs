@@ -153,5 +153,5 @@ test('a continuous ray reflected by Zetton queues a single retaliatory fireball'
   assert.equal(e.beamDamageTicksRemaining, 0)
   assert.equal(e.monsterHp, 1000)
   assert.equal(calls.filter(c => c[0] === 'spawnKaijuFireball').length, 1)
-  assert.equal(calls.filter(c => c[0] === 'stopHeroBeam').length, 1)
+  assert.equal(calls.filter(c => c[0] === 'stopHeroBeam').length, 2) // visual and audible streams both stop
 })

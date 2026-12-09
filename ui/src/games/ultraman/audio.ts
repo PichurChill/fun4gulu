@@ -1,3 +1,4 @@
+import { beamImpact, beamPrime, beamSignature, beamStream, type RayVoice } from './heroBeamVoice'
 import type { ConcreteSceneTheme, HeroId, MonsterAttackKind, MonsterSpec } from './types'
 
 export type TransformSfxKind = 'rise' | 'open' | 'type'
@@ -106,6 +107,12 @@ export class UltraAudio {
   private lastVoiceAt = -Infinity
   private lastResonanceAt = -Infinity
   private alarmSource: AudioBufferSourceNode | null = null
+  private rayVoice: RayVoice | null = null
+  private raySample: RayVoice | null = null
+  private rayPass = 0
+  private rayPrime: RayVoice | null = null
+  private rayImpact: RayVoice | null = null
+  private lastRayImpact = -Infinity
   private alarmGain: GainNode | null = null
   private alarmDesired = false
 
@@ -160,9 +167,7 @@ export class UltraAudio {
   /** 通知背景音轨在大招/变身/爆炸期间短时压低音量，突出主音效冲击力 */
   private duckBgm(durationSec: number, gain = 0.32) {
     if (typeof window === 'undefined') return
-    window.dispatchEvent(
-      new CustomEvent('ultra-bgm-duck', { detail: { durationSec, gain } }),
-    )
+    window.dispatchEvent(new CustomEvent('ultra-bgm-duck', { detail: { durationSec, gain } }))
   }
 
   public preload(): Promise<void> {
@@ -514,7 +519,8 @@ export class UltraAudio {
     }
     if (this.ambTheme !== theme && this.ambFilter) {
       this.ambTheme = theme
-      const freq = theme === 'volcano' ? 165 : theme === 'seaside' ? 380 : theme === 'city' ? 240 : 300
+      const freq =
+        theme === 'volcano' ? 165 : theme === 'seaside' ? 380 : theme === 'city' ? 240 : 300
       this.ambFilter.frequency.setTargetAtTime(freq, ctx.currentTime, 0.3)
     }
     if (this.ambGain) {
@@ -604,6 +610,76 @@ export class UltraAudio {
     this.playHeroVoice('light', 0.02, 260)
   }
 
+  public playHeroBeamPrime(isSuper: boolean) {
+    if (this.muted || this.disposed) return
+    const ctx = this.ensureContext()
+    if (!ctx || !this.compressor) return
+    this.stopHeroBeam()
+    this.rayPrime = beamPrime(ctx, this.compressor, isSuper)
+  }
+
+  public startHeroBeam(isSuper: boolean, durationSeconds: number, resumeAtSeconds = 0) {
+    if (this.muted || this.disposed || !(durationSeconds > 0)) return
+    const ctx = this.ensureContext()
+    if (!ctx || !this.compressor) return
+    this.rayVoice?.release()
+    this.raySample?.release()
+    const pass = ++this.rayPass
+    const key = isSuper ? 'beam-super' : 'beam-normal'
+    const at = ctx.currentTime
+    const playRecording = (buffer: AudioBuffer | null) => {
+      if (!buffer || pass !== this.rayPass || this.muted || this.disposed || !this.compressor)
+        return
+      const elapsed = ctx.currentTime - at
+      this.raySample = beamSignature(
+        ctx,
+        this.compressor,
+        buffer,
+        resumeAtSeconds + elapsed,
+        durationSeconds - elapsed,
+        isSuper,
+      )
+    }
+    const cached = this.buffers.get(key)
+    if (cached) playRecording(cached)
+    else void this.loadSample(key).then(playRecording)
+    this.lastRayImpact = -Infinity
+    this.duckBgm(durationSeconds + 0.08, isSuper ? 0.27 : 0.38)
+    this.rayVoice = beamStream(
+      ctx,
+      this.compressor,
+      isSuper,
+      this.heroId === 'tiga',
+      durationSeconds,
+      resumeAtSeconds > 0,
+    )
+  }
+
+  public playHeroBeamContact(isSuper: boolean) {
+    const ctx = this.ctx
+    if (
+      this.muted ||
+      this.disposed ||
+      !ctx ||
+      !this.compressor ||
+      ctx.currentTime - this.lastRayImpact < 0.14
+    )
+      return
+    this.lastRayImpact = ctx.currentTime
+    this.rayImpact?.release()
+    this.rayImpact = beamImpact(ctx, this.compressor, isSuper)
+  }
+
+  public stopHeroBeam() {
+    this.rayPass++
+    this.raySample?.release()
+    this.raySample = null
+    this.rayPrime?.release()
+    this.rayVoice?.release()
+    this.rayImpact?.release()
+    this.rayPrime = this.rayVoice = this.rayImpact = null
+  }
+
   public playBeam(isSuper = false) {
     this.duckBgm(isSuper ? 2.6 : 1.6, isSuper ? 0.24 : 0.36)
     if (isSuper) {
@@ -624,7 +700,12 @@ export class UltraAudio {
   }
 
   public playHeroHurt(attack?: MonsterAttackKind) {
-    if (attack === 'charge' || attack === 'melee' || attack === 'melee-high' || attack === 'melee-low') {
+    if (
+      attack === 'charge' ||
+      attack === 'melee' ||
+      attack === 'melee-high' ||
+      attack === 'melee-low'
+    ) {
       this.playSample(attack === 'charge' ? 'heavy-impact' : 'punch-2', {
         volume: 0.78,
         rate: attack === 'melee-low' ? 0.84 : 0.96,
@@ -738,6 +819,7 @@ export class UltraAudio {
   }
 
   public dispose() {
+    this.stopHeroBeam()
     this.disposed = true
     this.alarmDesired = false
     this.stopAlarmLoop()

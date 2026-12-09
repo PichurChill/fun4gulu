@@ -290,6 +290,21 @@ const hasCenterActionHud = computed(
   () => hud.beamClashActive || hud.grappleActive || hud.finisherPhase !== 'none',
 )
 
+const finisherCue = computed(() => {
+  if (hud.finisherPhase === 'none') return null
+  if (hud.finisherPhase === 'spread') return {
+    state: 'charging',
+    percent: Math.round(hud.finisherProgress * 100),
+    prompt: selectedMode.value === 'keyboard' ? 'chargeKey' : 'chargeCam',
+  }
+  if (hud.finisherProgress >= 1) return { state: 'firing', percent: 100, prompt: null }
+  return {
+    state: 'ready',
+    percent: 100,
+    prompt: hud.heroId === 'gaia' ? null : selectedMode.value === 'keyboard' ? 'fireKey' : 'fireCam',
+  }
+})
+
 const stageChipText = computed(() => {
   if (hud.gameMode === 'mocap-test') {
     return t('message.ultramanView.mocapTestBadge')
@@ -899,7 +914,8 @@ function handleSkipTransform() {
 // ---- 键盘控制 ----
 function syncHeld(cancelStep = false) {
   const lean = held.lean, guard = held.has('guard'), crouch = held.has('crouch')
-  const spread = held.has('beam') && hud.finisherPhase === 'spread'
+  const spread = held.has('beam') && (hud.finisherPhase === 'spread' ||
+    (hud.finisherPhase === 'beam' && heldView.spread))
   if (lean !== heldView.lean || cancelStep) engine?.setManualLean(lean, cancelStep)
   if (guard !== heldView.guard) engine?.setManualGuard(guard)
   if (crouch !== heldView.crouch) engine?.setManualCrouch(crouch)
@@ -990,6 +1006,7 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
   if (hud.phase !== 'fighting') return
+  if (showBattleMenu.value && e.target instanceof Element && e.target.closest('#battle-settings')) return
   if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.code)) {
     e.preventDefault()
   }
@@ -1040,6 +1057,9 @@ function onTouchKick() {
 }
 function onTouchDisc() {
   engine?.triggerManualDisc('right')
+}
+function onFinisherAccessibleClick(e: MouseEvent) {
+  if (e.detail === 0) engine?.triggerManualBeam()
 }
 function onTouchCenterHudDown(e: PointerEvent) {
   if (hud.grappleActive || hud.beamClashActive) {
@@ -1299,7 +1319,7 @@ onUnmounted(() => {
             {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
           <UltraSoundtrack v-model:track="soundtrack" inline :playing="false" :muted="muted" />
-          <button type="button" class="tac-btn" @click="toggleMute">
+          <button type="button" class="tac-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
           </button>
         </div>
@@ -1910,7 +1930,7 @@ onUnmounted(() => {
               </button>
               <div class="menu-item-row">
                 <UltraSoundtrack v-model:track="soundtrack" inline :playing="isPlaying" :muted="muted" />
-                <button type="button" class="tac-btn compact-btn" @click="toggleMute">
+                <button type="button" class="tac-btn compact-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
                   {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
                 </button>
               </div>
@@ -2041,10 +2061,14 @@ onUnmounted(() => {
         </div>
 
         <!-- 幕 4：二段终结必杀光线红金特写条（手机端可直接按住蓄力 / 点击发射） -->
-        <div
-          v-else-if="hud.finisherPhase !== 'none' && actionCoachMeta"
+        <button
+          v-else-if="finisherCue"
+          type="button"
           class="finisher-bar-hud interactive-hud"
+          :data-state="finisherCue.state"
+          :disabled="finisherCue.state === 'firing'"
           @pointerdown.prevent="onTouchCenterHudDown"
+          @click="onFinisherAccessibleClick"
         >
           <svg class="coach-icon inline-icon" viewBox="0 0 80 80" aria-hidden="true">
             <circle cx="40" cy="18" r="7" />
@@ -2064,27 +2088,25 @@ onUnmounted(() => {
               <line class="accent-limb" x1="48" y1="16" x2="48" y2="46" stroke-width="6" stroke-linecap="round" />
             </template>
           </svg>
-          <div class="center-hud-body">
-            <div class="finisher-headline">
-              {{ actionCoachMeta.title }}
-            </div>
-            <div class="finisher-progress-track">
-              <div
-                class="finisher-progress-fill"
-                :style="{ width: Math.round(hud.finisherProgress * 100) + '%' }"
-              />
-            </div>
-            <div class="finisher-sub">
-              {{ actionCoachMeta.desc }}
-            </div>
-          </div>
-        </div>
+          <span class="center-hud-body">
+            <span class="finisher-headline">
+              {{ t(`message.ultramanView.finisherCue.${finisherCue.state}`) }}
+              <span v-if="finisherCue.state === 'charging'" class="finisher-percent">{{ finisherCue.percent }}%</span>
+            </span>
+            <span class="finisher-progress-track" aria-hidden="true">
+              <span class="finisher-progress-fill" :style="{ width: finisherCue.percent + '%' }" />
+            </span>
+            <span v-if="finisherCue.prompt" class="finisher-sub">
+              {{ t(`message.ultramanView.finisherCue.${finisherCue.prompt}`) }}
+            </span>
+          </span>
+        </button>
         <!-- 主动终结光线就绪光带（怪兽残血或眩晕时浮现，展臂或一键释放终结绝杀） -->
         <button
           v-else-if="hud.finisherReady"
           type="button"
           class="finisher-ready-cta"
-          @pointerdown.prevent="handleTriggerFinisher"
+          @click="handleTriggerFinisher"
         >
           <svg class="ui-svg bolt-svg" viewBox="0 0 24 24" fill="currentColor">
             <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" />

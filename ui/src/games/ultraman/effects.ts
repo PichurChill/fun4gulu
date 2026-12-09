@@ -3,6 +3,14 @@ import { OpticalRay, RAY_TRAVEL } from './opticalRay'
 import type { HeroController } from './hero'
 import type { HeroProfile } from './heroes'
 
+export interface HeroBeamCues {
+  /** Seconds from the authored action start to emission. */
+  windup?: number
+  onLaunch?: () => void
+  /** Runs on first visual contact; a beam clash has its own resolution. */
+  onContact?: () => void
+}
+
 interface PooledSpark {
   active: boolean
   x: number
@@ -391,9 +399,15 @@ export class BattleEffects {
   private heroBeamActive = false
   private heroBeamSuper = false
   private zeperionBeam = false
+  private solgentRay = false
   private heroBeamColorHex = 0x38d9ff
   private heroBeamTime = 0
   private heroBeamDuration = 1.4
+  private heroBeamWindup = 0
+  private heroBeamTravel = RAY_TRAVEL
+  private heroBeamLaunched = false
+  private heroBeamLanded = false
+  private heroBeamCues: HeroBeamCues | undefined
 
   // 怪兽暗黑破坏光线 & 蓄力能量球
   private readonly kaijuBeamGroup = new THREE.Group()
@@ -1032,6 +1046,7 @@ export class BattleEffects {
 
   public setHeroTheme(profile: HeroProfile, zeperionBeam = false) {
     this.zeperionBeam = zeperionBeam
+    this.solgentRay = profile.id === 'dyna' && profile.beamColor === 0x60a5fa
     this.themeBeamColor = profile.beamColor
     this.themeBeamSuperColor = profile.beamSuperColor
     this.themeDiscColor = profile.discColor
@@ -1265,20 +1280,29 @@ export class BattleEffects {
     this.rainbowHalo.material.rotation = elapsed * 4.6
   }
 
-  public startHeroBeam(isSuper: boolean, durationOverride?: number) {
+  public startHeroBeam(isSuper: boolean, durationOverride?: number, cues?: HeroBeamCues) {
     this.heroBeamActive = true
     this.heroBeamSuper = isSuper
     this.heroBeamTime = 0
     this.heroBeamDuration = durationOverride ?? (isSuper ? 2.1 : 1.35)
+    this.heroBeamWindup = cues ? (cues.windup ?? 0.12) : 0
+    this.heroBeamCues = cues
+    this.heroBeamLaunched = false
+    this.heroBeamLanded = false
+    this.opticalRay.mesh.visible = false
+    this.heroImpactSprite.visible = false
+    this.heroMuzzleSprite.visible = false
     this.heroBeamGroup.visible = true
-    const colorHex = this.zeperionBeam ? 0xe8ddff : isSuper ? this.themeBeamSuperColor : this.themeBeamColor
+    const colorHex = this.zeperionBeam ? 0xdce7f2 : this.solgentRay ? 0x007dff
+      : isSuper ? this.themeBeamSuperColor : this.themeBeamColor
     this.heroBeamColorHex = colorHex
-    this.opticalRay.tint(colorHex, this.zeperionBeam)
+    this.opticalRay.tint(colorHex, this.zeperionBeam, this.solgentRay)
     this.heroMuzzleSprite.material.color.setHex(colorHex)
     this.heroImpactSprite.material.color.setHex(0xffe6b2)
   }
 
   public stopHeroBeam() {
+    this.heroBeamCues = undefined
     this.heroBeamActive = false
     this.heroBeamGroup.visible = false
   }
@@ -1727,29 +1751,48 @@ export class BattleEffects {
     const heroOrigin = this.tmpHeroOrigin.copy(heroBeamSegment[0]).lerp(heroBeamSegment[1], 0.58)
     const clashPoint = this.tmpClashPt.copy(heroOrigin).lerp(kaijuEmit, this.clashProgress)
 
-    // 1. 英雄等离子必杀光线
+    // 1. 发射、传输和接触共享同一游戏时钟（暂停期间 update 不推进）。
+    const cues = this.heroBeamCues
+    let launchCue = false
+    let contactCue = false
+    let clashJoined = !cues
     if (this.heroBeamActive) {
       const prevBeamTime = this.heroBeamTime
       this.heroBeamTime += dt
       const progress = this.heroBeamTime / this.heroBeamDuration
+      const age = this.heroBeamTime - this.heroBeamWindup
+      const target = this.clashActive ? clashPoint : kaijuTarget
       if (progress >= 1 && !this.clashActive) {
-        this.heroBeamActive = false
-        this.heroBeamGroup.visible = false
+        this.stopHeroBeam()
+      } else if (age < 0) {
+        const ready = THREE.MathUtils.smoothstep(this.heroBeamTime, 0, this.heroBeamWindup)
+        this.heroMuzzleSprite.visible = true
+        this.heroMuzzleSprite.position.copy(heroOrigin)
+        this.heroMuzzleSprite.material.opacity = ready * 0.29
+        this.heroMuzzleSprite.scale.setScalar(0.75 + ready * 0.67)
       } else {
-        const reveal = this.clashActive ? 1 : Math.min(1, this.heroBeamTime / RAY_TRAVEL)
+        if (!this.heroBeamLaunched) {
+          this.heroBeamLaunched = true
+          launchCue = true
+          this.heroBeamTravel = cues
+            ? THREE.MathUtils.clamp(heroOrigin.distanceTo(target) / 140, 0.055, RAY_TRAVEL)
+            : RAY_TRAVEL
+          if (cues) this.flashDynamicLight(heroOrigin, this.heroBeamColorHex, 14, 0.14)
+        }
+        const reveal = (this.clashActive && !cues) ? 1 : Math.min(1, age / this.heroBeamTravel)
+        clashJoined ||= reveal === 1
         const fade = this.clashActive ? 1 : THREE.MathUtils.smoothstep(
           this.heroBeamDuration - this.heroBeamTime, 0, 0.20,
         )
-        // In PvE getTargetCenter is already on the monster's front surface.
         // Keep the sheet, sprite, spill and sparks at a single contact point.
-        const target = this.clashActive ? clashPoint : kaijuTarget
         const end = this.tmpBeamEnd.copy(heroOrigin).lerp(target, reveal)
-        this.opticalRay.set(heroOrigin, end, heroBeamSegment, this.tmpCam, this.heroBeamTime,
+        this.opticalRay.set(heroOrigin, end, heroBeamSegment, this.tmpCam, age,
           fade, this.heroBeamSuper, this.clashActive)
 
         const landed = !this.clashActive && reveal === 1
-        const ignition = Math.exp(-this.heroBeamTime * 15)
+        const ignition = Math.exp(-age * 15)
         const strength = this.heroBeamSuper ? 1.22 : 1
+        this.heroMuzzleSprite.visible = true
         this.heroMuzzleSprite.position.copy(heroOrigin)
         this.heroMuzzleSprite.material.rotation = 0.22
         this.heroMuzzleSprite.material.opacity = (0.40 + ignition * 0.27) * fade
@@ -1760,7 +1803,9 @@ export class BattleEffects {
           this.heroImpactSprite.position.copy(end)
           this.heroImpactSprite.material.opacity = 0.65 * fade
           this.heroImpactSprite.scale.setScalar(2.8 * strength)
-          if (prevBeamTime < RAY_TRAVEL) {
+          if (!this.heroBeamLanded) {
+            this.heroBeamLanded = true
+            contactCue = true
             this.spawnBurst(end, 0xffba64, this.heroBeamSuper ? 13 : 8, 13, 0.62)
             this.flashDynamicLight(end, this.heroBeamColorHex, 19 * strength, 0.12)
           } else if (Math.floor(this.heroBeamTime * 7) > Math.floor(prevBeamTime * 7)) {
@@ -1802,13 +1847,14 @@ export class BattleEffects {
       this.kaijuBeamGroup.visible = false
     }
 
-    if (this.clashActive && this.clashShowCore) {
+    this.clashGroup.visible = this.clashActive && this.clashShowCore && clashJoined
+    if (this.clashGroup.visible) {
       this.clashGroup.position.copy(clashPoint)
-      const jitter = 0.72 + Math.sin(elapsed * 48) * 0.14
+      const jitter = 0.72 + Math.sin(elapsed * 9) * 0.045
       this.clashCore.scale.setScalar(jitter)
       this.clashFlare.material.rotation = elapsed * 14
       this.clashFlare.scale.setScalar(jitter * 3.1)
-      if (Math.random() < 0.6) {
+      if (dt > 0 && Math.floor(elapsed * 16) > Math.floor((elapsed - dt) * 16)) {
         this.spawnBurst(
           clashPoint,
           Math.random() > 0.5 ? this.heroBeamColorHex : 0xf59e0b,
@@ -2002,6 +2048,9 @@ export class BattleEffects {
       f.mesh.material.rotation += dt * f.spinSpeed
       f.mesh.material.opacity = Math.pow(Math.max(1 - t, 0.0001), 1.5)
     }
+    if (launchCue) cues?.onLaunch?.()
+    // A launch handler can cancel/replace the cast. Do not dispatch stale contact.
+    if (contactCue && this.heroBeamCues === cues) cues?.onContact?.()
   }
 
   public removeProjectileAt(index: number) {
@@ -2060,8 +2109,7 @@ export class BattleEffects {
     }
     this.impactLightLife = 0
     this.impactLight.intensity = 0
-    this.heroBeamActive = false
-    this.heroBeamGroup.visible = false
+    this.stopHeroBeam()
     this.kaijuBeamTime = 0
     this.kaijuBeamGroup.visible = false
     this.kaijuChargeSprite.visible = false

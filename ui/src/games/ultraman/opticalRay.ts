@@ -18,10 +18,10 @@ export class OpticalRay {
   constructor() {
     const material = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
-      blending: THREE.AdditiveBlending, toneMapped: false,
+      blending: THREE.NormalBlending, toneMapped: false,
       uniforms: {
         uTint: { value: new THREE.Color(0x9ce6ff) }, uAge: { value: 0 },
-        uReach: { value: 0 }, uGain: { value: 0 }, uArmSheet: { value: 0 },
+        uReach: { value: 0 }, uGain: { value: 0 }, uArmSheet: { value: 0 }, uSolgent: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUV;
@@ -32,31 +32,71 @@ export class OpticalRay {
       fragmentShader: `
         varying vec2 vUV;
         uniform vec3 uTint;
-        uniform float uAge, uReach, uGain, uArmSheet;
+        uniform float uAge, uReach, uGain, uArmSheet, uSolgent;
+        float hash(float x) { return fract(sin(x * 127.1 + 15.7) * 43758.5453); }
         void main() {
           float dist = vUV.x * uReach;
-          // The pattern runs along the ray. Never pulse the brightness of the entire screen.
-          float p = dist * 0.85 - uAge * 12.0;
-          float edge = 0.019 * sin(p) + 0.015 * sin(p * 1.73 + 0.65);
-          float width = mix(0.88, 1.0, smoothstep(0.0, 0.85, dist));
-          float y = ((vUV.y * 2.0 - 1.0) + edge) / width;
+          float drive = dist - uAge * 22.0;
+          float width = mix(0.79, 1.0, smoothstep(0.0, 3.1, dist));
+          float y = (vUV.y * 2.0 - 1.0) / width;
+          float aa = max(fwidth(y), 0.007);
           float a = abs(y);
-          float sheet = 1.0 - smoothstep(0.18, 0.63, a);
-          float phase = y * mix(31.0, 43.0, uArmSheet) + 0.73 * sin(p * 0.67 + y * 5.0)
-                        + 0.29 * sin(1.28 * p - y * 6.0);
-          // Fade sub-pixel striping rather than shimmering at narrow/mobile resolutions.
-          float lines = mix(0.5, 0.5 + 0.5 * cos(phase), 1.0 - smoothstep(1.0, 3.14, fwidth(phase)));
-          float strands = smoothstep(0.30, 0.90, lines);
-          float core = sheet * (0.38 + 0.62 * strands);
-          float spill = (1.0 - smoothstep(0.19, 0.93, a)) * 0.19;
-          vec3 tint = mix(uTint, vec3(0.90, 0.95, 1.0), 0.25);
-          vec3 col = mix(tint, vec3(1.0, 0.995, 0.99), smoothstep(0.28, 0.97, core));
-          // Optical exposure falls off *before* the contact; rounded, irregular
-          // feather prevents a rectangle sliced off diagonally across the monster.
+          // Tiga is optical matte: closely spaced, dry silver-white scratches
+          // with tiny discontinuities, not thick parallel white neon tubes.
+          float filament = (y + 0.005 * sin(drive * 4.3 + y * 8.0)) * mix(8.0, 16.0, uArmSheet);
+          float lane = floor(filament);
+          float offset = (hash(lane + 14.0) - 0.5) * 0.46;
+          float lineDistance = abs(fract(filament) - 0.5 - offset);
+          float strand = 1.0 - smoothstep(0.06, 0.18, lineDistance);
+          strand = mix(strand, 0.37, smoothstep(0.24, 0.73, fwidth(filament)));
+          float grain = hash(lane * 29.0 + floor(drive * 5.6 + hash(lane) * 4.0));
+          strand *= mix(0.61, 1.0, step(0.29, grain));
+          float grit = smoothstep(0.82, 0.99, grain)
+                     * (1.0 - smoothstep(0.08, 0.22, abs(fract(drive * 5.6) - 0.5)))
+                     * (1.0 - smoothstep(0.50, 0.87, a));
+          float serrate = mix(0.022, 0.008, uArmSheet) * sin(drive * 7.4)
+                          + 0.007 * sin(drive * 24.0 + 2.0 * y);
+          // The saturated ray has a slightly surging white/blue interface,
+          // rather than a hard, mechanically constant inner stripe.
+          float wave = dist * 2.1 - uAge * 13.0;
+          float surge = (1.0 - uArmSheet) * (0.035 * sin(wave) + 0.018 * sin(2.3 * wave + 4.0 * y));
+          float core = 1.0 - smoothstep(0.15 + surge, 0.23 + surge + aa, a);
+          float casing = 1.0 - smoothstep(0.49 + serrate, 0.53 + serrate + aa, a);
+          float rim = (1.0 - smoothstep(0.49, 0.82, a)) * (1.0 - casing) * mix(0.35, 0.15, uArmSheet);
+          float longA = 1.0 - smoothstep(0.010, 0.015 + aa, abs(y + 0.29 + 0.016 * sin(drive * 0.93)));
+          float longB = 1.0 - smoothstep(0.009, 0.013 + aa, abs(y - 0.09 - 0.014 * sin(0.61 * drive)));
+          float longC = 1.0 - smoothstep(0.007, 0.012 + aa, abs(y - 0.35 + 0.011 * sin(1.10 * drive)));
+          float accents = uArmSheet * max(
+            longA * smoothstep(0.14, 0.24, fract(drive * 0.52 + 0.10)),
+            max(longB * smoothstep(0.26, 0.39, fract(drive * 0.39 + 0.66)),
+                longC * smoothstep(0.35, 0.47, fract(drive * 0.63 + 0.40)))
+          ) * (1.0 - smoothstep(0.06, 0.18, aa));
+          float hotRoot = uArmSheet * (1.0 - smoothstep(0.0, 0.73, dist))
+                          * (1.0 - smoothstep(0.36, 0.56, a));
+          vec3 lineWhite = vec3(1.0, 1.0, 0.995);
+          vec3 silver = mix(uTint * 0.68, uTint, 1.0 - uArmSheet);
+          float white = mix(core * 0.86 + strand * 0.35, core * 0.67 + strand * 0.63, uArmSheet);
+          vec3 col = mix(silver, lineWhite, min(1.0, white + grit * 0.35));
+          col = mix(col, lineWhite, max(accents, hotRoot));
+          float body = casing * mix(0.92, 0.47 + 0.44 * strand, uArmSheet);
+          body = max(body, max(accents, hotRoot) * 0.97);
           float remaining = (1.0 - vUV.x) * uReach;
-          float tip = min(uReach * 0.3, 0.32 + 0.97 * a * a + 0.15 * (1.0 - strands));
+          float tip = min(uReach * 0.29, 0.20 + 0.83 * a * a + 0.12 * (1.0 - strand));
           float edgeMask = smoothstep(0.0, max(0.01, tip), remaining);
-          gl_FragColor = vec4(col, (core + spill * (1.0 - core)) * edgeMask * uGain);
+          float alpha = min(0.97, body + rim + grit * 0.30) * edgeMask;
+          if (uSolgent > 0.5) {
+            float flow = dist * 1.87 - uAge * 19.0;
+            float drift = 0.10 * sin(flow) + 0.045 * sin(flow * 1.77 + y * 4.0);
+            float r = abs(y + drift);
+            float jag = 0.06 * sin(flow * 2.43 + y * 7.0);
+            float inner = 1.0 - smoothstep(0.18, 0.32 + aa + jag, r);
+            float glow = 1.0 - smoothstep(0.16, 0.94 + jag, r);
+            float wire = 1.0 - smoothstep(0.025, 0.07 + aa, abs(r - 0.42 - 0.08 * sin(flow * 1.6 + y)));
+            vec3 cyan = mix(uTint, vec3(0.005, 0.7, 1.0), glow * 0.83);
+            col = mix(cyan, vec3(0.96, 1.0, 1.0), clamp(inner * 0.97 + wire * 0.48, 0.0, 1.0));
+            alpha = max(inner * 0.98, glow * (0.60 + 0.14 * wire)) * edgeMask;
+          }
+          gl_FragColor = vec4(col, alpha * uGain);
           #include <colorspace_fragment>
         }`,
     })
@@ -64,9 +104,10 @@ export class OpticalRay {
     this.mesh.name = 'Optical ray · forearm light sheet'
   }
 
-  tint(hex: number, zeperion: boolean) {
+  tint(hex: number, zeperion: boolean, solgent = false) {
     this.mesh.material.uniforms.uTint!.value.setHex(hex)
     this.mesh.material.uniforms.uArmSheet!.value = zeperion ? 1 : 0
+    this.mesh.material.uniforms.uSolgent!.value = solgent ? 1 : 0
   }
 
   set(from: THREE.Vector3, to: THREE.Vector3, forearm: [THREE.Vector3, THREE.Vector3],
