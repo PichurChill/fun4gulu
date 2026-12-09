@@ -682,9 +682,10 @@ export class KaijuController {
       this.uRimColor.value.setHex(isHigh ? 0xf59e0b : isLow ? 0x38bdf8 : 0xff521b)
       this.uRimStrength.value = 0.65 + load * 1.5
     } else if (this.state === 'finisher-hit') {
-      const pressure = THREE.MathUtils.smoothstep(this.stateTime, 0, 1.3)
-      this.uRimColor.value.setHex(0xff2e4c)
-      this.uRimStrength.value = 1.05 + pressure * 0.85
+      // Contact light comes from the actual beam. Don't trace every edge of
+      // the monster in red while its armor and recoil should stay readable.
+      this.uRimColor.value.setHex(0xe5e9ed)
+      this.uRimStrength.value = 0.18 + 0.16 * Math.exp(-this.stateTime * 6)
     } else if (this.state === 'grapple') {
       this.uRimColor.value.setHex(0xff6b2b)
       this.uRimStrength.value = 1.15 + Math.sin(elapsedTime * 18) * 0.35

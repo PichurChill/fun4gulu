@@ -58,8 +58,11 @@ test('surface light and sparks wait for beam travel, follow contact, and stop af
   tick(.05)
   assert.equal(fx.heroImpactSprite.visible,false)
   assert.equal(fx.sparkCursor,0)
+  assert.equal(fx.opticalRay.mesh.material.uniforms.uContact.value,0)
   tick(.10) // A slow frame crosses the contact instant.
   assert.equal(fx.heroImpactSprite.visible,true)
+  assert.equal(fx.opticalRay.mesh.material.uniforms.uContact.value,1)
+  assert.equal(fx.opticalRay.mesh.material.uniforms.uSuper.value,1)
   assert.equal(fx.sparkCursor,13)
   assert.ok(fx.heroImpactSprite.position.distanceTo(target) < 1e-6)
   target.x += 2

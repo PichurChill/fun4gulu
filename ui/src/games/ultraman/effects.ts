@@ -1786,28 +1786,29 @@ export class BattleEffects {
         )
         // Keep the sheet, sprite, spill and sparks at a single contact point.
         const end = this.tmpBeamEnd.copy(heroOrigin).lerp(target, reveal)
-        this.opticalRay.set(heroOrigin, end, heroBeamSegment, this.tmpCam, age,
-          fade, this.heroBeamSuper, this.clashActive)
-
         const landed = !this.clashActive && reveal === 1
+        this.opticalRay.set(heroOrigin, end, heroBeamSegment, this.tmpCam, age,
+          fade, this.heroBeamSuper, this.clashActive, reveal === 1)
+
         const ignition = Math.exp(-age * 15)
-        const strength = this.heroBeamSuper ? 1.22 : 1
+        const strength = this.heroBeamSuper ? 1.5 : 1
+        const contactFlash = Math.exp(-Math.max(0, age - this.heroBeamTravel) * 8)
         this.heroMuzzleSprite.visible = true
         this.heroMuzzleSprite.position.copy(heroOrigin)
         this.heroMuzzleSprite.material.rotation = 0.22
-        this.heroMuzzleSprite.material.opacity = (0.40 + ignition * 0.27) * fade
+        this.heroMuzzleSprite.material.opacity = (0.40 + ignition * 0.40) * fade
         this.heroMuzzleSprite.scale.setScalar((1.7 + ignition * 0.55) * strength)
 
         this.heroImpactSprite.visible = landed
         if (landed) {
           this.heroImpactSprite.position.copy(end)
-          this.heroImpactSprite.material.opacity = 0.65 * fade
-          this.heroImpactSprite.scale.setScalar(2.8 * strength)
+          this.heroImpactSprite.material.opacity = (0.64 + contactFlash * 0.35) * fade
+          this.heroImpactSprite.scale.setScalar((2.65 + contactFlash * 0.95) * strength)
           if (!this.heroBeamLanded) {
             this.heroBeamLanded = true
             contactCue = true
             this.spawnBurst(end, 0xffba64, this.heroBeamSuper ? 13 : 8, 13, 0.62)
-            this.flashDynamicLight(end, this.heroBeamColorHex, 19 * strength, 0.12)
+            this.flashDynamicLight(end, this.heroBeamColorHex, 29 * strength, 0.20)
           } else if (Math.floor(this.heroBeamTime * 7) > Math.floor(prevBeamTime * 7)) {
             this.spawnBurst(end, 0xffc882, this.heroBeamSuper ? 4 : 3, 12, 0.48)
           }

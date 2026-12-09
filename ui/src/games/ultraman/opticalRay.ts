@@ -22,6 +22,7 @@ export class OpticalRay {
       uniforms: {
         uTint: { value: new THREE.Color(0x9ce6ff) }, uAge: { value: 0 },
         uReach: { value: 0 }, uGain: { value: 0 }, uArmSheet: { value: 0 }, uSolgent: { value: 0 },
+        uSuper: { value: 0 }, uContact: { value: 0 },
       },
       vertexShader: `
         varying vec2 vUV;
@@ -32,8 +33,11 @@ export class OpticalRay {
       fragmentShader: `
         varying vec2 vUV;
         uniform vec3 uTint;
-        uniform float uAge, uReach, uGain, uArmSheet, uSolgent;
+        uniform float uAge, uReach, uGain, uArmSheet, uSolgent, uSuper, uContact;
         float hash(float x) { return fract(sin(x * 127.1 + 15.7) * 43758.5453); }
+        float filmNoise(float x) {
+          return mix(hash(floor(x)), hash(floor(x) + 1.0), smoothstep(0.0, 1.0, fract(x)));
+        }
         void main() {
           float dist = vUV.x * uReach;
           float drive = dist - uAge * 22.0;
@@ -62,7 +66,7 @@ export class OpticalRay {
           float surge = (1.0 - uArmSheet) * (0.035 * sin(wave) + 0.018 * sin(2.3 * wave + 4.0 * y));
           float core = 1.0 - smoothstep(0.15 + surge, 0.23 + surge + aa, a);
           float casing = 1.0 - smoothstep(0.49 + serrate, 0.53 + serrate + aa, a);
-          float rim = (1.0 - smoothstep(0.49, 0.82, a)) * (1.0 - casing) * mix(0.35, 0.15, uArmSheet);
+          float rim = (1.0 - smoothstep(0.49, 0.82, a)) * (1.0 - casing) * mix(0.35, 0.22, uArmSheet);
           float longA = 1.0 - smoothstep(0.010, 0.015 + aa, abs(y + 0.29 + 0.016 * sin(drive * 0.93)));
           float longB = 1.0 - smoothstep(0.009, 0.013 + aa, abs(y - 0.09 - 0.014 * sin(0.61 * drive)));
           float longC = 1.0 - smoothstep(0.007, 0.012 + aa, abs(y - 0.35 + 0.011 * sin(1.10 * drive)));
@@ -74,27 +78,35 @@ export class OpticalRay {
           float hotRoot = uArmSheet * (1.0 - smoothstep(0.0, 0.73, dist))
                           * (1.0 - smoothstep(0.36, 0.56, a));
           vec3 lineWhite = vec3(1.0, 1.0, 0.995);
-          vec3 silver = mix(uTint * 0.68, uTint, 1.0 - uArmSheet);
+          // Darker silver gaps provide contrast without letting the street
+          // show through the white exposure on a bright/mobile background.
+          vec3 silver = mix(uTint, vec3(0.47, 0.50, 0.53), uArmSheet);
           float white = mix(core * 0.86 + strand * 0.35, core * 0.67 + strand * 0.63, uArmSheet);
           vec3 col = mix(silver, lineWhite, min(1.0, white + grit * 0.35));
-          col = mix(col, lineWhite, max(accents, hotRoot));
-          float body = casing * mix(0.92, 0.47 + 0.44 * strand, uArmSheet);
+          float exposure = max(accents, hotRoot);
+          col = mix(col, lineWhite * (1.0 + 0.26 * uSuper), exposure);
+          float body = casing * mix(0.94, 0.78 + 0.18 * strand, uArmSheet);
           body = max(body, max(accents, hotRoot) * 0.97);
           float remaining = (1.0 - vUV.x) * uReach;
           float tip = min(uReach * 0.29, 0.20 + 0.83 * a * a + 0.12 * (1.0 - strand));
-          float edgeMask = smoothstep(0.0, max(0.01, tip), remaining);
+          // A free-flying front tapers; at contact the bright core reaches
+          // the monster instead of dissolving into the backdrop before impact.
+          float edgeMask = smoothstep(0.0, max(0.01, mix(tip, 0.08, uContact)), remaining);
           float alpha = min(0.97, body + rim + grit * 0.30) * edgeMask;
           if (uSolgent > 0.5) {
-            float flow = dist * 1.87 - uAge * 19.0;
-            float drift = 0.10 * sin(flow) + 0.045 * sin(flow * 1.77 + y * 4.0);
+            // Broad uneven current and a separate axial streak. Moving both
+            // boundaries with one sine made the TV effect look like a zigzag.
+            float flow = dist * 0.72 - uAge * 11.0;
+            float drift = (filmNoise(flow) - 0.5) * 0.18;
+            float spread = (filmNoise(flow * 1.59 + 15.1) - 0.5) * 0.11;
             float r = abs(y + drift);
-            float jag = 0.06 * sin(flow * 2.43 + y * 7.0);
-            float inner = 1.0 - smoothstep(0.18, 0.32 + aa + jag, r);
-            float glow = 1.0 - smoothstep(0.16, 0.94 + jag, r);
-            float wire = 1.0 - smoothstep(0.025, 0.07 + aa, abs(r - 0.42 - 0.08 * sin(flow * 1.6 + y)));
-            vec3 cyan = mix(uTint, vec3(0.005, 0.7, 1.0), glow * 0.83);
-            col = mix(cyan, vec3(0.96, 1.0, 1.0), clamp(inner * 0.97 + wire * 0.48, 0.0, 1.0));
-            alpha = max(inner * 0.98, glow * (0.60 + 0.14 * wire)) * edgeMask;
+            float inner = 1.0 - smoothstep(0.23 + spread, 0.39 + aa + spread, r);
+            float glow = 1.0 - smoothstep(0.43, 0.97 + spread, r);
+            float wireY = mix(0.31, 0.44, filmNoise(flow * 2.3 + 31.9));
+            float wire = 1.0 - smoothstep(0.012, 0.055 + aa, abs(abs(y - drift * 0.6) - wireY));
+            vec3 cyan = mix(uTint * vec3(0.08, 0.36, 1.0), vec3(0.008, 0.68, 1.0), glow * glow);
+            col = mix(cyan, vec3(0.96, 1.0, 1.0), clamp(inner + wire * 0.42, 0.0, 1.0));
+            alpha = max(inner * 0.99, glow * (0.78 + 0.16 * wire)) * edgeMask;
           }
           gl_FragColor = vec4(col, alpha * uGain);
           #include <colorspace_fragment>
@@ -111,7 +123,7 @@ export class OpticalRay {
   }
 
   set(from: THREE.Vector3, to: THREE.Vector3, forearm: [THREE.Vector3, THREE.Vector3],
-    eye: THREE.Vector3, age: number, fade: number, superRay: boolean, clash: boolean) {
+    eye: THREE.Vector3, age: number, fade: number, superRay: boolean, clash: boolean, contact = false) {
     const reach = this.dir.subVectors(to, from).length()
     this.mesh.visible = reach > 0.001 && fade > 0
     if (!this.mesh.visible) return
@@ -129,11 +141,13 @@ export class OpticalRay {
     const span = Math.abs(this.arm.subVectors(forearm[1], forearm[0]).dot(this.side))
     // A forehead-origin move has no forearm span; its core stays pencil-thin.
     const extent = this.arm.lengthSq() < 1e-8 ? 0.75 : THREE.MathUtils.clamp(span, 0.95, 2.7)
-    this.mesh.scale.set(reach, extent * (superRay ? 1.92 : 1.66) * (clash ? 0.85 : 1), 1)
+    this.mesh.scale.set(reach, extent * (superRay ? 2.40 : 1.66) * (clash ? 0.85 : 1), 1)
     const uniforms = this.mesh.material.uniforms
     uniforms.uReach!.value = reach
     uniforms.uAge!.value = age
     uniforms.uGain!.value = fade
+    uniforms.uSuper!.value = superRay ? 1 : 0
+    uniforms.uContact!.value = contact ? 1 : 0
   }
 
   dispose() {

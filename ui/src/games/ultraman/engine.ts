@@ -301,7 +301,7 @@ export class UltramanGameEngine {
     const mobileRendering = window.matchMedia('(pointer: coarse)').matches
     this.renderBudget = new BattleRenderBudget(mobileRendering)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !mobileRendering,
+      antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
     })
@@ -325,6 +325,14 @@ export class UltramanGameEngine {
     )
     this.composer.addPass(this.bloomPass)
     this.outputPass = new OutputPass()
+    // OutputPass presents straight to the canvas. Keep a single multisampled
+    // scene buffer instead of alternating two HDR MSAA buffers each frame.
+    this.outputPass.needsSwap = false
+    // Three's WebGLRenderer requires WebGL 2; its declaration also lists the old context type.
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    const hdrMsaaSamples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)
+    this.composer.readBuffer.samples = mobileRendering && hdrMsaaSamples.some(samples => samples >= 2) ? 2 : 0
+    this.composer.readBuffer.resolveDepthBuffer = false
     this.composer.addPass(this.outputPass)
     this.applyRenderSettings(w, h)
 
@@ -2039,7 +2047,9 @@ export class UltramanGameEngine {
     this.kaiju.encounter.enter('stunned')
 
     const portrait = THREE.MathUtils.clamp((0.92 - this.viewportAspect) / 0.46, 0, 1)
-    this.kaiju.snapToPosition(0, -26.0)
+    // Keep the reaction large enough to read in portrait instead of sending
+    // the monster to the distant end of the street before the finisher.
+    this.kaiju.snapToPosition(0, -16.5)
     this.cameraAnchor.set(0, THREE.MathUtils.lerp(10.15, 9.6, portrait), 0.6 - portrait * 12.2)
     this.lookAnchor.set(0, THREE.MathUtils.lerp(9.85, 8.8, portrait), 12.0)
     this.audio.playRainbowCharge()

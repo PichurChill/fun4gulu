@@ -23,7 +23,7 @@ export function frameHeroBeam(
     // The launch is a two-subject shot, not a caster close-up. On phones
     // turn toward the shot axis instead of cropping the monster off the side.
     const depth = Math.abs(caster.z - impact.z)
-    const x = side * MathUtils.lerp(CAMERA_SIDE_X, 9.2, portrait)
+    const x = side * MathUtils.lerp(CAMERA_SIDE_X, 11.8, portrait)
     // Grounded mid-range effects read best from the open side of the L pose.
     // Keep the deeper shoulder shot on phones and for long-range finishers.
     const sideRead = MathUtils.smoothstep(aspect, 1.02, 1.36) *

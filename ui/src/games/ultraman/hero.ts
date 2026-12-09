@@ -167,7 +167,7 @@ export class HeroController {
 
   // 皮套共享 Fresnel 轮廓光与蓄力/受击脉冲 Uniform
   private uHeroRimColor = { value: new THREE.Color(0x38e8ff) }
-  private readonly uHeroRimStrength = { value: 0.34 }
+  private readonly uHeroRimStrength = { value: 0.22 }
   private readonly uHeroHitFlash = { value: 0 }
   private heroHitFlash = 0
   private counterAuraActive = false
@@ -1600,9 +1600,8 @@ export class HeroController {
     }
     const chargingBoost = Math.max(this.beamChargeVisual, this.discChargeVisual)
     const effectiveStance = this.getEffectiveStance()
+    const firingLight = this.action === 'beam' || this.action === 'photon-edge'
     const actionRimBoost =
-      this.action === 'beam' ||
-      this.action === 'photon-edge' ||
       this.action === 'beam-spread' ||
       this.action === 'transform' ||
       effectiveStance === 'beam-ready' ||
@@ -1613,7 +1612,7 @@ export class HeroController {
           : this.action === 'guard-parry' || effectiveStance === 'guard'
             ? 0.65
             : chargingBoost * 0.65
-    this.uHeroRimStrength.value = 0.34 + actionRimBoost + Math.sin(elapsedTime * 3.0) * 0.05
+    this.uHeroRimStrength.value = 0.22 + (firingLight ? 0.24 : actionRimBoost) + Math.sin(elapsedTime * 3.0) * 0.025
 
     const idleIntensity = this.profile.timerIdleIntensity ?? 1.4
     for (const m of this.timerMaterials) {

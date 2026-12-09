@@ -36,9 +36,9 @@ const { frameHeroBeam } = createJiti(import.meta.url)('../src/games/ultraman/bea
 
 test('standard beam shot keeps the emitting hand and chest impact in frame at melee and finishing distances', () => {
   for (const aspect of [1.27, 16 / 9, 430 / 932]) {
-    for (const targetZ of [2, -26]) {
+    for (const [casterZ, targetZ] of [[7.4, 2], [7.4, -26], [12, -16.5]]) {
       for (const side of [-1, 1]) {
-        const caster = new Vector3(side * -4.5, 0, 7.4)
+        const caster = new Vector3(side * -4.5, 0, casterZ)
         const hit = new Vector3(0, 10.5, targetZ)
         const pos = new Vector3(), look = new Vector3()
         const fov = frameHeroBeam(pos, look, caster, hit, aspect, side)
