@@ -83,3 +83,11 @@ export function kaijuBodyMotion(state: MonsterState, time: number, attack: Monst
   if (state === 'recovering' || state === 'entering') return -(1 - MathUtils.smoothstep(time, 0, attack === 'charge' ? 0.8 : 0.5))
   return 0
 }
+
+/** Separate the short armor glint from the slower travel and settling of body mass. */
+export function impactEnvelope(age: number, strength: number, guard = false): number {
+  const rise = guard ? 0.045 : 0.055 + strength * 0.025
+  const settle = guard ? 0.21 : 0.23 + strength * 0.12
+  return strength * MathUtils.smoothstep(age, 0, rise)
+    * (1 - MathUtils.smoothstep(age, rise, settle))
+}

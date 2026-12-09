@@ -63,19 +63,19 @@ const STAGES = {
   },
   city: {
     heading: 0.92,
-    light: 0xffc88a,
-    power: 2.26,
-    rim: 0xff8c42,
-    rimPower: 1.85,
-    coolRim: 0x7eb4f0,
-    coolRimPower: 0.92,
-    hemiSky: 0x7ea2d6,
-    hemiGround: 0x7c5b48,
-    hemiPower: 1.06,
+    light: 0xffd9b0,
+    power: 2.12,
+    rim: 0xffa061,
+    rimPower: 1.22,
+    coolRim: 0xa6caff,
+    coolRimPower: 1.18,
+    hemiSky: 0x9eb2cc,
+    hemiGround: 0x655d60,
+    hemiPower: 1.12,
     sun: [-0.72, 0.44, -0.54] as readonly [number, number, number],
     dust: 0x9c8270,
-    fog: 0x9a7366,
-    fogDensity: 0.0052,
+    fog: 0x93868c,
+    fogDensity: 0.0048,
   },
   mountain: {
     heading: 0.52,
@@ -1079,8 +1079,8 @@ export class ArenaManager {
         0.14 * Math.sin(elapsed * 23.1) +
         this.propFlickerBoost * 0.35
       // 废墟火光保持克制暖红局部补光，绝不夺走夕阳斜照主光与冷蓝天光阴影的胶片层级
-      this.fireLightL.intensity = 7.5 * flickL
-      this.fireLightR.intensity = 6.8 * flickR
+      this.fireLightL.intensity = 3.8 * flickL
+      this.fireLightR.intensity = 3.4 * flickR
       const beaconPulse = Math.sin(elapsed * 3.4) > 0.2 ? 1.0 : 0.22
       for (const bm of this.cityBeaconMats) {
         bm.color.setRGB(1.0 * beaconPulse, 0.18 * beaconPulse, 0.14 * beaconPulse)
@@ -1425,8 +1425,8 @@ function createRuinsFlameMaterial(seed: number): THREE.ShaderMaterial {
         flame *= (0.62 + 0.5 * n1 + 0.28 * n2);
         if (flame < 0.05) discard;
         vec3 col = mix(vec3(0.95, 0.22, 0.04), vec3(1.25, 0.66, 0.16), clamp(flame * 1.1, 0.0, 1.0));
-        col = mix(col, vec3(1.45, 1.15, 0.68), smoothstep(0.72, 1.1, flame) * (1.0 - uv.y));
-        gl_FragColor = vec4(col, clamp(flame * 0.78, 0.0, 0.9));
+        col = mix(col, vec3(1.16, 0.79, 0.35), smoothstep(0.72, 1.1, flame) * (1.0 - uv.y));
+        gl_FragColor = vec4(col, clamp(flame * 0.50, 0.0, 0.66));
       }
     `,
   })

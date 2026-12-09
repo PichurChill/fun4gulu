@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BattleRenderBudget, renderSettings } from '../src/games/ultraman/renderBudget.ts'
+import { BattleRenderBudget, renderSettings, shouldRenderBattleFrame } from '../src/games/ultraman/renderBudget.ts'
 
 test('iPhone 大视口只使用像素预算，台式机保持原渲染配置', () => {
   const pixels = 430 * 932
@@ -36,4 +36,20 @@ test('后台恢复的长间隔不进入掉帧统计，桌面不动态换档', ()
   }
   assert.equal(budget.tier, 'balanced')
   assert.equal(desktop.tier, 'desktop')
+})
+
+test('高速移动端保留约 60 次绘制，60/90Hz 不跳帧，桌面不受影响', () => {
+  let last = -Infinity
+  let frames = 0
+  for (let i = 0; i < 120; i++) {
+    const now = i * 1000 / 120
+    if (!shouldRenderBattleFrame('balanced', 1000 / 120, now - last)) continue
+    last = now
+    frames++
+  }
+  assert.equal(frames, 60)
+  for (const ms of [1000 / 90, 1000 / 60, 32]) {
+    assert.equal(shouldRenderBattleFrame('balanced', ms, ms), true)
+  }
+  assert.equal(shouldRenderBattleFrame('desktop', 8.33, 8.33), true)
 })

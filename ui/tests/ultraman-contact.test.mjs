@@ -26,7 +26,7 @@ function fixture() {
     showBanner: output.showBanner, gainEnergy: output.gainEnergy, emitHud() {},
     spawnFloatingAtWorld: output.spawnFloatingAtWorld,
     kaiju: {
-      root: new Group(), encounter: new KaijuEncounter(), triggerHitReaction: output.triggerHitReaction,
+      root: new Group(), encounter: new KaijuEncounter(), triggerHitReaction: output.triggerHitReaction, receiveGuardContact: output.receiveGuardContact,
       traceStrike: () => ({ height: 'mid', point: new Vector3() }),
     },
   })
@@ -87,6 +87,7 @@ test('guard/illusion apply chip without hitstop, body recoil, energy or a faster
     assert.equal(e.combo, 0)
     assert.equal(e.punchChain.count(e.elapsedTime), 0)
     assert.ok(calls.some(c => c[0] === sound))
+    assert.equal(calls.some(c => c[0] === 'receiveGuardContact'), state === 'guarding')
     assert.ok(!calls.some(c => ['triggerHitReaction', 'gainEnergy', 'playImpact', 'addHitStop'].includes(c[0])))
     hero.actionTime = hero.actionDuration * 0.55
     assert.equal(hero.isStrikeRecovering(), true)
@@ -140,4 +141,17 @@ test('waiting too long or repeating the same hand resets the string', () => {
   assert.equal(punch('left'), 2)
   e.elapsedTime += 2
   assert.equal(punch('right'), 1)
+})
+
+test('a continuous ray reflected by Zetton queues a single retaliatory fireball', () => {
+  const { e, calls } = fixture()
+  e.waveIndex = MONSTER_WAVES.findIndex(s => s.id === 'zetton')
+  e.kaiju.encounter.enter('guarding')
+  e.kaiju.getAttackEmitOrigin = () => new Vector3(0, 8, 0)
+  e.beamDamageTicksRemaining = 4
+  e.applyDamageToMonster(30, '#fff', true, 'beam')
+  assert.equal(e.beamDamageTicksRemaining, 0)
+  assert.equal(e.monsterHp, 1000)
+  assert.equal(calls.filter(c => c[0] === 'spawnKaijuFireball').length, 1)
+  assert.equal(calls.filter(c => c[0] === 'stopHeroBeam').length, 1)
 })

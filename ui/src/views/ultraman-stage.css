@@ -1849,7 +1849,8 @@
   color: var(--ink-soft);
 }
 
-.deck-btn:active:not(:disabled) {
+.deck-btn:active:not(:disabled),
+.deck-btn[data-held="true"]:not(:disabled) {
   transform: translateY(2px);
   box-shadow: 0 1px 0 var(--ink);
 }
@@ -2856,4 +2857,9 @@
 
 @media (max-height: 500px) and (orientation: landscape) {
   .battle-layout .arcade-deck kbd { display: none; }
+}
+
+/* Preserve the playfield, but keep controls big enough for thumbs on larger landscape phones. */
+@media (pointer: coarse) and (orientation: landscape) and (min-height: 370px) and (max-height: 500px) {
+  .battle-layout .arcade-deck .deck-btn { min-height: 42px; font-size: 12px; }
 }

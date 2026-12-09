@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { HeldControls, holdKeys, type HeldControl } from '../games/ultraman/heldControls'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -378,7 +379,8 @@ let latestRadar: { pose: TrackedPose | null; width: number; height: number } | n
 let radarFrame: number | null = null
 let lastRadarPaint = -Infinity
 const compactRadar = window.matchMedia('(pointer: coarse)').matches
-const pressedKeys = new Set<string>()
+const held = new HeldControls()
+const heldView = reactive({ lean: 0, guard: false, crouch: false, spread: false })
 const floatTimers = new Map<number, number>()
 
 function paintRadar() {
@@ -871,10 +873,7 @@ function handleTriggerFinisher() {
 function handleExitToMenu() {
   showBattleMenu.value = false
   stopCameraTracking()
-  pressedKeys.clear()
-  engine?.setManualLean(0, true)
-  engine?.setManualGuard(false)
-  engine?.setManualSpread(false)
+  onWindowBlur()
   engine?.stopToMenu()
 }
 
@@ -898,15 +897,33 @@ function handleSkipTransform() {
 }
 
 // ---- 键盘控制 ----
-function updateManualLeanFromKeys() {
-  const left = pressedKeys.has('KeyA') || pressedKeys.has('ArrowLeft')
-  const right = pressedKeys.has('KeyD') || pressedKeys.has('ArrowRight')
-  const dir: -1 | 0 | 1 = left && !right ? -1 : right && !left ? 1 : 0
-  engine?.setManualLean(dir)
+function syncHeld(cancelStep = false) {
+  const lean = held.lean, guard = held.has('guard'), crouch = held.has('crouch')
+  const spread = held.has('beam') && hud.finisherPhase === 'spread'
+  if (lean !== heldView.lean || cancelStep) engine?.setManualLean(lean, cancelStep)
+  if (guard !== heldView.guard) engine?.setManualGuard(guard)
+  if (crouch !== heldView.crouch) engine?.setManualCrouch(crouch)
+  if (spread !== heldView.spread) engine?.setManualSpread(spread)
+  Object.assign(heldView, { lean, guard, crouch, spread })
+}
+
+function pressHeld(source: string | number, action: HeldControl) {
+  const first = held.press(source, action)
+  if (first && action === 'beam') engine?.triggerManualBeam()
+  syncHeld()
+}
+
+function onHoldPointer(e: PointerEvent, action: HeldControl) {
+  if (e.button !== 0) return
+  ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
+  pressHeld(e.pointerId, action)
+}
+function releasePointer(e: PointerEvent) {
+  if (held.release(e.pointerId)) syncHeld()
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (!engine) return
+  if (!engine || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
   // 主机风格菜单键盘导航（上下方向键切模式 / Enter 确认 / Esc 返回上一步）
   if (hud.phase === 'menu') {
     if (e.code === 'Escape') {
@@ -961,14 +978,14 @@ function onKeyDown(e: KeyboardEvent) {
   if (hud.phase === 'calibrating') {
     if (['Space', 'Enter'].includes(e.code)) {
       e.preventDefault()
-      engine.skipCalibration()
+      if (!e.repeat) engine.skipCalibration()
     }
     return
   }
   if (hud.phase === 'transform') {
     if (['Space', 'Enter', 'KeyJ', 'KeyK'].includes(e.code)) {
       e.preventDefault()
-      engine.triggerManualTransform()
+      if (!e.repeat) engine.triggerManualTransform()
     }
     return
   }
@@ -976,23 +993,12 @@ function onKeyDown(e: KeyboardEvent) {
   if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.code)) {
     e.preventDefault()
   }
-  pressedKeys.add(e.code)
-  updateManualLeanFromKeys()
-
-  if (
-    e.code === 'KeyS' ||
-    e.code === 'ArrowDown' ||
-    e.code === 'ShiftLeft' ||
-    e.code === 'ShiftRight'
-  ) {
-    engine.setManualGuard(true)
-    return
-  }
-  if (e.code === 'KeyC') {
-    engine.setManualCrouch(true)
-    return
-  }
   if (e.repeat) return
+  const hold = holdKeys[e.code]
+  if (hold) {
+    pressHeld(e.code, hold)
+    return
+  }
 
   if (e.code === 'KeyW' || e.code === 'ArrowUp') {
     engine.triggerManualJump()
@@ -1004,59 +1010,25 @@ function onKeyDown(e: KeyboardEvent) {
     engine.triggerManualKick('right')
   } else if (e.code === 'KeyU') {
     engine.triggerManualDisc('right')
-  } else if (e.code === 'Space' || e.code === 'KeyL') {
-    handleBeamPress()
   } else if (e.code === 'KeyT') {
     engine.triggerManualTypeSwitch()
   }
 }
 
 function onKeyUp(e: KeyboardEvent) {
-  pressedKeys.delete(e.code)
-  updateManualLeanFromKeys()
-  if (
-    (e.code === 'Space' || e.code === 'KeyL') &&
-    !pressedKeys.has('Space') && !pressedKeys.has('KeyL')
-  ) {
-    handleBeamRelease()
-  }
-  if (e.code === 'KeyC') {
-    engine?.setManualCrouch(false)
-  }
-  if (
-    !pressedKeys.has('KeyS') &&
-    !pressedKeys.has('ArrowDown') &&
-    !pressedKeys.has('ShiftLeft') &&
-    !pressedKeys.has('ShiftRight')
-  ) {
-    engine?.setManualGuard(false)
-  }
+  if (held.release(e.code)) syncHeld()
 }
 
 function onWindowBlur() {
-  pressedKeys.clear()
-  engine?.setManualLean(0, true)
-  engine?.setManualGuard(false)
-  engine?.setManualCrouch(false)
-  engine?.setManualSpread(false)
+  held.clear()
+  syncHeld(true)
 }
-
 function onVisibilityChange() {
-  if (!document.hidden && engine) {
-    engine.resetTracking()
-  }
+  if (document.hidden) onWindowBlur()
+  else engine?.resetTracking()
 }
 
 // ---- 触屏 / 指针零延迟按钮事件 ----
-function onTouchLean(dir: -1 | 0 | 1) {
-  engine?.setManualLean(dir)
-}
-function onTouchGuard(active: boolean) {
-  engine?.setManualGuard(active)
-}
-function onTouchCrouch(active: boolean) {
-  engine?.setManualCrouch(active)
-}
 function onTouchJump() {
   engine?.triggerManualJump()
 }
@@ -1069,20 +1041,11 @@ function onTouchKick() {
 function onTouchDisc() {
   engine?.triggerManualDisc('right')
 }
-function handleBeamPress() {
-  engine?.triggerManualBeam()
-  if (hud.finisherPhase === 'spread') {
-    engine?.setManualSpread(true)
-  }
-}
-function handleBeamRelease() {
-  engine?.setManualSpread(false)
-}
-function onTouchCenterHudDown() {
+function onTouchCenterHudDown(e: PointerEvent) {
   if (hud.grappleActive || hud.beamClashActive) {
     engine?.triggerManualPunch('right')
   } else if (hud.finisherPhase !== 'none') {
-    handleBeamPress()
+    onHoldPointer(e, 'beam')
   }
 }
 function onTouchTypeSwitch() {
@@ -1128,6 +1091,9 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('pointerup', releasePointer, true)
+  window.addEventListener('pointercancel', releasePointer, true)
+  window.addEventListener('lostpointercapture', releasePointer, true)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -1135,6 +1101,9 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('blur', onWindowBlur)
+  window.removeEventListener('pointerup', releasePointer, true)
+  window.removeEventListener('pointercancel', releasePointer, true)
+  window.removeEventListener('lostpointercapture', releasePointer, true)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   for (const timer of floatTimers.values()) {
     window.clearTimeout(timer)
@@ -1183,8 +1152,8 @@ onUnmounted(() => {
     </div>
 
     <!-- 摄像头窗在开场、战斗与合影阶段切换位置 -->
-    <div class="live-cam-frame" :class="camFrameMode">
-      <div v-if="isPlaying" class="radar-header">
+    <div v-show="camFrameMode !== 'hidden'" class="live-cam-frame" :class="camFrameMode">
+      <div v-if="isPlaying && selectedMode === 'camera'" class="radar-header">
         <span class="radar-badge" :class="hud.bodyCoverage">
           {{
             hud.bodyCoverage === 'full'
@@ -1223,7 +1192,7 @@ onUnmounted(() => {
           {{ photoCountdown }}
         </div>
       </div>
-      <div v-if="isPlaying && !radarMinimized" class="radar-footer" :class="{ tracked: hud.tracking }">
+      <div v-if="isPlaying && selectedMode === 'camera' && !radarMinimized" class="radar-footer" :class="{ tracked: hud.tracking }">
         <span class="radar-dot" />
         <span class="radar-hint">{{ t(`message.ultramanView.hints.${hud.poseHintKey}`) }}</span>
       </div>
@@ -1739,7 +1708,7 @@ onUnmounted(() => {
       <div class="mocap-top-bar">
         <div class="mocap-status-cluster">
           <span class="stage-pill mocap">{{ t('message.ultramanView.mocapTestTitle') }}</span>
-          <span class="mocap-pill" :class="hud.bodyCoverage">
+          <span v-if="selectedMode === 'camera'" class="mocap-pill" :class="hud.bodyCoverage">
             {{
               hud.bodyCoverage === 'full'
                 ? t('message.ultramanView.bodySyncFull')
@@ -1840,10 +1809,7 @@ onUnmounted(() => {
             type="button"
             class="mocap-hero-chip guard-btn"
             :class="{ active: hud.isGuarding }"
-            @pointerdown.prevent="onTouchGuard(true)"
-            @pointerup="onTouchGuard(false)"
-            @pointerleave="onTouchGuard(false)"
-            @pointercancel="onTouchGuard(false)"
+            @pointerdown.prevent="onHoldPointer($event, 'guard')"
           >
             {{ t('message.ultramanView.mocapHoldGuardTest') }}
           </button>
@@ -2079,9 +2045,6 @@ onUnmounted(() => {
           v-else-if="hud.finisherPhase !== 'none' && actionCoachMeta"
           class="finisher-bar-hud interactive-hud"
           @pointerdown.prevent="onTouchCenterHudDown"
-          @pointerup="handleBeamRelease"
-          @pointerleave="handleBeamRelease"
-          @pointercancel="handleBeamRelease"
         >
           <svg class="coach-icon inline-icon" viewBox="0 0 80 80" aria-hidden="true">
             <circle cx="40" cy="18" r="7" />
@@ -2262,10 +2225,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="deck-btn"
-                  @pointerdown.prevent="onTouchCrouch(true)"
-                  @pointerup="onTouchCrouch(false)"
-                  @pointerleave="onTouchCrouch(false)"
-                  @pointercancel="onTouchCrouch(false)"
+                  :data-held="heldView.crouch || undefined"
+                  @pointerdown.prevent="onHoldPointer($event, 'crouch')"
                 >
                   <kbd>C</kbd>
                   <span>{{ t('message.ultramanView.controls.crouch') }}</span>
@@ -2275,10 +2236,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="deck-btn"
-                  @pointerdown.prevent="onTouchLean(-1)"
-                  @pointerup="onTouchLean(0)"
-                  @pointerleave="onTouchLean(0)"
-                  @pointercancel="onTouchLean(0)"
+                  :data-held="heldView.lean === -1 || undefined"
+                  @pointerdown.prevent="onHoldPointer($event, 'left')"
                 >
                   <kbd>A</kbd>
                   <span>{{ t('message.ultramanView.controls.left') }}</span>
@@ -2286,10 +2245,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="deck-btn guard"
-                  @pointerdown.prevent="onTouchGuard(true)"
-                  @pointerup="onTouchGuard(false)"
-                  @pointerleave="onTouchGuard(false)"
-                  @pointercancel="onTouchGuard(false)"
+                  :data-held="heldView.guard || undefined"
+                  @pointerdown.prevent="onHoldPointer($event, 'guard')"
                 >
                   <kbd>S</kbd>
                   <span>{{ t('message.ultramanView.controls.guard') }}</span>
@@ -2297,10 +2254,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="deck-btn"
-                  @pointerdown.prevent="onTouchLean(1)"
-                  @pointerup="onTouchLean(0)"
-                  @pointerleave="onTouchLean(0)"
-                  @pointercancel="onTouchLean(0)"
+                  :data-held="heldView.lean === 1 || undefined"
+                  @pointerdown.prevent="onHoldPointer($event, 'right')"
                 >
                   <kbd>D</kbd>
                   <span>{{ t('message.ultramanView.controls.right') }}</span>
@@ -2362,10 +2317,7 @@ onUnmounted(() => {
                   type="button"
                   class="deck-btn beam"
                   :class="{ ready: hud.energy >= 35 || hud.finisherReady || hud.finisherPhase !== 'none', full: hud.energy >= 100 || hud.finisherReady || hud.finisherPhase !== 'none' }"
-                  @pointerdown.prevent="handleBeamPress"
-                  @pointerup="handleBeamRelease"
-                  @pointerleave="handleBeamRelease"
-                  @pointercancel="handleBeamRelease"
+                  @pointerdown.prevent="onHoldPointer($event, 'beam')"
                 >
                   <div
                     v-if="hud.beamCooldownRatio > 0.02"

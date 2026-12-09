@@ -1,5 +1,6 @@
 import { getHumanoidMotion, HumanoidMotionBinding, usesAuthoredArm, type HumanoidMotionLibrary, type MotionCue } from './humanoidMotion'
 import * as THREE from 'three'
+import { BootContact, hasAerialArc } from './bootContact'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -180,8 +181,7 @@ export class HeroController {
   }[] = []
   private derivedTextures: THREE.Texture[] = []
   private currentForm: HeroFormSpec | null = null
-  private restToeY = 0
-  private restAnkleY = 0.85
+  private bootContact: BootContact | null = null
 
   public currentX = 0
   private targetX = 0
@@ -575,23 +575,10 @@ export class HeroController {
     this.calibrateBoneTips(model, profile)
     this.calibrateLimbNormalsAndFingers(profile)
 
-    const footL = this.logical.get('footL')
-    const footR = this.logical.get('footR')
-    if (footL && footR) {
-      this.root.updateMatrixWorld(true)
-      this.restAnkleY = Math.min(
-        footL.getWorldPosition(new THREE.Vector3()).y,
-        footR.getWorldPosition(new THREE.Vector3()).y,
-      ) - this.root.position.y
-    }
-
+    this.bootContact = new BootContact(model, this.logical.get('footL')!, this.logical.get('footR')!)
     this.setForm(profile.forms?.[0] ?? null)
     if (this.motionLibrary) {
       this.motionBinding = new HumanoidMotionBinding(this.root, this.motionLibrary, this.bones)
-      this.restToeY = Math.min(
-        this.bones.get('Toe_L')!.getWorldPosition(new THREE.Vector3()).y,
-        this.bones.get('Toe_R')!.getWorldPosition(new THREE.Vector3()).y,
-      ) - this.root.position.y
     }
   }
 
@@ -838,6 +825,7 @@ export class HeroController {
     }
     this.derivedTextures = []
 
+    this.bootContact = null
     this.root.remove(this.model)
     releaseModel(this.model)
     this.model = null
@@ -1396,20 +1384,9 @@ export class HeroController {
       return
     }
 
-    const footL = orientFeet ? this.logical.get('footL') : this.bones.get('Toe_L')
-    const footR = orientFeet ? this.logical.get('footR') : this.bones.get('Toe_R')
-    if (footL && footR) {
-      this.model.position.y = this.modelBaseY
-      this.model.updateMatrixWorld(false)
-      footL.updateWorldMatrix(true, false)
-      footR.updateWorldMatrix(true, false)
-      const minFootY = Math.min(
-        footL.getWorldPosition(tmpV1).y,
-        footR.getWorldPosition(tmpV2).y,
-      )
-      const groundDelta = (orientFeet ? this.restAnkleY : this.restToeY) - (minFootY - this.root.position.y)
-      this.model.position.y = this.modelBaseY + groundDelta
-    }
+    // The pose solver has already updated the final bone matrices. Correct the visible
+    // skin, once, from its current transform (not from the bind-pose ankle height).
+    if (this.bootContact) this.model.position.y += this.root.position.y - this.bootContact.bottomY()
   }
 
   private curlHandFingers(
@@ -1663,12 +1640,16 @@ export class HeroController {
       this.updateVictoryAscent(dt)
       this.applyEndingMotion('victory', this.victoryAscent)
       this.applyBoneSmoothing(inputDt, false)
+      this.alignStandingFeetAndGround(0, false)
+      this.root.updateMatrixWorld(true)
       return
     }
     if (this.action === 'defeat') {
       this.updateDefeatKneel()
       this.applyEndingMotion('defeat', this.actionTime)
       this.applyBoneSmoothing(inputDt, false)
+      if (this.motionBinding) this.alignStandingFeetAndGround(0, false)
+      this.root.updateMatrixWorld(true)
       return
     }
 
@@ -1718,10 +1699,11 @@ export class HeroController {
       finalPose = { ...finalPose, rootYaw: finalPose.rootYaw * (1 - motionWeight), lungeZ: finalPose.lungeZ * (1 - motionWeight) }
     }
     // 地面拳脚的重心由骨盆和支撑腿表现，跳跃和演出才使用根节点腾空。
-    const vaultY = this.strikeChainTime > 0 ? 0 : finalPose.vaultY
+    const airborneAction = hasAerialArc(this.action)
+    const vaultY = airborneAction ? finalPose.vaultY : 0
     this.combatLungeZ += (finalPose.lungeZ - this.combatLungeZ) * (1 - Math.exp(-inputDt * 26))
     this.combatVaultY += (vaultY - this.combatVaultY) * (1 - Math.exp(-inputDt * 26))
-    if (vaultY <= 0.01 && this.combatVaultY <= 0.05) {
+    if (!airborneAction || (vaultY <= 0.01 && this.combatVaultY <= 0.05)) {
       this.combatVaultY = 0
     }
 
@@ -1743,7 +1725,6 @@ export class HeroController {
     const timeToSettle = action === 'defeat' ? 0.55 : 0.85
     const progress = THREE.MathUtils.clamp(time / timeToSettle, 0, 1)
     this.motionBinding.apply(motion, progress, false, 0.6 * Math.sqrt(progress), false)
-    this.alignStandingFeetAndGround(0, false)
     this.root.updateMatrixWorld(true)
   }
 
@@ -1765,7 +1746,6 @@ export class HeroController {
 
     this.arenaYawOffset = extraYaw
     this.applyAthleticStanceLegs(0.06, 0, 0)
-    this.alignStandingFeetAndGround(0)
 
     this.driveSpineChain(0.1, -0.05 + breath * 0.015, 0)
     this.driveArenaArmChain(

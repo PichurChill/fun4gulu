@@ -215,3 +215,21 @@ test('识别丢失时停止移动和防御输入', () => {
   assert.equal(lost.guard, false)
   assert.equal(lost.beamHolding, false)
 })
+
+test('躯干抬高但双脚不同时离地，不误判起跳；双脚真实升起只起跳一次', () => {
+  function jumpTrial(feet: 'hidden' | 'planted' | 'one' | 'both') {
+    const rec = new UltraGestureRecognizer()
+    return [0, 0, 0, 0.015, 0.055, 0.075, 0.07, 0.04, 0].map((dy, i) => {
+      const lm = guardPose().map(p => ({ ...p, y: p.y - dy }))
+      for (const k of [27, 28]) lm[k] = {
+        x: k === 27 ? 0.43 : 0.57,
+        y: 0.88 - (feet === 'both' || (k === 27 && feet === 'one') ? dy : 0),
+        z: 0, visibility: feet === 'hidden' ? 0 : 1,
+      }
+      return rec.update(lm, i * 45, 1000, 1000)
+    })
+  }
+  for (const feet of ['hidden', 'planted', 'one'] as const)
+    assert.equal(jumpTrial(feet).filter(f => f.jumping || f.jumpTrigger).length, 0)
+  assert.equal(jumpTrial('both').filter(f => f.jumpTrigger).length, 1)
+})

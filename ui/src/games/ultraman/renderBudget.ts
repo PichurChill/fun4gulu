@@ -14,6 +14,11 @@ export function renderSettings(tier: RenderTier, width: number, height: number, 
   return { dpr, bloom: settings.bloom, shadowMs: settings.shadowMs }
 }
 
+/** At ~120 Hz allow a second rAF for input while reusing the displayed frame. */
+export function shouldRenderBattleFrame(tier: RenderTier, rafMs: number, sinceDrawMs: number): boolean {
+  return tier === 'desktop' || rafMs > 10.2 || sinceDrawMs >= 13.4
+}
+
 // 目标是稳定的 60 帧节奏，不强迫 120Hz 屏幕跑满原生像素。
 // 短时卡顿不换档；恢复升档比降档更慢，防止战斗中画质变化来回振荡。
 export class BattleRenderBudget {

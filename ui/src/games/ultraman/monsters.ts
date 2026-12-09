@@ -1,4 +1,4 @@
-import { kaijuBodyMotion, sampleKaijuStrike } from './kaijuMotion'
+import { impactEnvelope, kaijuBodyMotion, sampleKaijuStrike } from './kaijuMotion'
 import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
@@ -127,6 +127,7 @@ export class KaijuController {
   private readonly uHitFlash = { value: 0 }
 
   // 专属机制可视化道具：巴尔坦双幻影分身 & 杰顿/加恩Q 身前能量波形盾环
+  private illusionMaterial: THREE.MeshBasicMaterial | null = null
   private illusionClones: THREE.Object3D[] = []
   private readonly specialBarrierMesh: THREE.Mesh<THREE.RingGeometry, THREE.ShaderMaterial>
 
@@ -150,6 +151,9 @@ export class KaijuController {
   private beamPressure = 0
   private recoilSide = 0
   private recoilHeight: StrikeHeight = 'mid'
+  private impactAge = 1
+  private impactStrength = 0
+  private guardContact = false
   public hitFlash = 0
 
   private readonly upperDirection = new THREE.Vector3()
@@ -164,6 +168,8 @@ export class KaijuController {
     low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3(),
   }
   private modelHeight = 17
+  private readonly beamAnchor = new THREE.Vector3()
+  private beamAnchorFrame: THREE.Object3D = this.root
   /** 怪兽归一化缩放后向 +Z（英雄方向）探出的真实物理前端距离，用于防穿模 */
   public frontExtentZ = 3.8
   private lungeOffsetZ = 0
@@ -363,14 +369,29 @@ export class KaijuController {
     // 按模型实际顶点测量三段受击区。此时根节点为单位变换，盒子保存在怪兽局部空间。
     for (const box of Object.values(this.hurtBoxes)) box.makeEmpty()
     const vertex = new THREE.Vector3()
+    const chestY = alignedBox.min.y + this.modelHeight * 0.57
+    let bestChest = -Infinity
+    this.beamAnchor.set(0, chestY, 0)
     for (const mesh of this.meshes) {
       const count = mesh.geometry.getAttribute('position').count
       for (let i = 0; i < count; i++) {
         mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld)
         const h = (vertex.y - alignedBox.min.y) / this.modelHeight
         this.hurtBoxes[h < 0.44 ? 'low' : h < 0.7 ? 'mid' : 'high'].expandByPoint(vertex)
+        // Prefer a real forward vertex close to the central chest, not the
+        // furthest shell edge, claw or horn used for collision stand-off.
+        const x = Math.abs(vertex.x) / this.modelHeight
+        const y = Math.abs(vertex.y - chestY) / this.modelHeight
+        const score = Math.min(0.42, vertex.z / this.modelHeight) - x * 2.8 - y * 3.1
+        if (score > bestChest && h >= 0.44 && h < 0.7) {
+          bestChest = score
+          this.beamAnchor.copy(vertex)
+        }
       }
     }
+    this.beamAnchorFrame = this.rig.chest ?? this.root
+    this.beamAnchor.z += 0.10 // Place sparks immediately outside the surface.
+    this.beamAnchorFrame.worldToLocal(this.beamAnchor)
     let measuredFrontZ = alignedBox.max.z
     for (const b of [
       this.rig.head,
@@ -399,6 +420,9 @@ export class KaijuController {
     this.stageTargetX = null
     this.lungeOffsetZ = 0
     this.beamPressure = 0
+    this.impactStrength = 0
+    this.guardContact = false
+    this.recoilSide = 0
     this.hitFlash = 0
     this.patrolPhase = 0
     this.stepPhase = 0
@@ -418,6 +442,7 @@ export class KaijuController {
       depthWrite: false,
       wireframe: false,
     })
+    this.illusionMaterial = holoMat
     for (let i = 0; i < 2; i++) {
       const cloneGroup = new THREE.Group()
       sourceModel.traverse((node) => {
@@ -459,15 +484,9 @@ export class KaijuController {
 
   public clearCurrentModel() {
     this.loadGeneration++
-    for (const c of this.illusionClones) {
-      this.root.remove(c)
-      c.traverse((n) => {
-        if ((n as THREE.Mesh).isMesh) {
-          const m = (n as THREE.Mesh).material
-          if (m instanceof THREE.Material) m.dispose()
-        }
-      })
-    }
+    for (const c of this.illusionClones) this.root.remove(c)
+    this.illusionMaterial?.dispose()
+    this.illusionMaterial = null
     this.illusionClones = []
     this.specialBarrierMesh.visible = false
 
@@ -480,10 +499,12 @@ export class KaijuController {
     this.smoothQuats.clear()
     this.meshes = []
     this.rig = null
+    this.beamAnchorFrame = this.root
   }
 
-  /** 触发部位与方向差异化受击反应 + 顿帧高频微抖 */
+  /** Beam pressure is sustained; it must not reuse the direction of the previous punch. */
   public receiveBeamPulse() {
+    this.impactStrength = 0
     this.beamPressure = Math.min(1, this.beamPressure + 0.32)
     this.hitFlash = Math.max(this.hitFlash, 0.3)
   }
@@ -496,7 +517,18 @@ export class KaijuController {
     this.beamPressure = 0
     this.recoilSide = side === 'left' ? 1 : side === 'right' ? -1 : 0
     this.recoilHeight = height
+    this.impactStrength = THREE.MathUtils.clamp(strength, 0, 1)
+    this.impactAge = 0
+    this.guardContact = false
     this.hitFlash = Math.min(1, Math.max(this.hitFlash, strength))
+  }
+
+  /** A blocked swing compresses the forearms without spending the body-hit flash or stagger. */
+  public receiveGuardContact(side?: 'left' | 'right') {
+    this.guardContact = true
+    this.impactAge = 0
+    this.impactStrength = 0.64
+    this.recoilSide = side === 'left' ? 1 : side === 'right' ? -1 : 0
   }
 
   /** 兼容旧调用 */
@@ -526,6 +558,11 @@ export class KaijuController {
       this.root.position.y + this.modelHeight * ratio,
       this.root.position.z + surfaceOffset,
     )
+  }
+
+  /** Anchored to the animated chest instead of the broader gameplay hurt volumes. */
+  public getBeamImpactPoint(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.beamAnchorFrame.localToWorld(out.copy(this.beamAnchor))
   }
 
   /** 扫描有效帧内拳脚轨迹，取最先碰到的部位；起点已在盒内也算接触。 */
@@ -575,6 +612,10 @@ export class KaijuController {
       bone.quaternion.copy(quat)
     }
 
+    this.impactAge += dt
+    const impact = impactEnvelope(this.impactAge, this.impactStrength, this.guardContact)
+    const bodyHit = this.guardContact ? 0 : impact
+    const brace = this.guardContact && this.state === 'guarding' ? impact : 0
     this.hitFlash = Math.max(0, this.hitFlash - dt * 4.8)
     this.uHitFlash.value = this.hitFlash
     this.uRimColor.value.setHex(this.spec.accentColor)
@@ -597,32 +638,26 @@ export class KaijuController {
     const showIllusion = this.state === 'illusion' && this.illusionClones.length === 2
     if (showIllusion) {
       const spread = Math.min(1, this.stateTime / 0.32) * 8.4
-      const phaseFlicker = 0.25 + 0.25 * Math.sin(elapsedTime * 22)
-      const offsets = [-spread, spread]
-      this.illusionClones.forEach((clone, idx) => {
+      if (this.illusionMaterial) this.illusionMaterial.opacity = 0.46 + 0.12 * Math.sin(elapsedTime * 5)
+      for (let idx = 0; idx < this.illusionClones.length; idx++) {
+        const clone = this.illusionClones[idx]!
         clone.visible = true
-        clone.position.set(offsets[idx]!, Math.sin(elapsedTime * 8 + idx * 2) * 0.4, -1.2)
-        clone.traverse((n) => {
-          if ((n as THREE.Mesh).isMesh) {
-            const mat = (n as THREE.Mesh).material as THREE.MeshBasicMaterial
-            mat.opacity = 0.26 + phaseFlicker
-          }
-        })
-      })
+        clone.position.set(idx === 0 ? -spread : spread, Math.sin(elapsedTime * 8 + idx * 2) * 0.4, -1.2)
+      }
     } else {
       for (const c of this.illusionClones) c.visible = false
     }
 
     if (this.state === 'windup') {
-      const pulse = 0.55 + 0.45 * Math.sin(elapsedTime * 22)
+      const load = THREE.MathUtils.smoothstep(this.stateTime, 0, WINDUP_TIME)
       const isHigh = this.currentAttack === 'melee-high'
       const isLow = this.currentAttack === 'melee-low'
       this.uRimColor.value.setHex(isHigh ? 0xf59e0b : isLow ? 0x38bdf8 : 0xff521b)
-      this.uRimStrength.value = 1.45 + pulse * 1.85
+      this.uRimStrength.value = 0.65 + load * 1.5
     } else if (this.state === 'finisher-hit') {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 36)
+      const pressure = THREE.MathUtils.smoothstep(this.stateTime, 0, 1.3)
       this.uRimColor.value.setHex(0xff2e4c)
-      this.uRimStrength.value = 2.1 + pulse * 1.4
+      this.uRimStrength.value = 1.05 + pressure * 0.85
     } else if (this.state === 'grapple') {
       this.uRimColor.value.setHex(0xff6b2b)
       this.uRimStrength.value = 1.15 + Math.sin(elapsedTime * 18) * 0.35
@@ -631,16 +666,15 @@ export class KaijuController {
       this.uRimStrength.value = 1.55 + Math.sin(elapsedTime * 18) * 0.45
     } else if (this.state === 'illusion') {
       this.uRimColor.value.setHex(0x38bdf8)
-      this.uRimStrength.value = 1.2 + Math.sin(elapsedTime * 26) * 0.5
-    } else if (this.state === 'roaring' || this.encounter.enraged) {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 8)
-      this.uRimStrength.value = this.state === 'roaring' ? 2.2 : 0.42 + pulse * 0.48
+      this.uRimStrength.value = 1.2 + Math.sin(elapsedTime * 5) * 0.22
     } else if (this.state === 'guarding') {
       this.uRimColor.value.setHex(0x60a5fa)
-      this.uRimStrength.value = 1.5
+      this.uRimStrength.value = 1.2 + brace * 0.6
     } else if (this.state === 'stunned' || this.state === 'staggered') {
       this.uRimColor.value.setHex(0xfacc15)
       this.uRimStrength.value = 0.72 + Math.sin(elapsedTime * 14) * 0.38
+    } else if (this.state === 'roaring' || this.encounter.enraged) {
+      this.uRimStrength.value = this.state === 'roaring' ? 1.8 : 0.6 + Math.sin(elapsedTime * 2.4) * 0.15
     } else {
       this.uRimStrength.value = 0.24
     }
@@ -706,7 +740,6 @@ export class KaijuController {
       posY = -0.35 * pressure
       yawY = Math.atan2(heroX - this.currentX, Math.max(4, this.heroAnchorZ - this.currentZ))
     } else {
-      const breath = Math.sin(elapsedTime * 2.4)
       const flank = this.stageTargetX !== null ? 0 : this.spec.id === 'baltan' ? 3.2 : 1.5
       const illusionX =
         this.state === 'illusion' ? this.encounter.illusionRealSlot * 4.6 : null
@@ -728,15 +761,16 @@ export class KaijuController {
       this.currentX += dx
       this.stepPhase += Math.abs(dx) * 1.85
       stride = Math.min(1, Math.abs(dx) / Math.max(1e-4, dt * 2.8))
-      posY = Math.abs(breath) * 0.18
+      // Breathing belongs in the ribcage, not the entire planted figure.
+      posY = 0
       yawY = Math.atan2(heroX - this.currentX, Math.max(4.5, this.heroAnchorZ - this.currentZ))
 
       if (this.state === 'hit') {
-        const p = Math.sin(Math.min(1, this.stateTime / 0.34) * Math.PI)
+        const p = bodyHit
         // 按受击部位差异化反应：打头猛仰头、打胸后弓、打腿下沉
-        pitchX = this.recoilHeight === 'high' ? -0.44 * p : this.recoilHeight === 'low' ? 0.24 * p : -0.28 * p
+        pitchX = this.recoilHeight === 'high' ? -0.24 * p : this.recoilHeight === 'low' ? 0.15 * p : -0.19 * p
         posY += this.recoilHeight === 'low' ? -0.85 * p : 0
-        this.lungeOffsetZ = -(this.recoilHeight === 'mid' ? 2.4 : 1.7) * p
+        this.lungeOffsetZ = -(this.recoilHeight === 'mid' ? 1.35 : 0.92) * p
         rollZ = this.recoilSide * 0.14 * p
       } else if (this.state === 'staggered' || this.state === 'recovering') {
         const broken = this.state === 'staggered'
@@ -785,8 +819,8 @@ export class KaijuController {
     this.root.position.set(this.currentX, posY, this.currentZ)
     this.root.rotation.set(
       pitchX,
-      yawY + this.recoilSide * this.hitFlash * (this.recoilHeight === 'high' ? 0.36 : 0.24),
-      rollZ + this.recoilSide * this.hitFlash * 0.16,
+      yawY + this.recoilSide * bodyHit * (this.recoilHeight === 'high' ? 0.17 : 0.1),
+      rollZ + this.recoilSide * bodyHit * 0.06,
     )
 
     if (this.rig) {
@@ -794,12 +828,12 @@ export class KaijuController {
       const sweep = this.currentAttack === 'melee-high' ? 0.25 : this.currentAttack === 'melee-low' ? -0.2 : 0
       const breath = Math.sin(elapsedTime * 2.4)
       if (this.rig.chest) {
-        this.rig.chest.rotation.x += breath * 0.045 + (this.recoilHeight === 'mid' ? -this.hitFlash * 0.26 : 0)
+        this.rig.chest.rotation.x += breath * 0.045 + (this.recoilHeight === 'mid' ? -bodyHit * 0.26 : 0) + brace * 0.13
         this.rig.chest.rotation.y += sweep * bodyMotion
-        this.rig.chest.rotation.z -= this.recoilSide * bodyMotion * 0.09
+        this.rig.chest.rotation.z -= this.recoilSide * bodyHit * 0.09
       }
       if (this.rig.head) {
-        const headHitSnap = this.recoilHeight === 'high' ? this.hitFlash * 0.55 : this.hitFlash * 0.2
+        const headHitSnap = this.recoilHeight === 'high' ? bodyHit * 0.55 : bodyHit * 0.16
         this.rig.head.rotation.y += Math.sin(elapsedTime * 1.4) * 0.09 + this.recoilSide * headHitSnap
         this.rig.head.rotation.x -= headHitSnap * 0.65 + bodyMotion * 0.12
         this.rig.head.rotation.y -= sweep * bodyMotion * 0.52
@@ -812,11 +846,14 @@ export class KaijuController {
           : this.state === 'guarding' || this.state === 'grapple' || ((this.state === 'windup' || this.state === 'attack') && this.currentAttack === 'melee-low')
             ? 0.32
             : 0.12
+      const buckle = this.recoilHeight === 'low' ? bodyHit * 0.36 : 0
+      const leftBuckle = buckle * (this.recoilSide < 0 ? 0.3 : 1)
+      const rightBuckle = buckle * (this.recoilSide > 0 ? 0.3 : 1)
       const weightTransfer = bodyMotion * (this.currentAttack === 'charge' ? 0.24 : 0.12)
-      if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + step * 0.28 + weightTransfer
-      if (this.rig.thighR) this.rig.thighR.rotation.x += crouch - step * 0.28 - weightTransfer
-      if (this.rig.shinL) this.rig.shinL.rotation.x -= crouch + Math.max(0, step) * 0.42 + weightTransfer
-      if (this.rig.shinR) this.rig.shinR.rotation.x -= crouch + Math.max(0, -step) * 0.42 - weightTransfer
+      if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + leftBuckle + step * 0.28 + weightTransfer
+      if (this.rig.thighR) this.rig.thighR.rotation.x += crouch + rightBuckle - step * 0.28 - weightTransfer
+      if (this.rig.shinL) this.rig.shinL.rotation.x -= crouch + leftBuckle + Math.max(0, step) * 0.42 + weightTransfer
+      if (this.rig.shinR) this.rig.shinR.rotation.x -= crouch + rightBuckle + Math.max(0, -step) * 0.42 - weightTransfer
 
       const open =
         this.state === 'roaring'
@@ -829,8 +866,8 @@ export class KaijuController {
       if (this.rig.clawL) this.rig.clawL.rotation.z += pincers * 0.55
       if (this.rig.clawR) this.rig.clawR.rotation.z -= pincers * 0.55
 
-      this.poseArm(this.rig.armL, this.rig.foreL, this.rig.handL, 1, breath)
-      this.poseArm(this.rig.armR, this.rig.foreR, this.rig.handR, -1, breath)
+      this.poseArm(this.rig.armL, this.rig.foreL, this.rig.handL, 1, breath, brace)
+      this.poseArm(this.rig.armR, this.rig.foreR, this.rig.handR, -1, breath, brace)
 
       // 机械哥莫拉/海帕杰顿长尾自然摆动
       this.rig.tail.forEach((b, idx) => {
@@ -870,6 +907,7 @@ export class KaijuController {
     hand: THREE.Bone | null,
     side: number,
     breath: number,
+    brace: number,
   ) {
     if (!arm || !fore || !hand) return
     const upper = this.upperDirection.set(side * 0.58, -0.72, 0.34)
@@ -882,7 +920,9 @@ export class KaijuController {
       lower.set(side * 0.72, 0.62, 0.32)
     } else if (this.state === 'guarding' || this.state === 'absorbing') {
       upper.set(side * 0.36, -0.35, 0.86)
-      lower.set(-side * 0.55, 0.78, 0.22)
+      const compress = brace * (this.recoilSide && this.recoilSide !== side ? 0.45 : 1)
+      upper.z -= compress * 0.31
+      lower.set(-side * (0.55 + compress * 0.15), 0.78, 0.22 - compress * 0.24)
     } else if (this.useActingMotion && (this.state === 'windup' || this.state === 'attack')) {
       sampleKaijuStrike(this.state, this.currentAttack, this.stateTime, side, upper, lower)
     } else if (this.state === 'windup') {

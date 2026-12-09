@@ -298,7 +298,7 @@ export class UltraGestureRecognizer {
   private baseScale: number | null = null
   private prevMidY: number | null = null
   private calmVerticalSince: number | null = null
-  private shoulderYTrail: { t: number; y: number; scale: number }[] = []
+  private shoulderYTrail: { t: number; y: number; scale: number; leftFoot: number; rightFoot: number }[] = []
   private jumpImpulseStart = -Infinity
   private jumpImpulseUntil = -Infinity
   private jumpCooldownUntil = -Infinity
@@ -532,8 +532,8 @@ export class UltraGestureRecognizer {
     const shoulderWidth = shouldersVisible ? dist2D(lsRaw, rsRaw) : 0
     if (!shouldersVisible || shoulderWidth < width * 0.036) {
       if (shouldersVisible) out.distanceHint = 'too-far'
-      this.wristKin = [createWristKinematics(), createWristKinematics()]
-      this.updateBeamHold(false, now)
+      // No derivatives or held gestures may bridge an untracked torso.
+      this.reset()
       return out
     }
     const scale = Math.max(shoulderWidth, height * 0.068)
@@ -614,7 +614,15 @@ export class UltraGestureRecognizer {
     }
 
     // 垂直站高基准全自动重锚定 + 瞬态脉冲起跳（杜绝任何情况下人物卡死悬浮）
-    this.shoulderYTrail.push({ t: now, y: midY, scale })
+    const leftFoot = rawPts[27], rightFoot = rawPts[28]
+    const feetVisible = isVisible(leftFoot, 0.45) && isVisible(rightFoot, 0.45)
+    // Shoulders alone cannot distinguish standing up or throwing a punch from a jump.
+    // Compare both ankles with their own planted positions in the same camera frame.
+    if (feetVisible) {
+      this.shoulderYTrail.push({ t: now, y: midY, scale, leftFoot: leftFoot.y, rightFoot: rightFoot.y })
+    } else {
+      this.shoulderYTrail.length = 0
+    }
     while (this.shoulderYTrail.length > 1 && now - this.shoulderYTrail[0]!.t > 340) {
       this.shoulderYTrail.shift()
     }
@@ -664,7 +672,7 @@ export class UltraGestureRecognizer {
     }
 
     // 瞬态脉冲起跳检测：仅在 80~340ms 短窗口内双肩同步爆发抬升且非逼近镜头时触发一次
-    let refLowest = this.shoulderYTrail[0]
+    let refLowest: (typeof this.shoulderYTrail)[number] | undefined
     for (const s of this.shoulderYTrail) {
       if (now - s.t >= 60 && (!refLowest || s.y > refLowest.y)) {
         refLowest = s
@@ -673,7 +681,8 @@ export class UltraGestureRecognizer {
     if (refLowest && now >= this.jumpCooldownUntil) {
       const burstRise = (refLowest.y - midY) / scale
       const scaleJumpRatio = (scale - refLowest.scale) / Math.max(1, refLowest.scale)
-      if (burstRise >= 0.22 && instantUpVel >= 1.05 && scaleJumpRatio < 0.18) {
+      const ankleRise = Math.min(refLowest.leftFoot - leftFoot!.y, refLowest.rightFoot - rightFoot!.y) / scale
+      if (burstRise >= 0.22 && ankleRise >= 0.10 && instantUpVel >= 1.05 && Math.abs(scaleJumpRatio) < 0.18) {
         out.jumpTrigger = true
         this.jumpImpulseStart = now
         this.jumpImpulseUntil = now + 520

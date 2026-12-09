@@ -12,6 +12,7 @@ import {
 } from './assetCache'
 import { UltraAudio } from './audio'
 import { frameHeroBeam } from './beamCamera'
+import { frameGroundFight } from './fightCamera'
 import { BattleEffects } from './effects'
 import { WINDUP_TIME } from './encounter'
 import type { EncounterEvent, Impact } from './encounter'
@@ -25,7 +26,7 @@ import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { KaijuController, MONSTER_WAVES } from './monsters'
 import { PHOTON_EDGE_WINDUP } from './poseLibrary'
 import { ConfirmedPunchChain } from './punchChain'
-import { BattleRenderBudget, renderSettings } from './renderBudget'
+import { BattleRenderBudget, renderSettings, shouldRenderBattleFrame } from './renderBudget'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   ActionGuideKind,
@@ -102,6 +103,7 @@ export class UltramanGameEngine {
   private readonly renderBudget: BattleRenderBudget
   private viewportSettings = { dpr: 1, bloom: 0.5, shadowMs: 0 }
   private lastShadowRender = -Infinity
+  private lastSceneRender = -Infinity
   private readonly scene: THREE.Scene
   private readonly camera: THREE.PerspectiveCamera
   private readonly loader = new GLTFLoader()
@@ -262,6 +264,7 @@ export class UltramanGameEngine {
   private readonly tmpTargetLook = new THREE.Vector3()
   private readonly tmpHeroCenter = new THREE.Vector3()
   private readonly tmpBeamMid = new THREE.Vector3()
+  private readonly tmpBeamImpact = new THREE.Vector3()
   private readonly tmpTypePos = new THREE.Vector3()
   private readonly tmpBackAura = new THREE.Vector3()
   private readonly tmpZeroVec = new THREE.Vector3()
@@ -384,6 +387,7 @@ export class UltramanGameEngine {
   }
 
   private renderScene(now: number, forceShadow = false): void {
+    this.lastSceneRender = now
     const { shadowMs, bloom } = this.viewportSettings
     if (shadowMs > 0 && (forceShadow || now - this.lastShadowRender >= shadowMs - 1)) {
       this.renderer.shadowMap.needsUpdate = true
@@ -2141,11 +2145,17 @@ export class UltramanGameEngine {
     const melee = contact?.strike
     const punchSide = contact?.side
     const hitHeight = contact?.height ?? 'mid'
+    const hardImpact = impact === 'heavy' || impact === 'disc'
     const punish = !!melee && this.kaiju.encounter.state === 'recovering'
     const res = this.kaiju.encounter.receiveHit(amount, impact, spec, melee?.style)
 
     // 杰顿波状护盾吸收光线/光弹后立即反吐火球！
     if (res.reflectedByShield) {
+      // A sustained beam is one attack, not four separate fireballs for the shield.
+      if (impact === 'beam') {
+        this.beamDamageTicksRemaining = 0
+        this.effects.stopHeroBeam()
+      }
       const emitPos = this.kaiju.getAttackEmitOrigin()
       this.effects.spawnBurst(emitPos, 0x38bdf8, 22, 24, 1.2)
       this.effects.spawnImpactRing(emitPos, 0x38bdf8, 7.5)
@@ -2182,15 +2192,19 @@ export class UltramanGameEngine {
       this.monsterHp = Math.max(0, this.monsterHp - res.damage)
     }
 
-    const hitPos = contact?.point ?? this.kaiju.getTargetCenter(hitHeight)
+    const hitPos = contact?.point ?? (impact === 'beam'
+      ? this.kaiju.getBeamImpactPoint(this.tmpBeamImpact)
+      : this.kaiju.getTargetCenter(hitHeight))
     if (!contact?.point && punchSide) hitPos.x += punchSide === 'left' ? -1.4 : 1.4
 
     if (res.defendedBy) {
       // Chip damage is real, but neither a shield nor an illusion is a body hit.
       const guard = res.defendedBy === 'guard'
       const tint = guard ? 0x93c5fd : 0xc084fc
-      if (guard) this.audio.playGuardBlock()
-      else this.audio.playDeflect()
+      if (guard) {
+        this.audio.playGuardBlock()
+        this.kaiju.receiveGuardContact(punchSide)
+      } else this.audio.playDeflect()
       this.effects.spawnBurst(hitPos, tint, 6, 12, 0.6)
       this.spawnFloatingAtWorld(hitPos, `${guard ? 'GUARD' : 'DECOY'} -${res.damage}`,
         guard ? '#93c5fd' : '#c084fc', 1, 'guard')
@@ -2206,7 +2220,7 @@ export class UltramanGameEngine {
 
     if (contact) {
       this.gainEnergy(contact.energy)
-      this.audio.playImpact(spec.armorMaterial, impact === 'heavy' || impact === 'disc' || res.guardBroken, this.combo,
+      this.audio.playImpact(spec.armorMaterial, hardImpact || res.guardBroken, this.combo,
         punchSide === 'left' ? -0.35 : punchSide === 'right' ? 0.35 : 0)
     }
     if (melee) {
@@ -2218,7 +2232,11 @@ export class UltramanGameEngine {
     }
 
     if (impact === 'beam' && !res.guardBroken) this.kaiju.receiveBeamPulse()
-    else this.kaiju.triggerHitReaction(isCritical || res.guardBroken ? 1 : 0.78, punchSide, hitHeight)
+    else this.kaiju.triggerHitReaction(
+      res.guardBroken || isCritical ? 1 : hardImpact ? 0.88 : impact === 'bolt' ? 0.42 : 0.62,
+      punchSide,
+      hitHeight,
+    )
 
     const sparkHex =
       spec.armorMaterial === 'metal'
@@ -2233,9 +2251,9 @@ export class UltramanGameEngine {
       this.effects.spawnBurst(
         hitPos,
         sparkHex,
-        isCritical || res.guardBroken ? 28 : 16,
-        isCritical ? 30 : 22,
-        isCritical ? 1.32 : 0.98,
+        isCritical || res.guardBroken ? 22 : hardImpact ? 15 : 8,
+        hardImpact ? 28 : 18,
+        hardImpact ? 1.04 : 0.72,
       )
     }
 
@@ -2250,17 +2268,20 @@ export class UltramanGameEngine {
       this.effects.spawnImpactRing(hitPos, 0x38bdf8, 11)
     } else if (res.guardBroken) {
       this.showBanner('bannerGuardBreak', 1.15)
-      this.effects.spawnDebris(hitPos, 10, 18)
     }
 
-    if (impact === 'heavy' || impact === 'disc' || res.guardBroken) {
-      this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 5.8)
-      this.addHitStop(res.guardBroken ? 0.042 : 0.036)
-      this.effects.spawnDebris(hitPos, 9, 16)
-      this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 5.4)
-      this.effects.spawnImpactRing(hitPos, 0xfef08a, 8.2)
-    } else if (impact === 'light' || impact === 'bolt') {
-      this.addHitStop(0.018)
+    if (hardImpact || res.guardBroken) {
+      this.addHitStop(res.guardBroken ? 0.042 : 0.034)
+      // Stone and dust come off the stage, not out of the monster's chest.
+      // An interrupt already has its own colored read, so don't stack more rings on it.
+      if (melee?.isKick || res.guardBroken || melee?.isFinisher) {
+        this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 4.2)
+      }
+      if (!res.counterInterrupted && !res.illusionBroken) {
+        this.effects.spawnImpactRing(hitPos, sparkHex, 5.2)
+      }
+    } else if (impact === 'light') {
+      this.addHitStop(0.014)
     }
 
     this.spawnFloatingAtWorld(
@@ -2550,7 +2571,9 @@ export class UltramanGameEngine {
       if (resized && !document.hidden) this.renderScene(now, true)
       return
     }
-    if (!resized && this.assetsReady && this.switchingTarget === null && this.renderBudget.observe(deltaMs)) {
+    const qualityChanged = !resized && this.assetsReady && this.switchingTarget === null
+      && this.renderBudget.observe(deltaMs)
+    if (qualityChanged) {
       this.applyRenderSettings(this.viewportWidth, this.viewportHeight)
     }
     this.elapsedTime += rawDt
@@ -2569,7 +2592,11 @@ export class UltramanGameEngine {
     }
 
     this.stepSimulation(dt, rawDt, now)
-    this.renderScene(now)
+    // On 120 Hz phones don't pay twice for bloom/scene draw; input and collision still
+    // get every rAF. 60/90 Hz, slow frames and an invalidated canvas always draw.
+    if (resized || qualityChanged || shouldRenderBattleFrame(this.renderBudget.tier, deltaMs, now - this.lastSceneRender)) {
+      this.renderScene(now)
+    }
   }
 
   private stepSimulation(dt: number, rawDt: number, nowMs: number) {
@@ -2782,7 +2809,7 @@ export class UltramanGameEngine {
     this.effects.updateLimbTrails(this.hero, this.heroProfile.accentColor, rawDt)
 
     const beamSeg = this.hero.getBeamOriginSegment()
-    const kaijuTarget = this.kaiju.getTargetCenter()
+    if (this.effects.isHeroBeamActive()) this.kaiju.getBeamImpactPoint(this.tmpBeamImpact)
     const kaijuEmit = this.kaiju.getAttackEmitOrigin()
     const heroCenter = this.tmpHeroCenter.set(this.hero.currentX, 9.2, this.hero.baseZ)
     const spec = MONSTER_WAVES[this.waveIndex] ?? MONSTER_WAVES[0]!
@@ -2792,7 +2819,7 @@ export class UltramanGameEngine {
       dt,
       this.elapsedTime,
       beamSeg,
-      kaijuTarget,
+      this.tmpBeamImpact,
       kaijuEmit,
       heroCenter,
       this.camera.quaternion,
@@ -3298,20 +3325,17 @@ export class UltramanGameEngine {
       }
       desiredBaseFov = 46
     } else {
-      // 贴身自由激斗低机位斜后特摄仰拍（面对加坦杰厄等巨型怪兽自动后移微扩纵深，完整容纳巨兽与英雄零穿模）
-      const giantPad = Math.min(7.2, Math.max(0, this.kaiju.frontExtentZ - 8.5) * 0.45)
-      const sideOffset = THREE.MathUtils.lerp(1.8, 5.6, wideFactor)
-      targetCam.set(
-        this.hero.currentX * 0.48 + sideOffset,
-        THREE.MathUtils.lerp(9.6, 10.6, portraitFactor) + giantPad * 0.22,
-        THREE.MathUtils.lerp(26.4, 30.2, portraitFactor) + giantPad,
+      desiredBaseFov = frameGroundFight(
+        targetCam,
+        targetLook,
+        this.viewportAspect,
+        this.hero.currentX,
+        this.hero.baseZ,
+        this.kaiju.currentX,
+        this.kaiju.currentZ,
+        this.kaiju.frontExtentZ,
+        (MONSTER_WAVES[this.waveIndex] ?? MONSTER_WAVES[0]!).targetHeight,
       )
-      targetLook.set(
-        this.hero.currentX * 0.28 + this.kaiju.currentX * 0.16 - THREE.MathUtils.lerp(0.4, 0.1, portraitFactor),
-        THREE.MathUtils.lerp(7.1, 7.4, portraitFactor),
-        0.5 - giantPad * 0.55,
-      )
-      desiredBaseFov = 46 + giantPad * 0.45
     }
 
     const camRate =

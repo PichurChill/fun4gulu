@@ -19,11 +19,24 @@ export function frameHeroBeam(
   showBothArms = false,
 ): number {
   const portrait = MathUtils.clamp((1.2 - aspect) / 0.65, 0, 1)
+  if (!showBothArms) {
+    // The launch is a two-subject shot, not a caster close-up. On phones
+    // turn toward the shot axis instead of cropping the monster off the side.
+    const depth = Math.abs(caster.z - impact.z)
+    const x = side * MathUtils.lerp(12.6, 9.2, portrait)
+    position.set(x, 8.9 + portrait * 0.7, caster.z + 13 + portrait * 9 + Math.min(3, depth * 0.14))
+    look.set(
+      MathUtils.lerp(caster.x, impact.x, 0.50),
+      MathUtils.lerp(8.0, Math.max(8.0, impact.y), 0.42),
+      MathUtils.lerp(caster.z, impact.z, MathUtils.lerp(0.40, 0.37, portrait)),
+    )
+    // Fit the near hero's head and feet, keeping spare space for the hit.
+    const distance = position.distanceTo(caster)
+    return MathUtils.clamp(MathUtils.radToDeg(2 * Math.atan(11.8 / distance)), 50, 66)
+  }
   const x = side * CAMERA_SIDE_X
   const depth = impact.z - caster.z
-  const cameraAdvance = showBothArms
-    ? MathUtils.lerp(12.8, 14.4, portrait)
-    : MathUtils.lerp(5.2, 9.5, portrait)
+  const cameraAdvance = MathUtils.lerp(12.8, 14.4, portrait)
   const advance = Math.min(Math.abs(depth) * 0.43, cameraAdvance)
   position.set(x, 8.2 + caster.y * 0.4, caster.z + Math.sign(depth) * advance)
 
@@ -31,11 +44,11 @@ export function frameHeroBeam(
   const impactYaw = Math.atan2(impact.x - x, impact.z - position.z)
   const sweep = yawDelta(casterYaw, impactYaw)
   const distance = Math.hypot(x - caster.x, advance)
-  const halfHeight = MathUtils.lerp(10.1, 10.8, portrait) + (showBothArms ? 1.5 : 0)
+  const halfHeight = MathUtils.lerp(10.1, 10.8, portrait) + 1.5
   const fov = MathUtils.clamp(MathUtils.radToDeg(2 * Math.atan(halfHeight / distance)), 47, 69)
   const horizontalHalfFov = Math.atan(Math.tan(MathUtils.degToRad(fov / 2)) * aspect)
-  const aimLimit = Math.min(horizontalHalfFov * (showBothArms ? 0.2 : 0.58), MathUtils.degToRad(25))
-  const aimYaw = casterYaw + MathUtils.clamp(sweep * (showBothArms ? 0.18 : 0.45), -aimLimit, aimLimit)
+  const aimLimit = Math.min(horizontalHalfFov * 0.2, MathUtils.degToRad(25))
+  const aimYaw = casterYaw + MathUtils.clamp(sweep * 0.18, -aimLimit, aimLimit)
   look.set(
     x + Math.sin(aimYaw) * distance,
     caster.y + 7.2,

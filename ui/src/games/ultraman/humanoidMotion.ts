@@ -78,7 +78,8 @@ const MOTIONS: Record<Exclude<HeroAction, 'idle'>, MotionCue> = {
   hit: { name: 'hit-chest' },
   'hit-left': { name: 'hit-head', legsOnly: true, mirror: true },
   'hit-right': { name: 'hit-head', legsOnly: true },
-  'hit-heavy': { name: 'hit-knockback' },
+  // Grounded heavy hit: authored recoil drives the torso; a falling clip would bury it below the planted boots.
+  'hit-heavy': BRACE,
   defeat: { name: 'kneel', legsOnly: true },
   victory: { name: 'victory-fist-pump', legsOnly: true },
 }
