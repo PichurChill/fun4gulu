@@ -24,6 +24,8 @@ import { HeroController } from './hero'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { KaijuController, MONSTER_WAVES } from './monsters'
 import { PHOTON_EDGE_WINDUP } from './poseLibrary'
+import { ConfirmedPunchChain } from './punchChain'
+import { BattleRenderBudget, renderSettings } from './renderBudget'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   ActionGuideKind,
@@ -54,6 +56,7 @@ export interface EngineCallbacks {
 }
 
 interface PendingMeleeStrike {
+  punchLink?: number
   damage: number
   impact: Impact
   style: PunchStyle
@@ -95,6 +98,10 @@ export class UltramanGameEngine {
   private readonly renderer: THREE.WebGLRenderer
   private readonly composer: EffectComposer
   private readonly bloomPass: UnrealBloomPass
+  private readonly outputPass: OutputPass
+  private readonly renderBudget: BattleRenderBudget
+  private viewportSettings = { dpr: 1, bloom: 0.5, shadowMs: 0 }
+  private lastShadowRender = -Infinity
   private readonly scene: THREE.Scene
   private readonly camera: THREE.PerspectiveCamera
   private readonly loader = new GLTFLoader()
@@ -153,10 +160,8 @@ export class UltramanGameEngine {
   private guardBrokenCooldown = 0
   private energy = 100
   private score = 0
-  private punchChain = 0
+  private readonly punchChain = new ConfirmedPunchChain()
   private manualPunchCycle = 0
-  private lastPunchSide: 'left' | 'right' | null = null
-  private chainTimeLeft = 0
   private combo = 0
   private maxCombo = 0
   private comboResetTimer = 0
@@ -283,15 +288,15 @@ export class UltramanGameEngine {
     this.camera.position.copy(this.cameraAnchor)
     this.camera.lookAt(this.lookAnchor)
 
+    const mobileRendering = window.matchMedia('(pointer: coarse)').matches
+    this.renderBudget = new BattleRenderBudget(mobileRendering)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !mobileRendering,
       alpha: false,
       powerPreference: 'high-performance',
     })
-    const dpr = Math.min(window.devicePixelRatio, 2)
-    this.renderer.setPixelRatio(dpr)
-    this.renderer.setSize(w, h, false)
     this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.autoUpdate = !mobileRendering
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -301,8 +306,6 @@ export class UltramanGameEngine {
 
     // 半分辨率选择性 Bloom 后处理管线（阈值 1.04 保障黄昏混凝土与海港明昼底图零泛雾，仅高能光线与计时器辉光）
     this.composer = new EffectComposer(this.renderer)
-    this.composer.setPixelRatio(dpr)
-    this.composer.setSize(w, h)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
@@ -311,10 +314,11 @@ export class UltramanGameEngine {
       1.04,
     )
     this.composer.addPass(this.bloomPass)
-    this.composer.addPass(new OutputPass())
-    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
+    this.outputPass = new OutputPass()
+    this.composer.addPass(this.outputPass)
+    this.applyRenderSettings(w, h)
 
-    this.arena = new ArenaManager(this.scene, this.renderer)
+    this.arena = new ArenaManager(this.scene, this.renderer, mobileRendering ? 768 : 1024)
     this.hero = new HeroController(this.scene, { baseZ: 7.4, motionLibrary: humanoidMotions })
     this.previewHero2 = new HeroController(this.scene, { sideSign: 1, baseZ: 11.2, motionLibrary: humanoidMotions })
     this.previewHero2.root.visible = false
@@ -341,8 +345,26 @@ export class UltramanGameEngine {
 
   public getSnapshotCanvas(): HTMLCanvasElement {
     this.applyViewportResize()
-    this.composer.render()
+    this.renderScene(performance.now(), true)
     return this.renderer.domElement
+  }
+
+  private applyRenderSettings(w: number, h: number): void {
+    const tier = this.renderBudget.tier
+    const settings = renderSettings(tier, w, h, window.devicePixelRatio)
+    this.viewportSettings = settings
+    this.renderer.setDrawingBufferSize(w, h, settings.dpr)
+    // 低档直接绘制仍使用同一套材质、光照和色调映射，只省去全屏 Bloom/合成。
+    if (settings.bloom > 0) {
+      if (this.composer.readBuffer.width !== Math.floor(w * settings.dpr) || this.composer.readBuffer.height !== Math.floor(h * settings.dpr)) {
+        this.composer.setPixelRatio(settings.dpr)
+        this.composer.setSize(w, h)
+      }
+      this.bloomPass.setSize(Math.max(1, Math.floor(w * settings.bloom)), Math.max(1, Math.floor(h * settings.bloom)))
+    }
+    this.renderer.domElement.dataset.renderTier = tier
+    this.renderer.domElement.dataset.renderScale = settings.dpr.toFixed(2)
+    this.lastShadowRender = -Infinity
   }
 
   private applyViewportResize(): boolean {
@@ -356,10 +378,19 @@ export class UltramanGameEngine {
     this.viewportAspect = w / h
     this.camera.aspect = this.viewportAspect
     this.camera.updateProjectionMatrix()
-    this.renderer.setSize(w, h, false)
-    this.composer.setSize(w, h)
-    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)))
+    this.renderBudget.resetSamples()
+    this.applyRenderSettings(w, h)
     return true
+  }
+
+  private renderScene(now: number, forceShadow = false): void {
+    const { shadowMs, bloom } = this.viewportSettings
+    if (shadowMs > 0 && (forceShadow || now - this.lastShadowRender >= shadowMs - 1)) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.lastShadowRender = now
+    }
+    if (bloom > 0) this.composer.render()
+    else this.renderer.render(this.scene, this.camera)
   }
 
   public setMenuPreviewMode(mode: GameMode) {
@@ -999,9 +1030,8 @@ export class UltramanGameEngine {
     const spec = MONSTER_WAVES[index]!
     this.audio.setMonster(spec.id)
     this.feetTracked = false
-    this.punchChain = 0
+    this.punchChain.reset()
     this.manualPunchCycle = 0
-    this.chainTimeLeft = 0
     this.pendingMeleeStrike = null
     this.pendingSwing = null
     this.bufferedInput = null
@@ -1679,11 +1709,8 @@ export class UltramanGameEngine {
       return
     }
 
-    this.punchChain = this.chainTimeLeft > 0 && this.lastPunchSide !== side ? this.punchChain + 1 : 1
-    const isFinisher = this.punchChain >= 3 || style === 'uppercut'
-    if (this.punchChain >= 3) this.punchChain = 3
-    this.lastPunchSide = side
-    this.chainTimeLeft = isFinisher ? 0 : 1.85
+    const punchLink = this.punchChain.begin(side, this.elapsedTime)
+    const isFinisher = punchLink === 3 || style === 'uppercut'
 
     const mapped = this.mapPunchToHeroAction(side, style, isFinisher)
     this.pendingMeleeStrike = null
@@ -1715,6 +1742,7 @@ export class UltramanGameEngine {
             : 26
     const finalDmg = Math.round(baseDmg * (0.8 + power * 0.35) * this.totalDamageMul)
     this.pendingMeleeStrike = {
+      punchLink,
       damage: finalDmg,
       impact: mapped.impact,
       style,
@@ -1726,12 +1754,12 @@ export class UltramanGameEngine {
       previousPoint: this.kaiju.root.worldToLocal(this.hero.getKnucklePosition(side)),
       previousProgress: 0,
     }
-    if (isFinisher) this.punchChain = 0
     this.emitHud()
   }
 
   private executeKick(side: 'left' | 'right', instant = false) {
     if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return
+    this.punchChain.reset()
     const useRoundhouse = this.kickAltCount++ % 2 === 1
     const action: TimedStrike = useRoundhouse
       ? side === 'left' ? 'roundhouse-left' : 'roundhouse-right'
@@ -2049,8 +2077,6 @@ export class UltramanGameEngine {
         '#fef08a',
         true,
         'heavy',
-        undefined,
-        'mid',
       )
     } else {
       const spec = MONSTER_WAVES[this.waveIndex]!
@@ -2101,15 +2127,22 @@ export class UltramanGameEngine {
     color: string,
     isCritical = false,
     impact: Impact = 'light',
-    punchSide?: 'left' | 'right',
-    hitHeight: StrikeHeight = 'mid',
-    contactWorldPos?: THREE.Vector3,
-    punchStyle?: PunchStyle,
+    contact?: {
+      energy: number
+      side?: 'left' | 'right'
+      height?: StrikeHeight
+      point?: THREE.Vector3
+      strike?: PendingMeleeStrike
+    },
   ) {
     if (this.phase !== 'fighting' || this.monsterHp <= 0) return
 
     const spec = MONSTER_WAVES[this.waveIndex]!
-    const res = this.kaiju.encounter.receiveHit(amount, impact, spec, punchStyle)
+    const melee = contact?.strike
+    const punchSide = contact?.side
+    const hitHeight = contact?.height ?? 'mid'
+    const punish = !!melee && this.kaiju.encounter.state === 'recovering'
+    const res = this.kaiju.encounter.receiveHit(amount, impact, spec, melee?.style)
 
     // 杰顿波状护盾吸收光线/光弹后立即反吐火球！
     if (res.reflectedByShield) {
@@ -2149,13 +2182,40 @@ export class UltramanGameEngine {
       this.monsterHp = Math.max(0, this.monsterHp - res.damage)
     }
 
+    const hitPos = contact?.point ?? this.kaiju.getTargetCenter(hitHeight)
+    if (!contact?.point && punchSide) hitPos.x += punchSide === 'left' ? -1.4 : 1.4
+
+    if (res.defendedBy) {
+      // Chip damage is real, but neither a shield nor an illusion is a body hit.
+      const guard = res.defendedBy === 'guard'
+      const tint = guard ? 0x93c5fd : 0xc084fc
+      if (guard) this.audio.playGuardBlock()
+      else this.audio.playDeflect()
+      this.effects.spawnBurst(hitPos, tint, 6, 12, 0.6)
+      this.spawnFloatingAtWorld(hitPos, `${guard ? 'GUARD' : 'DECOY'} -${res.damage}`,
+        guard ? '#93c5fd' : '#c084fc', 1, 'guard')
+      if (this.monsterHp <= 0) this.onMonsterDefeated(false)
+      this.emitHud()
+      return
+    }
+
     this.combo += 1
     this.maxCombo = Math.max(this.maxCombo, this.combo)
     this.comboResetTimer = 3.8
     this.score += res.damage * (10 + Math.min(25, this.combo))
 
-    const hitPos = contactWorldPos ? contactWorldPos.clone() : this.kaiju.getTargetCenter(hitHeight)
-    if (!contactWorldPos && punchSide) hitPos.x += punchSide === 'left' ? -1.4 : 1.4
+    if (contact) {
+      this.gainEnergy(contact.energy)
+      this.audio.playImpact(spec.armorMaterial, impact === 'heavy' || impact === 'disc' || res.guardBroken, this.combo,
+        punchSide === 'left' ? -0.35 : punchSide === 'right' ? 0.35 : 0)
+    }
+    if (melee) {
+      this.hero.confirmStrikeContact(melee.isFinisher || melee.impact === 'heavy')
+      if (melee.punchLink && punchSide) {
+        this.punchChain.confirm(melee.punchLink, punchSide, this.elapsedTime, melee.isFinisher)
+        if (melee.punchLink === 3) this.showBanner('bannerTriple', 0.9)
+      }
+    }
 
     if (impact === 'beam' && !res.guardBroken) this.kaiju.receiveBeamPulse()
     else this.kaiju.triggerHitReaction(isCritical || res.guardBroken ? 1 : 0.78, punchSide, hitHeight)
@@ -2199,15 +2259,13 @@ export class UltramanGameEngine {
       this.effects.spawnDebris(hitPos, 9, 16)
       this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 5.4)
       this.effects.spawnImpactRing(hitPos, 0xfef08a, 8.2)
-    } else if (impact === 'light') {
+    } else if (impact === 'light' || impact === 'bolt') {
       this.addHitStop(0.018)
-      this.effects.spawnEnergyShockSphere(hitPos, 0x38bdf8, 3.6)
-      this.effects.spawnImpactRing(hitPos, this.heroProfile.burstColor, 5.0)
     }
 
     this.spawnFloatingAtWorld(
       hitPos.clone().add(new THREE.Vector3(0, 1.8, 0)),
-      `${res.counterInterrupted ? 'COUNTER ' : res.guardBroken ? 'BREAK ' : ''}-${res.damage}${isCritical || res.counterInterrupted ? '!' : ''}`,
+      `${res.counterInterrupted ? 'COUNTER ' : res.guardBroken ? 'BREAK ' : punish ? 'PUNISH ' : ''}-${res.damage}${isCritical || res.counterInterrupted ? '!' : ''}`,
       res.counterInterrupted ? '#fde047' : res.guardBroken ? '#fb923c' : color,
       isCritical || res.guardBroken || res.counterInterrupted ? 1.4 : 1.06,
       isCritical || res.guardBroken || res.counterInterrupted ? 'crit' : 'normal',
@@ -2386,8 +2444,7 @@ export class UltramanGameEngine {
     }
 
     // 4. 英雄实打实受击（方向/重击分化 + 皮套闪红 + 试招靶场不致死）
-    this.chainTimeLeft = 0
-    this.punchChain = 0
+    this.punchChain.reset()
     this.combo = 0
     const actualDmg = this.gameMode === 'practice' ? 0 : damage
     this.heroHp = Math.max(0, this.heroHp - actualDmg)
@@ -2489,9 +2546,12 @@ export class UltramanGameEngine {
     this.lastTimestamp = now
     // 画布重建与下一次绘制必须在同一帧完成，避免显示刚被清空的缓冲区。
     const resized = this.applyViewportResize()
-    if (this.paused) {
-      if (resized) this.composer.render()
+    if (document.hidden || this.paused) {
+      if (resized && !document.hidden) this.renderScene(now, true)
       return
+    }
+    if (!resized && this.assetsReady && this.switchingTarget === null && this.renderBudget.observe(deltaMs)) {
+      this.applyRenderSettings(this.viewportWidth, this.viewportHeight)
     }
     this.elapsedTime += rawDt
 
@@ -2509,7 +2569,7 @@ export class UltramanGameEngine {
     }
 
     this.stepSimulation(dt, rawDt, now)
-    this.composer.render()
+    this.renderScene(now)
   }
 
   private stepSimulation(dt: number, rawDt: number, nowMs: number) {
@@ -2540,8 +2600,6 @@ export class UltramanGameEngine {
       this.skillBannerTimer = Math.max(0, this.skillBannerTimer - dt)
       if (this.skillBannerTimer <= 0) this.skillBannerKey = null
     }
-    this.chainTimeLeft = Math.max(0, this.chainTimeLeft - rawDt)
-    if (this.chainTimeLeft === 0) this.punchChain = 0
     if (this.combo > 0) {
       this.comboResetTimer -= dt
       if (this.comboResetTimer <= 0) this.combo = 0
@@ -2852,13 +2910,8 @@ export class UltramanGameEngine {
       const contact = this.kaiju.traceStrike(from, to, st.isKick ? 0.85 : 0.65)
       if (contact) {
         this.pendingMeleeStrike = null
-        this.gainEnergy(st.isFinisher ? 16 : 11)
-        const spec = MONSTER_WAVES[this.waveIndex]!
-        this.audio.playImpact(spec.armorMaterial, st.impact === 'heavy', this.combo + 1,
-          side === 'left' ? -0.35 : 0.35)
-        if (st.isFinisher && !st.isKick) this.showBanner('bannerTriple', 0.9)
-        this.applyDamageToMonster(st.damage, st.color, st.isCritical, st.impact, side,
-          contact.height, contact.point, st.style)
+        this.applyDamageToMonster(st.damage, st.color, st.isCritical, st.impact,
+          { ...contact, side, strike: st, energy: st.isFinisher ? 16 : 11 })
         return
       }
     }
@@ -2869,7 +2922,6 @@ export class UltramanGameEngine {
 
   private stepCombat(dt: number, rawDt: number) {
     this.stageTimer += rawDt
-    const spec = MONSTER_WAVES[this.waveIndex]!
 
     this.resolveMeleeContact()
     if (this.phase !== 'fighting') return
@@ -3028,21 +3080,11 @@ export class UltramanGameEngine {
         if (proj.pos.z <= kaijuCenter.z + 3.8) {
           proj.hitTriggered = true
           if (proj.kind === 'palm-bolt') {
-            this.gainEnergy(10)
-            this.audio.playImpact(spec.armorMaterial, false, this.combo + 1)
-            this.applyDamageToMonster(proj.damage, '#67e8f9', false, 'light', proj.punchSide)
+            this.applyDamageToMonster(proj.damage, '#67e8f9', false, 'bolt', { energy: 10, side: proj.punchSide })
           } else if (proj.kind === 'kick-wave') {
-            this.gainEnergy(16)
-            this.audio.playImpact(spec.armorMaterial, true, this.combo + 1)
-            this.applyDamageToMonster(proj.damage, '#fb923c', true, 'heavy')
+            this.applyDamageToMonster(proj.damage, '#fb923c', true, 'heavy', { energy: 16 })
           } else if (proj.kind === 'ultra-disc') {
-            this.gainEnergy(18)
-            this.audio.playImpact(spec.armorMaterial, true, this.combo + 1)
-            if (this.kaiju.encounter.state === 'windup') {
-              this.kaiju.encounter.enter('staggered')
-              this.showBanner('bannerInterrupt', 1.0)
-            }
-            this.applyDamageToMonster(proj.damage, '#67e8f9', true, 'disc')
+            this.applyDamageToMonster(proj.damage, '#67e8f9', true, 'disc', { energy: 18 })
           }
         }
       } else {
@@ -3406,7 +3448,7 @@ export class UltramanGameEngine {
       guardStamina: Math.round(this.guardStamina),
       energy: Math.round(this.energy),
       score: Math.round(this.score),
-      punchChain: this.punchChain,
+      punchChain: this.punchChain.count(this.elapsedTime),
       combo: this.combo,
       maxCombo: this.maxCombo,
       perfectGuards: this.perfectGuards,
@@ -3464,6 +3506,8 @@ export class UltramanGameEngine {
     this.arena.dispose()
     this.hero.dispose()
     this.previewHero2.dispose()
+    this.bloomPass.dispose()
+    this.outputPass.dispose()
     this.composer.dispose()
     this.renderer.dispose()
     if (this.renderer.domElement.parentElement === this.container) {

@@ -28,7 +28,7 @@ export type EncounterEvent =
   | 'absorb-start'
   | 'absorb-release'
 
-export type Impact = 'light' | 'heavy' | 'beam' | 'disc'
+export type Impact = 'light' | 'heavy' | 'bolt' | 'beam' | 'disc'
 export const WINDUP_TIME = 1.25
 export const STRIKE_CONTACT_TIME = 0.28
 const STRIKE_DURATION = 0.72
@@ -44,6 +44,7 @@ export function strikeExtension(time: number): number {
 
 export interface HitResolution {
   damage: number
+  defendedBy?: 'guard' | 'illusion'
   absorbed: boolean
   guardBroken: boolean
   illusionBroken: boolean
@@ -116,6 +117,8 @@ export class KaijuEncounter {
     punchStyle?: PunchStyle,
   ): HitResolution {
     const state = this.state
+    const isEnergyShot = kind === 'bolt' || kind === 'beam' || kind === 'disc'
+    const isLight = kind === 'light' || kind === 'bolt'
     if (state === 'grapple' || state === 'thrown' || state === 'dying') {
       return {
         damage: 0,
@@ -164,6 +167,7 @@ export class KaijuEncounter {
       this.specialHintKey = 'breakIllusion'
       return {
         damage: Math.round(base * 0.28),
+        defendedBy: 'illusion',
         absorbed: false,
         guardBroken: false,
         illusionBroken: false,
@@ -174,7 +178,7 @@ export class KaijuEncounter {
 
     // 加恩Q 巨瞳吸收状态：正面光线/光轮会被吸入蓄能，近身拳脚可强行打断
     if (state === 'absorbing') {
-      if (kind === 'beam' || kind === 'disc') {
+      if (isEnergyShot) {
         this.absorbedCharge = Math.min(3, this.absorbedCharge + 1)
         this.specialHintKey = 'ganqAbsorb'
         return {
@@ -223,7 +227,7 @@ export class KaijuEncounter {
 
     // 护盾防御态（海帕杰顿波状护盾专克光线，手刀劈/重击/飞踢直接破盾）
     if (state === 'guarding') {
-      if (spec.id === 'zetton' && (kind === 'beam' || kind === 'disc')) {
+      if (spec.id === 'zetton' && isEnergyShot) {
         this.absorbedCharge = Math.min(3, this.absorbedCharge + 1)
         this.specialHintKey = 'zettonShield'
         return {
@@ -235,11 +239,12 @@ export class KaijuEncounter {
           counterInterrupted: false,
         }
       }
-      if (kind === 'light' && punchStyle !== 'chop') {
+      if (isLight && punchStyle !== 'chop') {
         this.specialHintKey =
           spec.id === 'zetton' ? 'zettonShield' : 'breakGuard'
         return {
           damage: Math.round(base * 0.34),
+          defendedBy: 'guard',
           absorbed: false,
           guardBroken: false,
           illusionBroken: false,
@@ -279,7 +284,7 @@ export class KaijuEncounter {
     // 常规态：带甲怪兽（机械哥莫拉/海帕杰顿）连续吃 4 轻直拳触发护盾反制
     if (state === 'idle' || state === 'hit') {
       const armored = spec.id === 'gomora-mecha' || spec.id === 'zetton'
-      const countsAsLight = kind === 'light' && punchStyle !== 'hook' && punchStyle !== 'chop'
+      const countsAsLight = isLight && punchStyle !== 'hook' && punchStyle !== 'chop'
       this.lightHits = countsAsLight ? this.lightHits + 1 : 0
       if (armored && this.lightHits >= 4) {
         this.lightHits = 0

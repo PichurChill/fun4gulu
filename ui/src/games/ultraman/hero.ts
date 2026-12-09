@@ -1006,6 +1006,15 @@ export class HeroController {
     return this.actionTime < this.strikeChainTime
   }
 
+  /** A clean contact allows a follow-up after extension; blocks and whiffs use
+   * the original recovery. Keep enough recoil on a kick or finisher to read it. */
+  public confirmStrikeContact(heavy: boolean) {
+    const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    const retractAt = phase.end + (heavy ? 0.20 : 0.08)
+    this.strikeChainTime = Math.min(this.strikeChainTime, this.actionDuration * retractAt)
+    this.cameraStrikeRecovery = Math.min(this.cameraStrikeRecovery, Math.max(0, this.strikeChainTime - this.actionTime))
+  }
+
   public triggerAction(action: HeroAction, duration: number, instant = false) {
     this.strikeChainTime = 0
     const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)

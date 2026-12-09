@@ -7,6 +7,7 @@ import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
 import { HERO_IDS, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
+import type { TrackedPose } from '@/games/ultraman/poseTracker'
 import type {
   BattleHudState,
   CombatStyle,
@@ -373,44 +374,50 @@ const moveGuideItems = computed(() => {
 let engine: UltramanGameEngine | null = null
 const poseTracker = new UltraPoseTracker()
 let poseCtx: CanvasRenderingContext2D | null = null
+let latestRadar: { pose: TrackedPose | null; width: number; height: number } | null = null
+let radarFrame: number | null = null
+let lastRadarPaint = -Infinity
+const compactRadar = window.matchMedia('(pointer: coarse)').matches
 const pressedKeys = new Set<string>()
 const floatTimers = new Map<number, number>()
+
+function paintRadar() {
+  radarFrame = null
+  const canvas = poseCanvasRef.value
+  if (!canvas || !latestRadar || radarMinimized.value || document.hidden) return
+  const { pose, width, height } = latestRadar
+  lastRadarPaint = performance.now()
+  if (width > 0 && height > 0) {
+    const targetW = width >= height ? 320 : 240
+    const targetH = Math.max(120, Math.round((targetW * height) / width))
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW
+      canvas.height = targetH
+    }
+  }
+  if (poseCtx?.canvas !== canvas) poseCtx = canvas.getContext('2d')
+  if (!poseCtx) return
+  drawTacticalSkeleton(
+    poseCtx, canvas.width, canvas.height,
+    [pose?.landmarks], showSkeleton.value && hud.phase !== 'victory', false,
+    [pose?.leftHandLandmarks, pose?.rightHandLandmarks],
+    { distanceHint: hud.distanceHint, activeCue: hud.activeGestureCue, chargeProgress: hud.chargeProgress },
+  )
+}
+
+function scheduleRadar(force = false) {
+  if (radarMinimized.value || radarFrame !== null || !latestRadar) return
+  if (!force && compactRadar && performance.now() - lastRadarPaint < 46) return
+  radarFrame = requestAnimationFrame(paintRadar)
+}
+
+watch([radarMinimized, showSkeleton], () => scheduleRadar(true))
 
 poseTracker.onPoses = (poses, now, width, height) => {
   const primary = poses[0] ?? null
   if (width > 0 && height > 0) {
     const nextAspect = width / height
-    if (Math.abs(camAspect.value - nextAspect) > 0.01) {
-      camAspect.value = nextAspect
-    }
-  }
-  const canvas = poseCanvasRef.value
-  if (canvas) {
-    if (width > 0 && height > 0) {
-      const targetW = width >= height ? 320 : 240
-      const targetH = Math.max(120, Math.round((targetW * height) / width))
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW
-        canvas.height = targetH
-      }
-    }
-    if (!poseCtx) poseCtx = canvas.getContext('2d')
-    if (poseCtx) {
-      drawTacticalSkeleton(
-        poseCtx,
-        canvas.width,
-        canvas.height,
-        [primary?.landmarks],
-        showSkeleton.value && hud.phase !== 'victory',
-        false,
-        [primary?.leftHandLandmarks, primary?.rightHandLandmarks],
-        {
-          distanceHint: hud.distanceHint,
-          activeCue: hud.activeGestureCue,
-          chargeProgress: hud.chargeProgress,
-        },
-      )
-    }
+    if (Math.abs(camAspect.value - nextAspect) > 0.01) camAspect.value = nextAspect
   }
   engine?.feedPoseLandmarks(
     primary?.landmarks ?? null,
@@ -428,6 +435,9 @@ poseTracker.onPoses = (poses, now, width, height) => {
         }
       : null,
   )
+  // 同步推理返回后先交输入，雷达只画最新数据，折叠时不占绘制预算。
+  latestRadar = { pose: primary, width, height }
+  scheduleRadar()
 }
 
 poseTracker.onError = (err) => {
@@ -446,6 +456,10 @@ function clearPhotoTimers() {
 function stopCameraTracking() {
   clearPhotoTimers()
   poseTracker.stop(videoRef.value)
+  latestRadar = null
+  lastRadarPaint = -Infinity
+  if (radarFrame !== null) cancelAnimationFrame(radarFrame)
+  radarFrame = null
   if (poseCtx && poseCanvasRef.value) {
     poseCtx.clearRect(0, 0, poseCanvasRef.value.width, poseCanvasRef.value.height)
   }

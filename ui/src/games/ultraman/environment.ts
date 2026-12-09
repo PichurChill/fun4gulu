@@ -184,6 +184,7 @@ export class ArenaManager {
   constructor(
     private readonly scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
+    shadowSize = 1024,
   ) {
     this.pmrem = new THREE.PMREMGenerator(renderer)
     this.pmrem.compileEquirectangularShader()
@@ -215,7 +216,7 @@ export class ArenaManager {
 
     this.sun.castShadow = true
     // 1024 阴影贴图配合略扩的战斗核心视锥，完整承接低角度夕阳斜长巨影并保持轻量 Pass 耗时
-    this.sun.shadow.mapSize.set(1024, 1024)
+    this.sun.shadow.mapSize.set(shadowSize, shadowSize)
     Object.assign(this.sun.shadow.camera, {
       left: -26,
       right: 26,
