@@ -50,6 +50,11 @@ const router = createRouter({
       component: () => import('../views/UltramanView.vue')
     },
     {
+      path: '/ultraman/rope',
+      name: 'ultraman-rope',
+      component: () => import('../views/UltramanRopeView.vue')
+    },
+    {
       path: '/ultraman/split',
       name: 'ultraman-split',
       component: () => import('../views/UltramanSplitView.vue')

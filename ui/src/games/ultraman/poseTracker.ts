@@ -319,7 +319,7 @@ export class UltraPoseTracker {
     this.highIntensityCombat = active
   }
 
-  public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1): Promise<void> {
+  public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1, trackHands = true): Promise<void> {
     if (!video) throw new Error('Video element unavailable')
     const session = ++this.session
     this.filterBanks[0].reset()
@@ -375,7 +375,7 @@ export class UltraPoseTracker {
       }
       this.landmarker = landmarker
 
-      if (maxPoses === 1) {
+      if (maxPoses === 1 && trackHands) {
         const handLandmarker = await createHandTracker(delegate)
         if (session !== this.session) {
           handLandmarker.close()

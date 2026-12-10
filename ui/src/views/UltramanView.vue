@@ -37,6 +37,7 @@ const mainEntries = [
   { id: 'solo-kaiju', title: 'onePlayer', desc: 'onePlayerDesc', players: '1P' },
   { id: 'coop-kaiju', title: 'twoPlayerCoop', desc: 'twoPlayerCoopDesc', players: '2P' },
   { id: 'versus', title: 'versusTitle', desc: 'versusDesc', players: '2P' },
+  { id: 'rope', title: 'ropeTitle', desc: 'ropeDesc', players: '1–2P' },
   { id: 'dojo', title: 'dojoTitle', desc: 'dojoDesc', players: '1P' },
   { id: 'mocap', title: 'mocapTitle', desc: 'mocapDesc', players: '1P' },
 ] as const
@@ -704,6 +705,7 @@ function focusMainEntry(entry: MainEntryId) {
 }
 
 function enterMainEntry(entry: MainEntryId) {
+  if (entry === 'rope') { void router.push({ name: 'ultraman-rope' }); return }
   engine?.audio.unlock()
   focusedMainEntry.value = entry
   if (entry === 'solo-kaiju') {
