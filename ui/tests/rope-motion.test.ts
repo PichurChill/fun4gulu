@@ -3,114 +3,283 @@ import { test } from 'node:test'
 import { RopeMotionCounter, startRopeCamera } from '../src/games/ultraman-rope/motion.ts'
 import type { PoseLandmark } from '../src/games/ultraman/types'
 
-/** 左右站位均为镜像视频中的坐标；上下位移按固定身高生成。 */
-function pose(x = 0.5, rise = 0, bend = 0) {
+interface Frame {
+  x?: number
+  angle?: number
+  size?: number
+  aspect?: number
+  rise?: number
+  plane?: 'side' | 'depth' | 'line'
+  right?: boolean
+  rightAngle?: number
+}
+function pose({
+  x = 0.5,
+  angle,
+  size = 0.23,
+  aspect = 1,
+  rise = 0,
+  plane = 'depth',
+  right = true,
+  rightAngle,
+}: Frame = {}) {
   const points: PoseLandmark[] = Array.from({ length: 33 }, () => ({
     x: 1 - x,
     y: 0.5,
     visibility: 0,
   }))
-  for (const [i, y] of [
-    [11, 0.28],
-    [12, 0.28],
-    [23, 0.54],
-    [24, 0.54],
-    [25, 0.7],
-    [26, 0.7],
-    [27, 0.9],
-    [28, 0.9],
-  ] as const) {
-    points[i] = {
-      x: 1 - x + (i % 2 ? -0.03 : 0.03),
-      y: y - rise + (i <= 24 ? bend : i <= 26 ? bend / 2 : 0),
-      visibility: 1,
-    }
+  for (const i of [0, 1] as const) {
+    const side = i ? 1 : -1
+    const phase = i === 0 ? angle : right ? (rightAngle ?? angle) : undefined
+    const dy = phase !== undefined ? Math.sin(phase) * size * 0.22 : 0
+    const dx = phase !== undefined ? (Math.cos(phase) * size * 0.16) / aspect : 0
+    const put = (n: number, width: number, y: number, z = 0) =>
+      (points[n + i] = {
+        x: 1 - x + (side * width * size) / aspect,
+        y: 0.24 - rise + y * size,
+        z,
+        visibility: 0.99,
+      })
+    put(11, 0.3, 0)
+    put(13, 0.4, 0.8)
+    put(15, 0.53, 0.79, (-0.19 * size) / aspect + (plane === 'depth' ? dx : 0))
+    points[15 + i]!.y += dy
+    if (plane === 'side') points[15 + i]!.x += side * dx
+    put(23, 0.25, 1)
+    put(27, 0.24, 2.48)
   }
+  points[0] = { x: 1 - x, y: 0.24 - rise - size * 0.32, visibility: 0.99 }
   return { mirroredCenterX: x, landmarks: points }
 }
-function setup(players: 1 | 2 = 1, style: 'jump' | 'quiet' = 'jump') {
+function setup(players: 1 | 2 = 1, style: 'jump' | 'quiet' = 'jump', aspect = 1, sampleMs = 40) {
   let now = 0
-  const jumps: number[] = []
+  const jumps: [number, number][] = []
   const statuses: string[] = []
+  const heroes: number[] = []
   const counter = new RopeMotionCounter({
     players,
     style,
-    onJump: (p) => jumps.push(p),
+    onJump: (p, turns) => jumps.push([p, turns]),
     onStatus: (s) => statuses.push(s),
+    onHeroGesture: (p) => heroes.push(p),
   })
   const frames = (poses: ReturnType<typeof pose>[], n = 1) => {
-    for (let i = 0; i < n; i++) counter.frame(poses, (now += 40))
+    for (let i = 0; i < n; i++) counter.frame(poses, (now += sampleMs), aspect)
   }
-  return { frames, jumps, statuses }
+  const spin = (
+    turns: number,
+    fn: (angle: number) => ReturnType<typeof pose>[],
+    framesPerTurn = 18,
+  ) => {
+    for (let i = 0; i <= framesPerTurn * turns; i++) frames(fn((i * 2 * Math.PI) / framesPerTurn))
+  }
+  return { frames, spin, jumps, statuses, heroes }
 }
 
-test('camera: settle on full-body before counting; held poses, one-frame spikes and one raised foot do not repeat', () => {
-  const { frames, jumps, statuses } = setup()
-  frames([pose()], 16)
+test('default scores coordinated depth cycles in place, not jumps alone, a held pose, a single hand, or vertical pumping', () => {
+  const { frames, spin, jumps, statuses } = setup()
+  frames([pose()], 15)
   assert.deepEqual(statuses, ['calibrating', 'ready'])
-  frames([pose(0.5, 0.045)])
-  frames([pose()], 5)
-  const oneFoot = pose(0.5, 0.045)
-  oneFoot.landmarks[28]!.y = 0.9
-  frames([oneFoot], 7)
-  frames([pose()], 5)
-  frames([pose(0.5, 0, 0.06)], 6)
-  frames([pose()], 5)
-  assert.equal(jumps.length, 0)
-  frames([pose(0.5, 0.045)], 15)
-  assert.deepEqual(jumps, [0])
-  frames([pose()], 4)
-  frames([pose(0.5, 0.045)], 3)
-  assert.deepEqual(jumps, [0, 0])
+  spin(3, (angle) => [pose({ rise: Math.max(0, Math.sin(angle)) * 0.04 })])
+  spin(3, (angle) => [pose({ angle, right: false })])
+  spin(3, (angle) => [pose({ angle, plane: 'line' })])
+  frames([pose()], 20)
+  assert.deepEqual(jumps, [])
+  spin(4, (angle) => [pose({ angle })])
+  assert.ok(jumps.length >= 3 && jumps.length <= 4, JSON.stringify(jumps))
+  assert.ok(jumps.every(([p, turns]) => p === 0 && turns === 1))
+  const count = jumps.length
+  frames([pose()], 40)
+  assert.equal(jumps.length, count)
 })
 
-test('quiet camera: counts a bend on returning upright, not at the bottom, without requiring a jump', () => {
-  const { frames, jumps } = setup(1, 'quiet')
-  frames([pose()], 16)
-  frames([pose(0.5, 0.055)], 5)
-  frames([pose()], 5)
-  frames([pose(0.5, 0, 0.003)], 5)
-  assert.deepEqual(jumps, [])
-  frames([pose(0.5, 0, 0.06)], 17)
-  assert.deepEqual(jumps, [])
-  frames([pose()], 8)
-  assert.deepEqual(jumps, [0])
-  frames([pose(0.5, 0, 0.09)], 3)
-  frames([pose()], 3)
-  assert.deepEqual(jumps, [0, 0])
+test('quiet counts two arms without jumping in a narrow portrait frame, with feet out of frame', () => {
+  const aspect = 9 / 16
+  const { frames, spin, jumps } = setup(1, 'quiet', aspect)
+  const cropped = (angle?: number) => {
+    const p = pose({ angle, plane: 'side', size: 0.33, aspect })
+    p.landmarks[27]!.y = 1.05
+    p.landmarks[28]!.y = 1.05
+    return p
+  }
+  frames([cropped()], 15)
+  spin(4, (angle) => [cropped(angle + Math.PI / 2)])
+  assert.ok(jumps.length >= 3 && jumps.length <= 4, JSON.stringify(jumps))
 })
 
-test('camera: dropping a player does not credit their partner, and camera loss cancels a pending rep', () => {
-  const { frames, jumps, statuses } = setup(2, 'quiet')
-  frames([pose(0.7), pose(0.28)], 16)
-  frames([pose(0.28, 0, 0.07), pose(0.7)], 4)
-  frames([pose(0.7, 0, 0.07)], 8)
-  frames([pose(0.7)], 4)
-  assert.deepEqual(jumps, [1])
-  assert.ok(statuses.includes('lost'))
-  frames([pose(0.7), pose(0.28)], 16)
+test('two players preserve mirrored lane identity despite pose result ordering; tracking loss clears partial swings', () => {
+  const { frames, spin, jumps, statuses } = setup(2)
+  frames([pose({ x: 0.72 }), pose({ x: 0.28 })], 14)
+  spin(3, (angle) => [pose({ x: 0.72 }), pose({ x: 0.28, angle })])
+  assert.ok(jumps.length >= 2)
+  assert.ok(jumps.every(([player]) => player === 0))
+  frames([], 6)
+  assert.equal(statuses.at(-1), 'lost')
+  const count = jumps.length
+  frames([pose({ x: 0.28 }), pose({ x: 0.72 })], 14)
   assert.equal(statuses.at(-1), 'ready')
-  frames([pose(0.28, 0, 0.07), pose(0.7, 0, 0.07)], 4)
-  frames([], 1)
-  frames([pose(0.7), pose(0.28)], 17)
-  assert.deepEqual(jumps, [1])
-  frames([pose(0.28, 0, 0.07), pose(0.7, 0, 0.07)], 4)
-  frames([pose(0.7), pose(0.28)], 3)
-  assert.deepEqual(jumps, [1, 0, 1])
+  spin(3, (angle) => [pose({ x: 0.28 }), pose({ x: 0.72, angle })])
+  assert.ok(jumps.length >= count + 2)
+  assert.ok(jumps.slice(count).every(([player]) => player === 1))
 })
 
-test('camera: cropped/low-confidence ankles and ambiguous two-person lanes never score', () => {
-  const { frames, jumps, statuses } = setup(2)
-  frames([pose(0.28), pose(0.72)], 16)
-  const partial = pose(0.28, 0.055)
-  partial.landmarks[27]!.visibility = 0.25
-  const cropped = pose(0.72, 0.055)
-  cropped.landmarks[28]!.y = 1.01
-  frames([partial, cropped], 8)
+test('two projection planes do not duplicate rewards; never claim sensed double-under', () => {
+  const { frames, spin, jumps } = setup()
+  frames([pose()], 15)
+  spin(6, (angle) => {
+    const p = pose({ angle, plane: 'side' })
+    for (const i of [15, 16] as const) p.landmarks[i]!.z! += 0.04 * Math.cos(angle)
+    return [p]
+  })
+  assert.ok(jumps.length >= 5 && jumps.length <= 6, JSON.stringify(jumps))
+  assert.ok(jumps.every(([, turns]) => turns === 1))
+})
+
+test('low confidence, cropped wrists, and overlapping lane occupants never score', () => {
+  const { frames, spin, jumps, statuses } = setup(2)
+  frames([pose({ x: 0.28 }), pose({ x: 0.72 })], 15)
+  spin(3, (angle) => {
+    const partial = pose({ x: 0.28, angle })
+    partial.landmarks[15]!.visibility = 0.25
+    const cropped = pose({ x: 0.72, angle })
+    cropped.landmarks[16]!.x = 1.01
+    return [partial, cropped]
+  })
   assert.ok(statuses.includes('lost'))
-  frames([pose(0.28), pose(0.72)], 16)
-  frames([pose(0.28, 0.06), pose(0.34, 0.06)], 4)
-  frames([pose(0.5, 0.06)], 5)
+  spin(3, (angle) => [pose({ x: 0.28, angle }), pose({ x: 0.34, angle })])
+  assert.deepEqual(jumps, [])
+})
+
+test('arms turning in opposite directions are rejected; a whole turn works with eight camera samples per turn', () => {
+  const { frames, spin, jumps } = setup()
+  frames([pose()], 14)
+  spin(4, (angle) => [pose({ angle, rightAngle: -angle })])
+  assert.deepEqual(jumps, [])
+  frames([pose()], 12)
+  spin(4, (angle) => [pose({ angle })], 8)
+  assert.ok(jumps.length >= 3 && jumps.length <= 4, JSON.stringify(jumps))
+})
+
+test('a budget-limited mobile camera still counts a smooth 400 ms turn sampled at roughly 15 Hz', () => {
+  const { frames, spin, jumps } = setup(1, 'jump', 1, 67)
+  frames([pose()], 12)
+  spin(5, (angle) => [pose({ angle })], 6)
+  assert.ok(jumps.length >= 4 && jumps.length <= 5, JSON.stringify(jumps))
+})
+
+test('two verified airborne cycles in one flight score a double when both feet land; one hand or absent feet cannot', () => {
+  const { frames, spin, jumps } = setup(2, 'jump', 1, 20)
+  frames([pose({ x: 0.28 }), pose({ x: 0.72 })], 30)
+  spin(
+    2.25,
+    (angle) => {
+      const a = pose({ x: 0.28, angle, rise: 0.045 })
+      const b = pose({ x: 0.72, angle, rise: 0.045 })
+      b.landmarks[27]!.visibility = 0.2
+      return [b, a]
+    },
+    11,
+  )
+  assert.ok(jumps.length >= 1, JSON.stringify(jumps))
+  assert.ok(
+    jumps.every(([p, turns]) => p === 1 && turns === 1),
+    JSON.stringify(jumps),
+  )
+  frames([pose({ x: 0.28 }), pose({ x: 0.72 })], 7)
+  assert.deepEqual(
+    jumps.filter(([p]) => p === 0),
+    [[0, 2]],
+  )
+})
+
+test('only one turn in a grounded-to-grounded jump is a single; quiet mode does not claim doubles', () => {
+  for (const style of ['jump', 'quiet'] as const) {
+    const { frames, spin, jumps } = setup(1, style, 1, 20)
+    frames([pose()], 35)
+    spin(style === 'quiet' ? 2.25 : 1.25, (angle) => [pose({ angle, rise: 0.045 })], 11)
+    frames([pose()], 5)
+    assert.ok(jumps.length > 0)
+    if (style === 'jump') assert.equal(jumps.length, 1)
+    assert.ok(jumps.every(([, turns]) => turns === 1))
+  }
+})
+
+test('a single visible floor contact splits adjacent hops instead of falsely combining their rotations', () => {
+  const { frames, jumps } = setup(1, 'jump', 1, 20)
+  frames([pose()], 30)
+  for (let i = 0; i < 28; i++) {
+    frames([pose({ angle: (i * 2 * Math.PI) / 11, rise: i === 13 ? 0 : 0.045 })])
+  }
+  frames([pose()], 4)
+  assert.equal(jumps.length, 2)
+  assert.ok(jumps.every(([, turns]) => turns === 1))
+})
+
+test('small bilateral image-plane forearm strokes paired with a true landing score; pumping only vertically does not', () => {
+  const { frames, jumps } = setup()
+  frames([pose()], 22)
+  function attempt(withLateralTravel: boolean) {
+    for (let i = 0; i <= 13; i++) {
+      const raised = Math.sin((i * Math.PI) / 13)
+      const p = pose({ rise: raised * 0.045 })
+      for (const arm of [0, 1] as const) {
+        const wrist = p.landmarks[15 + arm]!
+        wrist.y += 0.07 * raised
+        if (withLateralTravel) wrist.x += (arm ? -1 : 1) * 0.026 * raised
+      }
+      frames([p])
+    }
+    frames([pose()], 9)
+  }
+  attempt(false)
+  assert.deepEqual(jumps, [])
+  attempt(true)
+  assert.deepEqual(jumps, [[0, 1]])
+})
+
+test('quiet knee-bend scores only after returning upright, with grounded feet; normal mode ignores it', () => {
+  const squat = () => {
+    const p = pose()
+    for (const i of [0, 11, 12, 13, 14, 15, 16, 23, 24]) p.landmarks[i]!.y += 0.06
+    return p
+  }
+  for (const style of ['quiet', 'jump'] as const) {
+    const { frames, jumps } = setup(1, style)
+    frames([pose()], 20)
+    frames([squat()], 14)
+    assert.deepEqual(jumps, [])
+    frames([pose()], 7)
+    assert.deepEqual(jumps, style === 'quiet' ? [[0, 1]] : [])
+    const partial = squat()
+    partial.landmarks[27]!.visibility = 0.1
+    frames([partial], 15)
+    frames([pose()], 7)
+    assert.deepEqual(jumps, style === 'quiet' ? [[0, 1]] : [])
+  }
+})
+
+test('stretching both hands above the head changes each player once; brief, bent or single-arm raises are ignored', () => {
+  const { frames, heroes, jumps } = setup(2)
+  const overhead = (x: number, both = true, bent = false) => {
+    const p = pose({ x })
+    for (const i of both ? [0, 1] : [0]) {
+      const s = p.landmarks[11 + i]!
+      const e = p.landmarks[13 + i]!
+      const w = p.landmarks[15 + i]!
+      Object.assign(e, { x: s.x, y: s.y - 0.085 })
+      Object.assign(w, { x: s.x + (bent ? 0.14 : 0), y: s.y - 0.17 })
+    }
+    return p
+  }
+  frames([pose({ x: 0.28 }), pose({ x: 0.72 })], 14)
+  frames([overhead(0.28), overhead(0.72, false)], 6)
+  frames([pose({ x: 0.28 }), overhead(0.72, true, true)], 15)
+  assert.deepEqual(heroes, [])
+  frames([overhead(0.72), overhead(0.28)], 22)
+  assert.deepEqual(heroes, [0, 1])
+  frames([pose({ x: 0.28 }), overhead(0.72)], 4)
+  frames([overhead(0.72), overhead(0.28)], 18)
+  assert.deepEqual(heroes, [0, 1, 0])
   assert.deepEqual(jumps, [])
 })
 

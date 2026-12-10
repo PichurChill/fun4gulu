@@ -309,6 +309,7 @@ export class UltraPoseTracker {
   private handFilterL = new HandLandmarkFilterBank()
   private handFilterR = new HandLandmarkFilterBank()
   private highIntensityCombat = false
+  private filterByMirroredLane = false
 
   public onPoses: ((poses: TrackedPose[], now: number, width: number, height: number) => void) | null =
     null
@@ -322,6 +323,8 @@ export class UltraPoseTracker {
   public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1, trackHands = true): Promise<void> {
     if (!video) throw new Error('Video element unavailable')
     const session = ++this.session
+    // Rope co-op keeps each filter in its on-screen lane even when the other player exits view.
+    this.filterByMirroredLane = maxPoses === 2 && !trackHands
     this.filterBanks[0].reset()
     this.filterBanks[1].reset()
     this.handFilterL.reset()
@@ -470,8 +473,17 @@ export class UltraPoseTracker {
 
     if (rawPoses.length === 0) return
 
+    const lanes = rawPoses.map((pose) => Number(pose.mirroredCenterX >= 0.5))
+    if (this.filterByMirroredLane) {
+      for (const i of [0, 1] as const) {
+        if (lanes.filter((lane) => lane === i).length !== 1) this.filterBanks[i].reset()
+      }
+    }
     const filteredPoses: TrackedPose[] = rawPoses.map((pose, idx) => {
-      const bank = this.filterBanks[Math.min(idx, 1)]!
+      const lane = lanes[idx]!
+      const uniqueLane = this.filterByMirroredLane && lanes.filter((other) => lane === other).length === 1
+      if (this.filterByMirroredLane && !uniqueLane) return pose
+      const bank = this.filterBanks[uniqueLane ? lane : Math.min(idx, 1)]!
       const smoothed = bank.apply(pose.landmarks, pose.worldLandmarks, now)
       const ls = smoothed.landmarks[11]!
       const rs = smoothed.landmarks[12]!

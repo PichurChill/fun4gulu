@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   dayKey,
+  addPractice,
+  cycleDay,
+  cleanCycles,
+  roundClock,
+  type RopeBook,
   freshRun,
   emptyDay,
   recordHop,
@@ -39,4 +44,31 @@ test('场次归零不抹掉当日记录；损坏的一天不破坏其余历史',
   assert.ok(validGoal(3000))
   assert.ok(!validGoal(3001))
   assert.ok(!validGoal(0))
+})
+
+test('午夜切分练习时间、不重复计场，旧格式保留', () => {
+  const book: RopeBook = {}
+  const midnight = new Date(2026, 1, 17).getTime()
+  addPractice(book, midnight - 1234, midnight + 876, 100, true)
+  addPractice(book, midnight + 1000, midnight + 2000, 100, false)
+  assert.equal(book['2026-02-16']?.elapsed, 1234)
+  assert.equal(book['2026-02-16']?.sessions, 1)
+  assert.equal(book['2026-02-17']?.elapsed, 1876)
+  assert.equal(book['2026-02-17']?.sessions, 0)
+  assert.equal(roundClock(125990), '02:05')
+  const legacy = { jumps: [10, 0], points: 12, best: 5, goal: 100 }
+  assert.deepEqual(parseBook({ '2026-02-15': legacy })['2026-02-15'], {
+    ...legacy,
+    elapsed: 0,
+    sessions: 0,
+  })
+})
+test('百日周期按自然日，不受小时数和夏令时影响', () => {
+  assert.equal(cycleDay('2026-01-01', '2026-04-10'), 100)
+  assert.equal(cycleDay('2026-01-01', '2026-04-11'), 101)
+  assert.deepEqual(cleanCycles(['broken'], '2026-01-01'), ['2026-01-01'])
+  assert.deepEqual(cleanCycles(['2026-04-11', '2026-01-01', '2026-04-11'], ''), [
+    '2026-01-01',
+    '2026-04-11',
+  ])
 })

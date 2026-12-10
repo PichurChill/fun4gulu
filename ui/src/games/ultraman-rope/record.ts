@@ -6,6 +6,8 @@ export interface RopeDay {
   points: number
   best: number
   goal: number
+  elapsed: number
+  sessions: number
 }
 export type RopeBook = Record<string, RopeDay>
 export interface RopeRun {
@@ -25,7 +27,14 @@ export const freshRun = (): RopeRun => ({
   best: 0,
   last: [-Infinity, -Infinity],
 })
-export const emptyDay = (goal: number): RopeDay => ({ jumps: [0, 0], points: 0, best: 0, goal })
+export const emptyDay = (goal: number): RopeDay => ({
+  jumps: [0, 0],
+  points: 0,
+  best: 0,
+  goal,
+  elapsed: 0,
+  sessions: 0,
+})
 export const total = (jumps: Duo<number>) => jumps[0] + jumps[1]
 export function dayKey(date: Date) {
   return [
@@ -53,7 +62,14 @@ export function parseBook(raw: unknown): RopeBook {
       !validGoal(v.goal)
     )
       continue
-    book[k] = { jumps: [v.jumps[0], v.jumps[1]], points: v.points, best: v.best, goal: v.goal }
+    book[k] = {
+      jumps: [v.jumps[0], v.jumps[1]],
+      points: v.points,
+      best: v.best,
+      goal: v.goal,
+      elapsed: count(v.elapsed) ? v.elapsed : 0,
+      sessions: count(v.sessions) ? v.sessions : 0,
+    }
   }
   return book
 }
@@ -78,4 +94,48 @@ export function recordHop(
   day.points += points
   day.best = Math.max(day.best, run.streaks[slot])
   return true
+}
+
+export const CYCLE_DAYS = 100
+function ordinal(key: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return NaN
+  return Date.parse(key + 'T00:00:00Z') / 86_400_000
+}
+export function cycleDay(start: string, day: string) {
+  return ordinal(day) - ordinal(start) + 1
+}
+export function cleanCycles(raw: unknown, fallback: string) {
+  return Array.isArray(raw) &&
+    raw.length &&
+    raw.every((k) => typeof k === 'string' && Number.isFinite(ordinal(k)))
+    ? [...new Set(raw as string[])].sort()
+    : [fallback]
+}
+export function roundClock(ms: number) {
+  const seconds = Math.floor(ms / 1000)
+  return (
+    String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')
+  )
+}
+export function addPractice(
+  book: RopeBook,
+  from: number,
+  to: number,
+  goal: number,
+  newSession: boolean,
+) {
+  if (!(to > from)) return
+  for (let at = from; at < to; ) {
+    const date = new Date(at)
+    const key = dayKey(date)
+    date.setHours(24, 0, 0, 0)
+    const end = Math.min(to, date.getTime())
+    const entry = book[key] ?? (book[key] = emptyDay(goal))
+    entry.elapsed += end - at
+    if (newSession) {
+      entry.sessions++
+      newSession = false
+    }
+    at = end
+  }
 }

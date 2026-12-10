@@ -5,7 +5,16 @@ import { BootContact } from '../ultraman/bootContact'
 import { HERO_PROFILES, type HeroId } from '../ultraman/heroes'
 import { releaseModel } from '../ultraman/releaseModel'
 
-export type RopeTheme = 'harbor' | 'city' | 'nebula'
+export const ROPE_THEMES = [
+  'harbor',
+  'city',
+  'nebula',
+  'alpine',
+  'dunes',
+  'sakura',
+  'aurora',
+] as const
+export type RopeTheme = (typeof ROPE_THEMES)[number]
 const TAU = Math.PI * 2
 const PLAYER_COLORS = [0x4ee2df, 0xffb972] as const
 const clamp = T.MathUtils.clamp
@@ -57,12 +66,15 @@ function backdrop(theme: RopeTheme, w: number, h: number) {
     return (seed >>> 0) / 4294967296
   }
   const sky = c.createLinearGradient(0, 0, 0, h)
-  const shades =
-    theme === 'harbor'
-      ? ['#5899bc', '#a1d5df', '#d6ede1', '#538d99']
-      : theme === 'city'
-        ? ['#716389', '#dc9d93', '#ffdcab', '#706471']
-        : ['#080f35', '#253367', '#605981', '#262c49']
+  const shades = {
+    harbor: ['#5899bc', '#a1d5df', '#d6ede1', '#538d99'],
+    city: ['#716389', '#dc9d93', '#ffdcab', '#706471'],
+    nebula: ['#080f35', '#253367', '#605981', '#262c49'],
+    alpine: ['#5688bc', '#abd4ea', '#f1f7f2', '#c1d7e1'],
+    dunes: ['#b8746c', '#e3a37b', '#f5c887', '#dd9d64'],
+    sakura: ['#aaa9c7', '#ddd1d1', '#f5e6cd', '#b1c2a5'],
+    aurora: ['#0c2543', '#183b59', '#548e9d', '#b7d7d8'],
+  }[theme]
   for (const [i, pos] of [0, 0.37, 0.65, 1].entries()) sky.addColorStop(pos, shades[i]!)
   c.fillStyle = sky
   c.fillRect(0, 0, w, h)
@@ -101,7 +113,295 @@ function backdrop(theme: RopeTheme, w: number, h: number) {
     c.closePath()
     c.fill()
   }
-  if (theme !== 'nebula') {
+  function poly(color: string, ...xy: number[]) {
+    c.fillStyle = color
+    c.beginPath()
+    c.moveTo(xy[0]! * w, xy[1]! * h)
+    for (let i = 2; i < xy.length; i += 2) c.lineTo(xy[i]! * w, xy[i + 1]! * h)
+    c.closePath()
+    c.fill()
+  }
+  if (theme === 'alpine') {
+    poly(
+      '#7196ba',
+      0,
+      0.61,
+      0.18,
+      0.32,
+      0.26,
+      0.41,
+      0.42,
+      0.18,
+      0.56,
+      0.4,
+      0.7,
+      0.27,
+      0.9,
+      0.45,
+      1,
+      0.35,
+      1,
+      1,
+      0,
+      1,
+    )
+    poly(
+      '#eff8ff',
+      0.26,
+      0.41,
+      0.42,
+      0.18,
+      0.56,
+      0.4,
+      0.5,
+      0.36,
+      0.47,
+      0.39,
+      0.41,
+      0.32,
+      0.37,
+      0.37,
+      0.33,
+      0.36,
+    )
+    poly('#d5ebf6', 0.18, 0.32, 0.26, 0.41, 0.21, 0.38, 0.17, 0.42, 0.14, 0.39)
+    poly(
+      '#dcedf9',
+      0.63,
+      0.34,
+      0.7,
+      0.27,
+      0.81,
+      0.37,
+      0.75,
+      0.34,
+      0.72,
+      0.36,
+      0.7,
+      0.32,
+      0.67,
+      0.36,
+    )
+    ridges(h * 0.6, h * 0.039, '#6e9fa7', 5)
+    ridges(h * 0.68, h * 0.03, '#b6d4de', 3)
+    ridges(h * 0.75, h * 0.045, '#cce7ed', 1)
+    for (let i = 0; i < 35; i++) {
+      const x = rand(),
+        y = 0.67 + rand() * 0.18,
+        k = 0.018 + rand() * 0.045
+      poly('#456d76', x - k * 0.42, y, x, y - k, x + k * 0.42, y)
+      poly(
+        '#e4f3f3',
+        x - k * 0.23,
+        y - k * 0.52,
+        x,
+        y - k,
+        x + k * 0.24,
+        y - k * 0.52,
+        x,
+        y - k * 0.59,
+      )
+    }
+  } else if (theme === 'dunes') {
+    ellipse(w * 0.78, h * 0.29, 44 * u, 44 * u, '#fff3cb')
+    poly(
+      '#cb7d69',
+      0,
+      0.62,
+      0.04,
+      0.46,
+      0.15,
+      0.44,
+      0.2,
+      0.39,
+      0.33,
+      0.39,
+      0.39,
+      0.48,
+      0.49,
+      0.5,
+      0.56,
+      0.43,
+      0.67,
+      0.44,
+      0.72,
+      0.5,
+      0.86,
+      0.48,
+      0.92,
+      0.4,
+      1,
+      0.4,
+      1,
+      1,
+      0,
+      1,
+    )
+    poly(
+      '#a96058',
+      0,
+      0.53,
+      0.12,
+      0.53,
+      0.16,
+      0.55,
+      0.31,
+      0.53,
+      0.39,
+      0.57,
+      0.48,
+      0.56,
+      0.62,
+      0.53,
+      0.74,
+      0.58,
+      0.87,
+      0.55,
+      1,
+      0.51,
+      1,
+      1,
+      0,
+      1,
+    )
+    ridges(h * 0.64, h * 0.05, '#d59775', 7)
+    ridges(h * 0.74, h * 0.032, '#e2ad78', 3)
+    ridges(h * 0.82, h * 0.04, '#f1bb82', 2)
+    for (let i = 0; i < 55; i++) {
+      const x = rand() * w,
+        y = (0.77 + rand() * 0.23) * h
+      ellipse(x, y, (3 + rand() * 18) * u, (0.4 + rand()) * u, '#e1a474')
+    }
+  } else if (theme === 'sakura') {
+    ridges(h * 0.55, h * 0.06, '#b9c7ac', 4)
+    ridges(h * 0.63, h * 0.05, '#8fa991', 2)
+    poly('#9dafa6', 0, 0.76, 0.2, 0.72, 0.51, 0.77, 0.68, 0.73, 1, 0.73, 1, 1, 0, 1)
+    poly(
+      '#93594b',
+      0.16,
+      0.63,
+      0.21,
+      0.63,
+      0.21,
+      0.68,
+      0.2,
+      0.68,
+      0.2,
+      0.64,
+      0.17,
+      0.64,
+      0.17,
+      0.68,
+      0.16,
+      0.68,
+    )
+    poly('#725c5b', 0.14, 0.63, 0.18, 0.6, 0.2, 0.6, 0.23, 0.63)
+    for (const [x, y, dir] of [
+      [0.14, 0.75, 1],
+      [0.84, 0.7, -1],
+    ] as const) {
+      line(x * w, y * h, (x + dir * 0.03) * w, (y - 0.22) * h, '#6a5255', 8 * u)
+      line(
+        (x + dir * 0.017) * w,
+        (y - 0.13) * h,
+        (x + dir * 0.17) * w,
+        (y - 0.25) * h,
+        '#785f5e',
+        4 * u,
+      )
+      for (let i = 0; i < 58; i++) {
+        const dx = (rand() - 0.24) * 0.2 * dir,
+          dy = (rand() - 0.5) * 0.14,
+          r = (5 + rand() * 14) * u
+        ellipse(
+          (x + dx) * w,
+          (y - 0.23 + dy) * h,
+          r * 1.35,
+          r,
+          ['#d9929e', '#f4b9c5', '#f9d5db'][i % 3]!,
+        )
+      }
+    }
+    for (let i = 0; i < 41; i++)
+      ellipse(rand() * w, (0.39 + rand() * 0.56) * h, 2.6 * u, 1.35 * u, '#f7d4d9')
+  } else if (theme === 'aurora') {
+    for (let i = 0; i < 90; i++) ellipse(rand() * w, rand() * edge, u, u, '#d2e9f3')
+    for (let i = 0; i < 5; i++) {
+      const a = c.createLinearGradient(0, h * 0.14, 0, h * 0.5)
+      a.addColorStop(0, 'rgba(111,237,205,0)')
+      a.addColorStop(0.6, 'rgba(64,214,174,.12)')
+      a.addColorStop(1, 'rgba(137,249,180,.52)')
+      c.fillStyle = a
+      c.beginPath()
+      c.moveTo(-w * 0.1, h * (0.16 + 0.04 * i))
+      c.bezierCurveTo(
+        w * 0.2,
+        h * (0.52 + 0.02 * i),
+        w * 0.5,
+        h * 0.12,
+        w * 1.1,
+        h * (0.21 + 0.015 * i),
+      )
+      c.bezierCurveTo(
+        w * 0.5,
+        h * 0.21,
+        w * 0.44,
+        h * (0.48 + 0.027 * i),
+        -w * 0.1,
+        h * (0.19 + 0.044 * i),
+      )
+      c.fill()
+    }
+    ridges(h * 0.6, h * 0.065, '#536e8e', 4)
+    poly(
+      '#86b4c4',
+      0,
+      0.71,
+      0.14,
+      0.65,
+      0.27,
+      0.72,
+      0.46,
+      0.68,
+      0.58,
+      0.71,
+      0.68,
+      0.66,
+      0.82,
+      0.72,
+      1,
+      0.63,
+      1,
+      1,
+      0,
+      1,
+    )
+    poly('#698f9f', 0, 0.87, 0.13, 0.73, 0.22, 0.77, 0.38, 0.73, 0.22, 0.81, 0.25, 0.91, 0.16, 0.79)
+    poly(
+      '#b0d7db',
+      0.56,
+      1,
+      0.68,
+      0.77,
+      0.71,
+      0.78,
+      0.66,
+      0.88,
+      0.83,
+      0.85,
+      0.94,
+      0.89,
+      0.78,
+      0.89,
+      0.68,
+      0.97,
+    )
+    for (let i = 0; i < 25; i++) {
+      const x = rand() * w,
+        y = (0.74 + rand() * 0.23) * h
+      line(x, y, x + (2 + rand() * 17) * u, y, '#c3e3de', u)
+    }
+  } else if (theme !== 'nebula') {
     const sunny = theme === 'city',
       sx = w * (sunny ? 0.74 : 0.22),
       sy = h * (sunny ? 0.38 : 0.27),
@@ -485,7 +785,21 @@ class Jumper {
   }
 }
 
+const palette = (
+  plate: number,
+  edge: number,
+  lines: number,
+  marks: number,
+  sky: number,
+  earth: number,
+  sun: number,
+) => ({ plate, edge, lines, marks, sky, earth, sun })
 const paint = {
+  alpine: palette(0xc4d8e2, 0x7c9bb1, 0x889faf, 0xffab75, 0xe2f6ff, 0xa0b5c7, 0xf8f3e3),
+  dunes: palette(0xcc9e78, 0x997965, 0x9e765f, 0xffe7a4, 0xffe6d4, 0xa48983, 0xffdeb2),
+  sakura: palette(0xd5b7b4, 0xad8289, 0xb68f9a, 0xfde5ab, 0xfff0f7, 0xaba29c, 0xfff0d9),
+  aurora: palette(0x7696a9, 0x35566c, 0x8fbcbf, 0xc1f7ca, 0xdcf9fa, 0x708aa6, 0xe3fcfa),
+
   harbor: {
     plate: 0xcbdedc,
     edge: 0x64898f,
