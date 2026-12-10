@@ -28,9 +28,50 @@ export function readRopeIMU(data: DataView) {
   return [12, 24, 36].map((p) => ({ a: vec(p, 1 / 4096), g: vec(p + 6, 0.06103) }))
 }
 
-// Learn the stationary gyro bias, then look for wrist rotation. A translation,
-// impact or button press alone is not a turn. Count either a continuous rotation
-// or an outward AND return wrist stroke; ignore an isolated flick.
+// Nintendo's accessibility guidance permits moving both arms up/down without
+// jumping. For a steady grip, project acceleration onto measured gravity and
+// require sustained opposite impulses. Reject lateral shakes and single impacts.
+export function createRopeArmStroke() {
+  let direction = 0,
+    impulse = 0,
+    braking = 0,
+    age = 0
+  function reset() {
+    direction = impulse = braking = age = 0
+  }
+  return {
+    reset,
+    sample(vertical: number, gyro: number, lateral: number) {
+      if (gyro > 58 || lateral > 0.45 || Math.abs(vertical) > 1.4) {
+        reset()
+        return false
+      }
+      if (!direction) {
+        if (Math.abs(vertical) < 0.12) return false
+        direction = Math.sign(vertical)
+      }
+      age += 5
+      const signed = direction * vertical
+      if (signed >= 0.1 && braking === 0) impulse += signed * 0.005
+      else if (signed <= -0.1) {
+        if (impulse < 0.022) {
+          reset()
+          return false
+        }
+        braking -= signed * 0.005
+      }
+      if (age >= 155 && impulse >= 0.022 && braking >= 0.022) {
+        reset()
+        return true
+      }
+      if (age > 530) reset()
+      return false
+    },
+  }
+}
+
+// Learn stationary gyro bias and the grip’s local gravity axis. Count a
+// continuous rotation, reciprocal wrist stroke, or measured vertical swing.
 export function createRopeWrist() {
   let n = 0,
     axis = -1,
@@ -40,6 +81,8 @@ export function createRopeWrist() {
     idle = 0,
     elapsed = 0
   const bias: Vec = [0, 0, 0]
+  const gravity: Vec = [0, 0, 0]
+  const arm = createRopeArmStroke()
   function reset() {
     axis = -1
     dir = angle = previous = idle = elapsed = 0
@@ -48,19 +91,39 @@ export function createRopeWrist() {
     get ready() {
       return n >= 60
     },
-    reset,
+    reset() {
+      reset()
+      arm.reset()
+    },
     sample(a: Vec, g: Vec) {
       if (n < 60) {
         if (Math.hypot(...g) > 18 || Math.abs(Math.hypot(...a) - 1) > 0.22) {
           n = 0
           bias.fill(0)
+          gravity.fill(0)
           return false
         }
         n++
-        for (let i = 0; i < 3; i++) bias[i] = bias[i]! + (g[i]! - bias[i]!) / n
+        for (let i = 0; i < 3; i++) {
+          bias[i] = bias[i]! + (g[i]! - bias[i]!) / n
+          gravity[i] = gravity[i]! + (a[i]! - gravity[i]!) / n
+        }
         return false
       }
       const v = g.map((x, i) => x - bias[i]!)
+      const gravitySize = Math.hypot(...gravity)
+      const projection =
+        (a[0] * gravity[0] + a[1] * gravity[1] + a[2] * gravity[2]) / Math.max(0.6, gravitySize)
+      const lateral = Math.sqrt(Math.max(0, a[0] ** 2 + a[1] ** 2 + a[2] ** 2 - projection ** 2))
+      if (arm.sample(projection - gravitySize, Math.hypot(...v), lateral)) {
+        reset()
+        return true
+      }
+      // Slowly adapt rest orientation, but don't absorb active swings.
+      if (Math.hypot(...v) < 18 && Math.abs(Math.hypot(...a) - 1) < 0.09) {
+        for (let i = 0; i < 3; i++) gravity[i] = gravity[i]! + (a[i]! - gravity[i]!) * 0.015
+      }
+
       if (axis < 0) {
         const max = Math.max(...v.map(Math.abs))
         if (max < 60) return false

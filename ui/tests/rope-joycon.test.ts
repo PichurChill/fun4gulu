@@ -128,3 +128,14 @@ test('two measured cycles score once as double; no duplicate scores or emissions
   await new Promise((r) => setTimeout(r, ROPE_JOYCON_DOUBLE_MS + 15))
   assert.deepEqual(events, [2, 1])
 })
+
+test('quiet arm-only play accepts gravity-aligned reciprocal motion, not sideways shakes or impacts', () => {
+  const w = createRopeWrist()
+  const samples = (y: number, z: number, count: number) =>
+    Array.from({ length: count }, () => w.sample([0, y, z], [0, 0, 0])).filter(Boolean).length
+  assert.equal(samples(1, 0, 60), 0)
+  assert.equal(samples(1, 0.8, 25) + samples(1, -0.8, 25), 0)
+  assert.equal(samples(2.6, 0, 2) + samples(0.4, 0, 3) + samples(1, 0, 120), 0)
+  assert.equal(samples(1.32, 0, 20) + samples(0.68, 0, 20), 1)
+  assert.equal(samples(1, 0, 120), 0)
+})

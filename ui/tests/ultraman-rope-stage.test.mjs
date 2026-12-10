@@ -13,9 +13,9 @@ for (const double of [false, true]) {
     assert.equal(start.taut, 0)
     assert.equal(end.taut, 0)
     assert.equal((end.angle - start.angle) / (2 * Math.PI), double ? 2 : 1)
-    for (const underside of double ? [0.125, 0.625] : [0.25]) {
+    for (const underside of double ? [0.25, 0.75] : [0.5]) {
       const pose = ropeBeat(underside, double)
-      assert.ok(Math.cos(pose.angle) < -0.999 && pose.taut > 0.99 && pose.lift > 0.05)
+      assert.ok(Math.cos(pose.angle) < -0.999 && pose.taut > 0.99 && pose.lift > 0.28)
     }
   })
 }

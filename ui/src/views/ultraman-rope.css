@@ -302,8 +302,7 @@
   text-align: center;
 }
 .rope-announcement,
-.rope-screen-message,
-.rope-medal {
+.rope-screen-message {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -341,14 +340,6 @@
 .rope-screen-message button {
   background: var(--warm);
   border: 1px solid var(--ink);
-}
-.rope-medal {
-  bottom: 6%;
-  color: var(--ink);
-  background: var(--warm);
-  font-weight: 900;
-  padding: 10px 16px;
-  white-space: nowrap;
 }
 .rope-pop-enter-active,
 .rope-pop-leave-active {
@@ -1120,5 +1111,52 @@
   }
   .rope-today strong {
     font-size: 26px;
+  }
+}
+.rope button.rope-tag {
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 3;
+  color: #243137;
+  min-height: 32px;
+}
+.rope-goal-choice {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 15px;
+  color: #fff7df;
+  background: #182635aa;
+  pointer-events: none;
+  text-align: center;
+}
+.rope-goal-choice strong {
+  flex: 0 0 100%;
+  font-size: clamp(19px, 4vw, 28px);
+}
+.rope-goal-total {
+  flex: 0 0 100%;
+  font: 800 clamp(38px, 8vw, 72px) / 1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.rope-goal-choice button {
+  pointer-events: auto;
+  background: #fff9e6;
+  color: #302510;
+  border: 1px solid #cba861;
+  border-radius: 6px;
+  padding: 7px 14px;
+  min-height: 40px;
+  font-weight: 750;
+}
+
+@media (max-width: 680px) {
+  .rope button.rope-tag {
+    inset: auto 9px 11px auto;
   }
 }

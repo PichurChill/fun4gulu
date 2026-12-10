@@ -35,7 +35,7 @@ function releaseJumperAssets(root: T.Object3D) {
 // One physical jump; a double-under spins the cable twice within the same flight.
 export function ropeBeat(progress: number, double: boolean) {
   const p = clamp(progress, 0, 1)
-  const flight = clamp((p - 0.08) / 0.8, 0, 1)
+  const flight = clamp((p - 0.08) / 0.84, 0, 1)
   const lift = 4 * flight * (1 - flight) * (double ? 0.46 : 0.32)
   const coil =
     p < 0.16
@@ -46,7 +46,9 @@ export function ropeBeat(progress: number, double: boolean) {
   return {
     lift,
     bend: 0.09 + lift * 0.83 + coil * 0.45,
-    angle: 0.5 * Math.PI + TAU * (double ? 2 : 1) * p,
+    // The cable crosses the feet at mid-flight for a single, and on either
+    // side of the apex for a double. Slack hides the overhead phase at rest.
+    angle: TAU * (double ? 2 : 1) * p,
     taut: ease(p / 0.11) * ease((1 - p) / 0.13),
   }
 }
