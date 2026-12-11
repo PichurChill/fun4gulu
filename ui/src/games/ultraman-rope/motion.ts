@@ -2,7 +2,8 @@ import type { TrackedPose } from '../ultraman/poseTracker'
 
 type Player = 0 | 1
 type Status = 'calibrating' | 'ready' | 'lost' | 'error'
-type Pose = Pick<TrackedPose, 'landmarks' | 'mirroredCenterX'>
+type Pose = Pick<TrackedPose, 'landmarks' | 'mirroredCenterX'> &
+  Partial<Pick<TrackedPose, 'worldLandmarks'>>
 
 interface Options {
   players: 1 | 2
@@ -14,7 +15,7 @@ interface Options {
   signal?: AbortSignal
 }
 
-/** Normalized body lift, knee flexion and the observed cable angle in radians. */
+/** Body lift in torso lengths. Knee flexion and cable angle are in radians. */
 export interface RopePose {
   lift: number
   bend: number
@@ -29,6 +30,7 @@ interface Sample {
   arms: [Vector, Vector] | null
   overhead: boolean
   handsDown: boolean
+  kneeAngle: number | null
   lower: { hip: number; leftFoot: number; rightFoot: number; size: number } | null
 }
 
@@ -53,6 +55,15 @@ function visible(p: Point | undefined): p is Point {
     p.y > 0.005 &&
     p.y < 0.995
   )
+}
+
+function kneeAngle(hip: Point, knee: Point, ankle: Point) {
+  if (hip.z === undefined || knee.z === undefined || ankle.z === undefined) return null
+  const ax = knee.x - hip.x, ay = knee.y - hip.y, az = knee.z - hip.z
+  const bx = ankle.x - knee.x, by = ankle.y - knee.y, bz = ankle.z - knee.z
+  const length = Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz)
+  if (!(length > 0)) return null
+  return Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by + az * bz) / length)))
 }
 
 function sample(pose: Pose, aspect: number): Sample | null {
@@ -86,8 +97,17 @@ function sample(pose: Pose, aspect: number): Sample | null {
   )
   const nose = p[0]
   const [lf, rf] = [p[27], p[28]]
+  const world = pose.worldLandmarks
+  const knees =
+    world && world.length >= 29 && [25, 26, 27, 28].every((i) => visible(p[i]))
+      ? [
+          kneeAngle(world[23]!, world[25]!, world[27]!),
+          kneeAngle(world[24]!, world[26]!, world[28]!),
+        ]
+      : []
   return {
     x: pose.mirroredCenterX,
+    kneeAngle: knees[0] != null && knees[1] != null ? (knees[0] + knees[1]) / 2 : null,
     arms: ropePose ? [vector(lw, le, -1), vector(rw, re, 1)] : null,
     overhead:
       visible(nose) &&
@@ -456,7 +476,14 @@ class Lane {
       taut = 1
     }
     this.previousHeight = Math.max(this.bend.depth, this.flight.lift)
-    this.pose = { lift: this.flight.lift, bend: this.bend.depth, angle, taut }
+    // For planted feet a shortened hip-to-floor distance also determines flexion
+    // (two equal leg segments). The metric knee landmarks include airborne flexion.
+    const legHeight = p.lower
+      ? ((p.lower.leftFoot + p.lower.rightFoot) / 2 - p.lower.hip) / p.lower.size
+      : 0
+    const bend =
+      p.kneeAngle ?? (legHeight > 0 ? 2 * Math.acos(legHeight / (legHeight + this.bend.depth)) : 0)
+    this.pose = { lift: this.flight.lift, bend, angle, taut }
     return { hero: false, awards }
   }
   private rising = true

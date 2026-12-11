@@ -1,9 +1,10 @@
 import type { RopePose } from './motion'
+import { RopeJumpRig } from './jumpRig'
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { loadGltfCached } from '../ultraman/assetCache'
 import { BootContact } from '../ultraman/bootContact'
-import { HERO_PROFILES, type HeroId } from '../ultraman/heroes'
+import { HERO_PROFILES, type HeroFingerRig, type HeroId } from '../ultraman/heroes'
 import { releaseModel } from '../ultraman/releaseModel'
 
 export const ROPE_THEMES = [
@@ -34,7 +35,7 @@ export function stagePose(input: RopePose | null) {
     taut = input?.taut ?? 0
   const clearance = 0.13 * Math.max(0, -Math.cos(angle)) * taut
   const lift = Math.max(clearance, Math.min(0.75, (input?.lift ?? 0) * 1.65))
-  const bend = 0.09 + lift * 0.83 + Math.min(0.8, (input?.bend ?? 0) * 2)
+  const bend = input?.bend ?? 0.15
   return { angle, taut, lift, bend }
 }
 
@@ -571,6 +572,25 @@ function aim(l: Link, x: number, y: number, z: number) {
   l.bone.quaternion.copy(adj.setFromUnitVectors(l.axis, target)).multiply(l.rest)
 }
 
+function gripHandle(hand: T.Object3D, fingers: HeroFingerRig) {
+  const knuckle = (name: string) => hand.getObjectByName(name)!.getWorldPosition(new T.Vector3())
+  const middle = knuckle(fingers.mid[0]!)
+  const forward = middle.clone().sub(hand.getWorldPosition(new T.Vector3())).normalize()
+  const palm = forward.clone().cross(knuckle(fingers.index[0]!).sub(knuckle(fingers.pinky[0]!))).normalize()
+  if (palm.y > 0) palm.negate()
+  for (const [finger, chain] of Object.entries(fingers) as [keyof HeroFingerRig, readonly string[]][]) {
+    const inward = finger === 'thumb' ? middle.clone().sub(knuckle(chain[0]!)).normalize() : palm
+    const positions = chain.map(knuckle)
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const joint = hand.getObjectByName(chain[i]!)!
+      const j = Math.min(i, chain.length - 2)
+      const axis = positions[j + 1]!.clone().sub(positions[j]!).cross(inward).normalize()
+      axis.applyQuaternion(joint.getWorldQuaternion(wq).invert())
+      joint.rotateOnAxis(axis, finger === 'thumb' ? 0.5 : i === 1 ? 1.2 : 0.95)
+    }
+  }
+}
+
 const CABLE_STEPS = 36,
   CABLE_SIDES = 5
 function cableGeometry() {
@@ -597,10 +617,13 @@ export class Jumper {
   )
   readonly anchors: T.Object3D[] = []
   private readonly arms: { upper: Link; fore: Link; wrist: Link; sign: number }[] = []
-  private readonly legs: { upper: Link; shin: Link; foot: Link; sign: number }[] = []
+  private readonly jumpRig: RopeJumpRig
   private readonly contact: BootContact
   readonly shadow: T.Mesh<T.CircleGeometry, T.MeshBasicMaterial>
-  motion: RopePose | null = null
+  private from: RopePose | null = null
+  private to: RopePose | null = null
+  private received = 0
+  private interval = 0
   private readonly samples = Array.from({ length: CABLE_STEPS + 1 }, () => new T.Vector3())
   private tangent = new T.Vector3()
   private normal = new T.Vector3()
@@ -621,6 +644,7 @@ export class Jumper {
     model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale)
     model.rotation.y += profile.facingYaw
     this.group.updateMatrixWorld(true)
+    this.jumpRig = new RopeJumpRig(model)
     const b = profile.bones
     function bone(name: string) {
       const obj = model.getObjectByName(name)
@@ -632,22 +656,12 @@ export class Jumper {
         lo = bone(b[('lowerArm' + side) as 'lowerArmL' | 'lowerArmR'])
       const hand = bone(b[('hand' + side) as 'handL' | 'handR']),
         mid = bone(b[('fingers' + side) as 'fingersL' | 'fingersR'].mid[0]!)
-      const thigh = bone(b[('thigh' + side) as 'thighL' | 'thighR']),
-        shin = bone(b[('shin' + side) as 'shinL' | 'shinR']),
-        foot = bone(b[('foot' + side) as 'footL' | 'footR'])
-      const toe = foot.children.find((o) => o instanceof T.Bone)
-      if (!toe) throw new Error('缺少跳绳角色脚尖：' + id)
       const sign = up.getWorldPosition(world).x >= 0 ? 1 : -1
       this.arms.push({ upper: link(up, lo), fore: link(lo, hand), wrist: link(hand, mid), sign })
-      this.legs.push({
-        upper: link(thigh, shin),
-        shin: link(shin, foot),
-        foot: link(foot, toe),
-        sign,
-      })
       const anchor = new T.Object3D()
       hand.add(anchor)
       anchor.position.copy(mid.position).multiplyScalar(0.86)
+      gripHandle(hand, side === 'L' ? b.fingersL : b.fingersR)
       this.anchors.push(anchor)
     }
     this.contact = new BootContact(model, bone(b.footL), bone(b.footR))
@@ -679,26 +693,44 @@ export class Jumper {
     this.group.add(this.shadow)
     this.update(0)
   }
+  setMotion(pose: RopePose | null, now: number) {
+    this.from = pose ? this.sample(now) : null
+    this.interval = this.from ? now - this.received : 0
+    this.received = now
+    this.to = pose
+  }
+  private sample(now: number): RopePose | null {
+    const a = this.from
+    const b = this.to
+    if (!a || !b || this.interval <= 0 || now >= this.received + this.interval) return b
+    const t = Math.max(0, (now - this.received) / this.interval)
+    const delta = b.angle - a.angle
+    const angle = a.taut && b.taut
+      ? a.angle + Math.atan2(Math.sin(delta), Math.cos(delta)) * t
+      : a.taut ? a.angle : b.angle
+    return {
+      lift: T.MathUtils.lerp(a.lift, b.lift, t),
+      bend: T.MathUtils.lerp(a.bend, b.bend, t),
+      taut: T.MathUtils.lerp(a.taut, b.taut, t),
+      angle,
+    }
+  }
   update(t: number) {
-    const { lift, bend, angle, taut } = stagePose(this.motion)
+    const { lift, bend, angle, taut } = stagePose(this.sample(t))
     const sw = Math.sin(angle),
       cw = Math.cos(angle),
       breath = Math.sin(t * 2.3) * 0.016
     this.body.position.y = 0
+    this.jumpRig.apply(bend, lift)
     for (const a of this.arms) {
-      aim(a.upper, a.sign * 0.34, -0.91, -0.12 + breath)
+      aim(a.upper, a.sign * 0.21, -0.96, -0.13 + breath - 0.08 * sw * taut)
       aim(
         a.fore,
-        a.sign * (0.35 + 0.08 * cw * taut),
-        -0.4 + cw * 0.18 * taut,
-        0.64 + sw * 0.16 * taut,
+        a.sign * (0.52 + 0.13 * cw * taut),
+        -0.2 + cw * 0.32 * taut,
+        0.78 + sw * 0.27 * taut,
       )
       aim(a.wrist, a.sign * 0.62, -0.28 + 0.2 * cw * taut, 0.4 + 0.18 * sw * taut)
-    }
-    for (const leg of this.legs) {
-      aim(leg.upper, leg.sign * 0.08, -1, bend)
-      aim(leg.shin, leg.sign * 0.025, -1, -bend * 0.91)
-      aim(leg.foot, leg.sign * 0.05, -0.12 - lift * 0.36, 1)
     }
     // 测量靴底前同步蒙皮绑定逆矩阵，与渲染器使用相同的世界变换。
     this.group.updateMatrixWorld(true)
@@ -742,6 +774,7 @@ export class Jumper {
     positions.needsUpdate = true
     this.shadow.material.opacity = 0.27 - lift * 0.28
     this.shadow.scale.set(0.36 + lift * 0.09, 0.18 + lift * 0.06, 1)
+    return t < this.received + this.interval
   }
   dispose() {
     this.group.removeFromParent()
@@ -844,7 +877,6 @@ export class RopeStage {
   private loading: Promise<void> = Promise.resolve()
   private disposed = false
   private paused = false
-  private time = 0
   private last = 0
   private frame = 0
   private observer: ResizeObserver
@@ -865,8 +897,6 @@ export class RopeStage {
     this.host.appendChild(canvas)
     this.camera.near = 0.1
     this.camera.far = 40
-    this.camera.position.set(0.32, 2.51, 7.0)
-    this.camera.lookAt(0, 1.15, 0)
     this.sun.position.set(-3.5, 6, 3.8)
     const rim = new T.DirectionalLight(0xb7e8ff, 1.8)
     rim.position.set(2.8, 3, -4)
@@ -893,6 +923,10 @@ export class RopeStage {
       h = this.host.clientHeight
     if (!w || !h) return
     const aspect = w / h
+    // 单人略侧身看清膝踝伸屈；双人保持接近正面，两个站区都清楚。
+    const yaw = T.MathUtils.degToRad(this.actors.length > 1 ? 7 : 16)
+    this.camera.position.set(7 * Math.sin(yaw), 2.51, 7 * Math.cos(yaw))
+    this.camera.lookAt(0, 1.15, 0)
     const height = Math.max(3.4, (this.actors.length > 1 ? 4.35 : 2.05) / aspect)
     this.camera.left = (-height * aspect) / 2
     this.camera.right = -this.camera.left
@@ -956,23 +990,24 @@ export class RopeStage {
     this.actors.forEach((a, i) => {
       a.group.position.x = fresh.length === 1 ? 0 : i === 0 ? -1.03 : 1.03
       this.scene.add(a.group)
-      a.update(this.time)
+      a.update(performance.now() / 1000)
     })
     this.resize()
   }
   setMotion(slot: 0 | 1, pose: RopePose | null) {
     const actor = this.actors[slot]
     if (!actor || this.disposed || this.paused) return
-    actor.motion = pose
+    actor.setMotion(pose, performance.now() / 1000)
     this.dirty = true
   }
   private dirty = true
   setPaused(paused: boolean) {
     this.paused = paused
     this.last = 0
+    const now = performance.now() / 1000
     for (const actor of this.actors) {
-      actor.motion = null
-      actor.update(this.time)
+      actor.setMotion(null, now)
+      actor.update(now)
     }
     this.renderer.render(this.scene, this.camera)
   }
@@ -989,11 +1024,11 @@ export class RopeStage {
       return
     }
     if (!moving && this.last && now - this.last < 40) return
-    const dt = this.last ? Math.min(0.075, (now - this.last) / 1000) : 0
     this.last = now
-    this.time += dt
     this.dirty = false
-    for (const a of this.actors) a.update(this.time)
+    for (const actor of this.actors) {
+      if (actor.update(now / 1000)) this.dirty = true
+    }
     this.renderer.render(this.scene, this.camera)
   }
   dispose() {

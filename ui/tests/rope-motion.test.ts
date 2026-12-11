@@ -302,6 +302,28 @@ test('feet and wrists reach the stage before the first score, and tracking loss 
   assert.equal(motion[0], null)
 })
 
+test('双脚贴地时，实测三维膝角仍驱动缓冲姿势，单独改变关节角不会加分', () => {
+  const measured = pose()
+  for (const knee of [25, 26]) Object.assign(measured.landmarks[knee]!, { y: 0.63, visibility: 0.99 })
+  const world = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }))
+  const input = { ...measured, worldLandmarks: world }
+  world[23]!.y = world[24]!.y = -1
+  const seen: number[] = []
+  const counter = new RopeMotionCounter({
+    players: 1, onJump: () => assert.fail('膝角不能触发计数'),
+    onMotion: (_, motion) => { if (motion) seen.push(motion.bend) },
+  })
+  for (let i = 0; i <= 20; i++) {
+    const angle = i * Math.PI / 60
+    for (const foot of [27, 28]) {
+      world[foot]!.y = Math.cos(angle)
+      world[foot]!.z = Math.sin(angle)
+    }
+    counter.frame([input], i * 40)
+  }
+  assert.ok(Math.abs(seen.at(-1)! - Math.PI / 3) < 1e-8)
+})
+
 test('walking with alternating support and opposing arm swings does not count in either lane', () => {
   const { frames, jumps } = setup(2)
   frames([pose({ x: 0.25 }), pose({ x: 0.75 })], 20)
