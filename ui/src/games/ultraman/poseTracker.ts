@@ -320,7 +320,7 @@ export class UltraPoseTracker {
     this.highIntensityCombat = active
   }
 
-  public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1, trackHands = true): Promise<void> {
+  public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1, trackHands = true, sampleEveryFrame = false): Promise<void> {
     if (!video) throw new Error('Video element unavailable')
     const session = ++this.session
     // Rope co-op keeps each filter in its on-screen lane even when the other player exits view.
@@ -349,6 +349,11 @@ export class UltraPoseTracker {
 
     this.stream = stream
     try {
+      if (sampleEveryFrame) {
+        video.srcObject = stream
+        await video.play()
+        if (session !== this.session) return
+      }
       const { vision, fileset } = await loadVisionRuntime()
       if (session !== this.session) return
 
@@ -387,8 +392,10 @@ export class UltraPoseTracker {
         this.handLandmarker = handLandmarker
       }
 
-      video.srcObject = stream
-      await video.play()
+      if (!sampleEveryFrame) {
+        video.srcObject = stream
+        await video.play()
+      }
     } catch (err) {
       if (session !== this.session) return
       this.stop(video)
@@ -406,7 +413,7 @@ export class UltraPoseTracker {
       const frame = metadata ? metadata.presentedFrames : video.currentTime
       if (frame === lastFrame) return
       lastFrame = frame
-      if (now < nextSampleMs) return
+      if (!sampleEveryFrame && now < nextSampleMs) return
       const interval = Math.min(80, Math.max(this.highIntensityCombat ? 32 : 28, this.smoothInferMs * 2.15))
       // 按单调时钟累计预算，跳过错过的时隙，每次只识别最新画面。
       nextSampleMs = Number.isFinite(nextSampleMs)

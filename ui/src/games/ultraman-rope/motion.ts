@@ -1,18 +1,25 @@
 import type { TrackedPose } from '../ultraman/poseTracker'
 
 type Player = 0 | 1
-// 安静模式额外接受脚不离地的屈膝起身；正常模式也支持只转动双臂。
-type Style = 'jump' | 'quiet'
 type Status = 'calibrating' | 'ready' | 'lost' | 'error'
 type Pose = Pick<TrackedPose, 'landmarks' | 'mirroredCenterX'>
 
 interface Options {
   players: 1 | 2
-  style: Style
-  onJump: (player: Player, turns: 1 | 2) => void
+  onMotion?: (player: Player, motion: RopePose | null) => void
+  onJump: (player: Player, turns: 1 | 2, now: number) => void
   onHeroGesture?: (player: Player) => void
-  onStatus?: (status: Status) => void
+  suspended?: () => boolean
+  onStatus?: (status: Status, tracked?: boolean) => void
   signal?: AbortSignal
+}
+
+/** Normalized body lift, knee flexion and the observed cable angle in radians. */
+export interface RopePose {
+  lift: number
+  bend: number
+  angle: number
+  taut: number
 }
 
 type Point = NonNullable<Pose['landmarks'][number]>
@@ -102,6 +109,7 @@ const TAU = 2 * Math.PI
 /** 垂直 + 前后/左右分量各自积累连续转角；单纯上下甩手不会经过四个象限。 */
 class Orbit {
   private points: { x: number; y: number; t: number }[] = []
+  private direction = 1
   private heading: number | null = null
   private turn = 0
   private sectors = 0
@@ -111,6 +119,16 @@ class Orbit {
     this.heading = null
     this.turn = 0
     this.sectors = 0
+  }
+
+  get phase() {
+    if (this.heading === null) return null
+    // The tangent is horizontal at the bottom of a circular wrist stroke.
+    return this.heading + (this.direction > 0 ? 0 : Math.PI)
+  }
+
+  get travel() {
+    return Math.abs(this.turn)
   }
 
   step(x: number | null, y: number, now: number): { direction: -1 | 1; from: number } | null {
@@ -135,20 +153,14 @@ class Orbit {
           this.points.push(previous)
         } else {
           this.turn += delta
+          if (Math.abs(this.turn) > 0.6) this.direction = Math.sign(this.turn)
         }
       }
       this.heading = heading
       this.sectors |= 1 << sector
     }
     this.points.push(point)
-    const from = this.points[0]!
-    if (
-      this.sectors !== 15 ||
-      Math.abs(this.turn) < 5.95 ||
-      this.points.length < 5 ||
-      now - from.t < 185
-    )
-      return null
+    if (this.sectors !== 15 || Math.abs(this.turn) < 5.95 || this.points.length < 5) return null
     let minX = x,
       maxX = x,
       minY = y,
@@ -173,181 +185,122 @@ type Award = 1 | 2
 type Lower = NonNullable<Sample['lower']>
 
 function armTravel(frames: readonly [Vector, Vector][]) {
-  if (frames.length < 5) return false
+  if (frames.length < 3) return false
   const left = frames.map(([l]) => l)
   const right = frames.map(([, r]) => r)
-  const range = (points: Vector[], axis: 'y' | 'side') => {
-    const values = points.map((p) => p[axis])
-    return Math.max(...values) - Math.min(...values)
-  }
-  // In a frontal phone view the wrist often traces a thin arc rather than a resolvable
-  // circle, and estimated depth can jitter. Demand coordinated, nontrivial image-plane
-  // travel relative to BOTH elbows around a real takeoff. A bounce alone cannot count.
-  if ([left, right].some((arm) => range(arm, 'y') < 0.09 || range(arm, 'side') < 0.052))
-    return false
-  const corr = (axis: 'y' | 'side') => {
-    const ml = left.reduce((s, p) => s + p[axis], 0) / left.length
-    const mr = right.reduce((s, p) => s + p[axis], 0) / right.length
-    let xy = 0,
-      xx = 0,
-      yy = 0
-    for (let i = 0; i < left.length; i++) {
-      const x = left[i]![axis] - ml,
-        y = right[i]![axis] - mr
-      xy += x * y
+  // A front-facing camera may see a narrow ellipse in the image plane.
+  // Require coherent vertical travel plus a resolved side or depth component.
+  function coordinated(axis: keyof Vector, span: number, minCorrelation: number) {
+    const a = left.map((p) => p[axis]),
+      b = right.map((p) => p[axis])
+    if (!a.every((v): v is number => v !== null) || !b.every((v): v is number => v !== null))
+      return false
+    if (Math.min(Math.max(...a) - Math.min(...a), Math.max(...b) - Math.min(...b)) < span)
+      return false
+    const mean = (v: number[]) => v.reduce((n, x) => n + x, 0) / v.length
+    const ma = mean(a),
+      mb = mean(b)
+    let xx = 0,
+      yy = 0,
+      xy = 0
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i]! - ma,
+        y = b[i]! - mb
       xx += x * x
       yy += y * y
+      xy += x * y
     }
-    return xy / (Math.sqrt(xx * yy) || 1)
+    return xy > minCorrelation * Math.sqrt(xx * yy)
   }
-  return corr('y') > 0.5 && corr('side') > 0.2
+  return (
+    coordinated('y', 0.09, 0.5) &&
+    (coordinated('side', 0.052, 0.2) || coordinated('depth', 0.09, 0.5))
+  )
 }
 
-/** Only classify a double when the same independently measured flight encloses both complete turns. */
+/** Feet and pelvis must leave the calibrated floor together. The first foot
+ * contact closes that flight, including a one-frame contact between fast hops. */
 class Flight {
   private ground: Lower | null = null
-  private stableAt = 0
-  private upAt: number | null = null
-  private landedAt: number | null = null
-  private confirmed = false
-  private strokes: { from: number; time: number }[] = []
-  private recent: { t: number; arms: [Vector, Vector] }[] = []
-  private lastAwardAt = -Infinity
+  private takeoff: number | null = null
   private peak = 0
-  private strictLanding = false
-  private strictTakeoff = false
+  private previousFoot = 0
+  private strokes: Stroke[] = []
+  private recent: { t: number; arms: [Vector, Vector] }[] = []
+  lift = 0
 
   reset() {
     this.ground = null
-    this.recent = []
-    this.finish()
-  }
-
-  private finish(landing = false, now = -Infinity): Award[] {
-    const strokes = this.strokes
-    const double =
-      this.confirmed &&
-      this.strictLanding &&
-      this.strictTakeoff &&
-      this.upAt !== null &&
-      this.landedAt !== null &&
-      this.landedAt - this.upAt <= 750 &&
-      strokes.length === 2 &&
-      strokes[0]!.from >= this.upAt &&
-      strokes[1]!.time < this.landedAt
-    const fallback =
-      landing &&
-      this.confirmed &&
-      this.upAt !== null &&
-      this.landedAt !== null &&
-      this.peak > 0.105 &&
-      this.landedAt - this.upAt >= 105 &&
-      this.landedAt - this.upAt <= 920 &&
-      this.landedAt - this.lastAwardAt > 230 &&
-      armTravel(
-        this.recent
-          .filter(({ t }) => t >= this.upAt! - 155 && t <= this.landedAt!)
-          .map(({ arms }) => arms),
-      )
-    if (strokes.length || fallback) this.lastAwardAt = now
-    this.upAt = this.landedAt = null
-    this.peak = 0
-    this.strictLanding = false
-    this.strictTakeoff = false
-    this.confirmed = false
+    this.takeoff = null
+    this.peak = this.previousFoot = this.lift = 0
     this.strokes = []
-    return double ? [2] : strokes.length || fallback ? [1] : []
+    this.recent = []
   }
 
   frame(
     p: Lower | null,
     arms: [Vector, Vector] | null,
-    stroke: { from: number; time: number } | null,
+    stroke: Stroke | null,
     now: number,
   ): Award[] {
-    this.recent = this.recent.filter(({ t }) => now - t <= 1100)
-    if (arms) this.recent.push({ t: now, arms })
     if (!p) {
-      const result = this.finish(false, now)
-      this.ground = null
-      if (stroke) result.push(1)
-      return result
+      this.reset()
+      return stroke ? [1] : []
     }
-    if (!this.ground) {
-      this.ground = p
-      this.stableAt = now
-    }
+    if (!this.ground) this.ground = { ...p }
     const g = this.ground
-    if (this.upAt === null && p.leftFoot > g.leftFoot && p.rightFoot > g.rightFoot) {
-      g.leftFoot = p.leftFoot
-      g.rightFoot = p.rightFoot
-      g.hip = Math.max(g.hip, p.hip)
-    }
-    const left = (g.leftFoot - p.leftFoot) / g.size
-    const right = (g.rightFoot - p.rightFoot) / g.size
+    const foot = Math.min(g.leftFoot - p.leftFoot, g.rightFoot - p.rightFoot) / g.size
     const hip = (g.hip - p.hip) / g.size
-    const lifted = Math.min(left, right) > 0.065 && hip > 0.048
-    const exactGround = Math.max(left, right) < 0.061 && hip < 0.082
-    const grounded =
-      exactGround ||
-      (this.peak > 0.105 &&
-        Math.max(left, right) < 0.14 &&
-        (left + right) / 2 < 0.085 &&
-        hip < 0.115) ||
-      (this.peak > 0.19 && Math.max(left, right) < Math.min(this.peak * 0.53, 0.21) && hip < 0.17)
-    const result: Award[] = []
-    if (this.upAt !== null) {
-      this.peak = Math.max(this.peak, Math.min(left, right))
-      if (this.landedAt === null && now - this.upAt > 970) result.push(...this.finish(false, now))
-      else if (!this.confirmed && now - this.upAt >= 24) {
-        if (lifted || (this.peak > 0.105 && (grounded || hip > 0.1))) {
-          this.confirmed = true
-          this.strictTakeoff = lifted
-        } else result.push(...this.finish(false, now))
+    this.lift = Math.max(0, Math.min(foot, hip))
+    this.recent = this.recent.filter((f) => now - f.t <= 1100)
+    if (arms) this.recent.push({ t: now, arms })
+
+    if (this.takeoff === null && foot > 0.065 && hip > 0.048) this.takeoff = now
+    if (this.takeoff === null) {
+      if (p.leftFoot >= g.leftFoot && p.rightFoot >= g.rightFoot) {
+        // Follow the supporting feet. A soft landing changes hip height but
+        // does not move the floor plane.
+        g.leftFoot = p.leftFoot
+        g.rightFoot = p.rightFoot
+        g.hip = p.hip
+        g.size = p.size
       }
-      if (grounded && this.confirmed) {
-        this.landedAt ??= now
-        this.strictLanding ||= exactGround
-        if (now - this.landedAt >= 32) result.push(...this.finish(true, now))
-      } else if (this.landedAt !== null) {
-        // A visible floor touch divides two hops even when immediately followed by another lift.
-        result.push(...this.finish(true, now))
-        if (lifted) {
-          this.upAt = now
-          this.peak = Math.min(left, right)
-        }
-      }
-    } else if (lifted && now - this.stableAt >= 230) {
-      this.upAt = now
-      this.peak = Math.min(left, right)
-    } else if (Math.abs(left) < 0.055 && Math.abs(right) < 0.055 && Math.abs(hip) < 0.07) {
-      g.leftFoot += (p.leftFoot - g.leftFoot) * 0.08
-      g.rightFoot += (p.rightFoot - g.rightFoot) * 0.08
-      g.hip += (p.hip - g.hip) * 0.08
-      g.size += (p.size - g.size) * 0.1
-    } else if (Math.abs(g.size - p.size) > 0.07) {
-      this.ground = null
+      if (stroke) this.recent = []
+      return stroke ? [1] : []
     }
-    if (stroke) {
-      if (this.upAt !== null && this.landedAt === null) this.strokes.push(stroke)
-      else {
-        if (!result.length) result.push(1)
-        this.lastAwardAt = now
-      }
-    }
-    return result
+    const supportReversal =
+      this.previousFoot < this.peak * 0.5 && foot > this.previousFoot && hip <= this.peak * 0.5
+    this.previousFoot = foot
+    this.peak = Math.max(this.peak, foot)
+    const landed = foot <= 0.055 || supportReversal
+    if (stroke) this.strokes.push(stroke)
+    if (!landed && now - this.takeoff < 950) return []
+    const [first, second] = this.strokes
+    const two = this.strokes.length === 2 && first!.from >= this.takeoff && first!.direction === second!.direction
+    const rotated =
+      this.strokes.length > 0 ||
+      (this.peak > 0.105 && now - this.takeoff >= 90 && armTravel(this.recent.map((f) => f.arms)))
+    this.reset()
+    this.ground = { ...p }
+    return landed && rotated ? [two ? 2 : 1] : []
   }
 }
 
 class KneeBend {
   private standing: Lower | null = null
   private steadySince = 0
+  private settled = false
   private bentSince: number | null = null
 
   reset() {
+    this.settled = false
     this.standing = null
     this.bentSince = null
+    this.depth = 0
   }
+
+  depth = 0
+  began = -Infinity
 
   frame(p: Lower | null, now: number) {
     if (!p) {
@@ -355,7 +308,7 @@ class KneeBend {
       return false
     }
     if (!this.standing) {
-      this.standing = p
+      this.standing = { ...p }
       this.steadySince = now
       return false
     }
@@ -368,6 +321,14 @@ class KneeBend {
       this.reset()
       return false
     }
+    if (!this.settled) {
+      if (Math.abs(drop) > 0.055) {
+        this.standing = { ...p }
+        this.steadySince = now
+      } else this.settled = now - this.steadySince >= 230
+      return false
+    }
+    this.depth = Math.max(0, drop)
     if (this.bentSince !== null) {
       if (now - this.bentSince > 2200) {
         this.reset()
@@ -378,7 +339,7 @@ class KneeBend {
         return complete
       }
     } else if (drop > 0.17) {
-      if (now - this.steadySince >= 230) this.bentSince = now
+      this.began = this.bentSince = now
     } else if (Math.abs(drop) < 0.075) {
       b.hip += (p.hip - b.hip) * 0.06
     }
@@ -400,7 +361,8 @@ class Lane {
   ]
   private flight = new Flight()
   private bend = new KneeBend()
-  private lastQuietAward = -Infinity
+  private lastBend = -Infinity
+  pose: RopePose | null = null
   private lastCount = -Infinity
   private axis: 0 | 1 | null = null
   private heroStarted: number | null = null
@@ -414,7 +376,8 @@ class Lane {
     this.axis = null
   }
 
-  step(p: Sample | null, now: number, expired: boolean, style: Style) {
+  step(p: Sample | null, now: number, expired: boolean) {
+    this.pose = null
     const none = { hero: false, awards: [] as Award[] }
     if (!p) {
       this.clearMotion()
@@ -449,18 +412,55 @@ class Lane {
       return none
     }
     this.heroStarted = null
-    if (p.handsDown) this.heroLatched = false
+    if (!p.handsDown) {
+      this.clearMotion()
+      this.flight.reset()
+      this.bend.reset()
+      return none
+    }
+    this.heroLatched = false
     let stroke = null
     if (p.arms) stroke = this.swing(p.arms, now)
     else this.clearMotion()
-    if (style === 'quiet') {
-      const didBend = this.bend.frame(p.lower, now)
-      if (!(didBend || stroke) || now - this.lastQuietAward < 280) return none
-      this.lastQuietAward = now
-      return { hero: false, awards: [1 as const] }
+    const didBend = this.bend.frame(p.lower, now)
+    const awards = this.flight.frame(
+      p.lower,
+      p.arms,
+      stroke && stroke.from > this.lastBend ? stroke : null,
+      now,
+    )
+    if (didBend && !awards.length && this.lastCount < this.bend.began) {
+      awards.push(1)
+      this.lastBend = now
+      this.clearMotion()
     }
-    return { hero: false, awards: this.flight.frame(p.lower, p.arms, stroke, now) }
+
+    const strength = (axis: 0 | 1) =>
+      Math.min(this.orbit[0][axis].travel, this.orbit[1][axis].travel)
+    const axis = this.axis ?? (strength(1) > strength(0) ? 1 : 0)
+    const left = this.orbit[0][axis].phase,
+      right = this.orbit[1][axis].phase
+    let angle = Math.PI,
+      taut = 0
+    if (left !== null && right !== null && Math.cos(left - right) > 0) {
+      angle = Math.atan2(Math.sin(left) + Math.sin(right), Math.cos(left) + Math.cos(right))
+      taut = 1
+    } else if (this.bend.depth > 0.04 || this.flight.lift > 0.04) {
+      // With a frontal thin arc or a stationary grip, leg extension supplies the
+      // phase. A reversal at the apex continues the same revolution on descent.
+      const height = Math.max(this.bend.depth, this.flight.lift)
+      if (height > this.previousHeight) this.rising = true
+      else if (height < this.previousHeight) this.rising = false
+      const half = Math.min(1, height / 0.25) * Math.PI
+      angle = this.rising ? half : TAU - half
+      taut = 1
+    }
+    this.previousHeight = Math.max(this.bend.depth, this.flight.lift)
+    this.pose = { lift: this.flight.lift, bend: this.bend.depth, angle, taut }
+    return { hero: false, awards }
   }
+  private rising = true
+  private previousHeight = 0
 
   private swing(arms: [Vector, Vector], now: number) {
     for (const i of [0, 1] as const) {
@@ -480,14 +480,12 @@ class Lane {
         a &&
         b &&
         a.direction === b.direction &&
-        now - a.time <= 125 &&
-        now - b.time <= 125 &&
-        now - this.lastCount >= 180
+        Math.abs(a.time - b.time) <= Math.min(125, (a.time - a.from) / 3, (b.time - b.from) / 3)
       ) {
         for (const phase of this.waves) phase.fill(null)
         this.lastCount = now
         this.axis = axis
-        return { from: Math.min(a.from, b.from), time: now }
+        return { from: Math.min(a.from, b.from), time: now, direction: a.direction }
       }
     }
     return null
@@ -497,6 +495,7 @@ class Lane {
 export class RopeMotionCounter {
   private lanes = [new Lane(), new Lane()] as const
   private previousStatus: Status | undefined
+  private previousTracked = false
   private options: Options
 
   constructor(options: Options) {
@@ -504,7 +503,12 @@ export class RopeMotionCounter {
   }
 
   frame(poses: readonly Pose[], now: number, aspect = 1) {
-    const { players, style, onJump, onHeroGesture, onStatus } = this.options
+    const { players, onMotion, onJump, onHeroGesture, onStatus } = this.options
+    if (this.options.suspended?.()) {
+      for (const lane of this.lanes) lane.step(null, now, true)
+      this.previousStatus = undefined
+      return
+    }
     const slots: [Sample | null, Sample | null] = [null, null]
     const seen = [0, 0]
     for (const pose of poses) {
@@ -516,26 +520,30 @@ export class RopeMotionCounter {
       seen[slot]!++
       slots[slot] = seen[slot] === 1 ? s : null
     }
+    let tracked = false
     let allReady = true
     let missing = false
     for (const i of [0, 1] as const) {
       if (i >= players) break
       const lane = this.lanes[i]
-      const event = lane.step(slots[i], now, poses.length === 0, style)
+      const event = lane.step(slots[i], now, poses.length === 0)
+      onMotion?.(i, lane.pose)
       if (event.hero) onHeroGesture?.(i)
-      for (const award of event.awards) onJump(i, award)
+      for (const award of event.awards) onJump(i, award, now)
+      tracked ||= lane.ready
       allReady &&= lane.ready
       missing ||= !lane.ready && lane.seen && !slots[i]
     }
     const status: Status = allReady ? 'ready' : missing ? 'lost' : 'calibrating'
-    if (status !== this.previousStatus) {
+    if (status !== this.previousStatus || tracked !== this.previousTracked) {
+      this.previousTracked = tracked
       this.previousStatus = status
-      onStatus?.(status)
+      onStatus?.(status, tracked)
     }
   }
 }
 
-/** 只在明确启用体感时加载模型和请求相机；普通触屏/键盘局不访问设备。 */
+/** 从开始训练到暂停或退出独占一次摄像头会话。 */
 export async function startRopeCamera(
   video: HTMLVideoElement,
   options: Options,
@@ -576,10 +584,9 @@ export async function startRopeCamera(
   tracker.onError = failed
   try {
     // 只测身体，不使用格斗模式的第二套手指模型和逐帧手部推理。
-    tracker.setHighIntensityCombat(true)
     counter.frame([], performance.now())
     signal?.throwIfAborted()
-    const starting = tracker.start(video, options.players, false)
+    const starting = tracker.start(video, options.players, false, true)
     if (signal) {
       await Promise.race([
         starting,

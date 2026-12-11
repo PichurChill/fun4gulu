@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   dayKey,
+  loadJournal,
+  trainingDates,
+  combinedBook,
   addPractice,
   cycleDay,
   cleanCycles,
@@ -15,12 +18,12 @@ import {
   validGoal,
 } from '../src/games/ultraman-rope/record.ts'
 
-test('合作可同时完成各自的一跳；双摇按一跳两分；长按或单次震荡不刷分', () => {
+test('合作可同时完成各自的一跳；双摇按一跳两分；相同事件不重复入账', () => {
   const run = freshRun(),
     day = emptyDay(100)
   assert.ok(recordHop(run, day, 0, 1000, true))
   assert.ok(recordHop(run, day, 1, 1000, false))
-  assert.ok(!recordHop(run, day, 0, 1050, true))
+  assert.ok(!recordHop(run, day, 0, 1000, true))
   assert.deepEqual(run.jumps, [1, 1])
   assert.equal(run.points, 3)
   assert.equal(day.points, 3)
@@ -71,4 +74,19 @@ test('百日周期按自然日，不受小时数和夏令时影响', () => {
     '2026-01-01',
     '2026-04-11',
   ])
+})
+
+test('稀疏训练日和同日开新周期分别记账，旧版记录仍可回顾', () => {
+  const a = { ...emptyDay(100), jumps: [1, 0] as [number, number], points: 2 }
+  const b = { ...emptyDay(100), jumps: [0, 1] as [number, number], points: 1 }
+  const cycles = loadJournal(
+    null,
+    { '2026-01-01': a, '2026-12-10': b },
+    ['2026-01-01'],
+    '2026-12-10',
+  )
+  assert.equal(trainingDates(cycles[0]!.book).length, 2)
+  cycles.push({ start: '2026-12-10', book: { '2026-12-10': a } })
+  assert.equal(combinedBook(cycles)['2026-12-10']!.points, 3)
+  assert.equal(cycles[1]!.book['2026-12-10']!.points, 2)
 })

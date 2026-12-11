@@ -1,4 +1,4 @@
-/** A physical hop is always one repetition, even for a double-under. Points count rope passes. */
+/** Jumps measure physical repetitions. Points measure passes towards the daily goal. */
 export type Slot = 0 | 1
 export type Duo<T> = [T, T]
 export interface RopeDay {
@@ -82,8 +82,8 @@ export function recordHop(
   double: boolean,
 ): boolean {
   const delta = now - run.last[slot]
-  // Suppress contact bounce and held-control repeat while allowing independent, simultaneous co-op.
-  if (!Number.isFinite(now) || delta < 250) return false
+  // The detector already validates each cycle; a second rate limit drops fast repetitions.
+  if (!Number.isFinite(now) || delta <= 0) return false
   const points = double ? 2 : 1
   run.streaks[slot] = delta <= 1600 ? run.streaks[slot] + 1 : 1
   run.last[slot] = now
@@ -138,4 +138,54 @@ export function addPractice(
     }
     at = end
   }
+}
+
+export interface RopeCycle {
+  start: string
+  book: RopeBook
+}
+
+export function loadJournal(
+  raw: unknown,
+  legacy: RopeBook,
+  starts: string[],
+  today: string,
+): RopeCycle[] {
+  if (
+    Array.isArray(raw) &&
+    raw.length &&
+    raw.every((row) => row && Number.isFinite(ordinal(row.start)) && row.book)
+  ) {
+    return raw.map((row) => ({ start: row.start, book: parseBook(row.book) }))
+  }
+  const cycles = (starts.length ? starts : [today]).map((start) => ({
+    start,
+    book: {} as RopeBook,
+  }))
+  for (const [date, record] of Object.entries(legacy)) {
+    const cycle = cycles.filter((c) => c.start <= date).at(-1) ?? cycles[0]!
+    cycle.book[date] = record
+  }
+  return cycles
+}
+
+export const trainingDates = (book: RopeBook) =>
+  Object.keys(book)
+    .filter((key) => book[key]!.points > 0)
+    .sort()
+
+export function combinedBook(cycles: RopeCycle[]): RopeBook {
+  const result: RopeBook = {}
+  for (const cycle of cycles)
+    for (const [key, day] of Object.entries(cycle.book)) {
+      const entry = (result[key] ??= emptyDay(day.goal))
+      entry.jumps[0] += day.jumps[0]
+      entry.jumps[1] += day.jumps[1]
+      entry.points += day.points
+      entry.elapsed += day.elapsed
+      entry.sessions += day.sessions
+      entry.best = Math.max(entry.best, day.best)
+      entry.goal = day.goal
+    }
+  return result
 }

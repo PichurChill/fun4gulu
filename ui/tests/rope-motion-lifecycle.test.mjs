@@ -32,7 +32,6 @@ test('camera: abort while permission is pending settles immediately; late stream
   const statuses = []
   const opening = startRopeCamera(video, {
     players: 2,
-    style: 'quiet',
     onJump() {},
     onStatus: (status) => statuses.push(status),
     signal: controller.signal,
@@ -64,7 +63,7 @@ test('camera: permission denied reports one actionable failure and never starts 
   await assert.rejects(
     startRopeCamera(
       { srcObject: null },
-      { players: 1, style: 'jump', onJump() {}, onStatus: (s) => statuses.push(s) },
+      { players: 1, onJump() {}, onStatus: (s) => statuses.push(s) },
     ),
     { name: 'NotAllowedError' },
   )

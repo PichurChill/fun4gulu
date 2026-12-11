@@ -1,1162 +1,576 @@
 .rope {
-  --paper: #faf5e9;
-  --ink: #242c31;
-  --muted: #686d69;
-  --rule: #c3bcae;
-  --red: #ab3725;
-  --warm: #f3ca68;
+  --ink: #152625;
+  --paper: #fffaf0;
+  --gold: #ffce51;
+  --line: #d8dbca;
   position: fixed;
   inset: 0;
   z-index: 1500;
   isolation: isolate;
-  background: var(--paper);
-  color: var(--ink);
+  display: flex;
+  flex-direction: column;
   overflow: auto;
+  color: var(--ink);
+  background: var(--paper);
   font:
-    500 15px/1.42 system-ui,
-    -apple-system,
-    'PingFang SC',
+    550 15px/1.45 'PingFang SC',
+    system-ui,
     sans-serif;
   text-align: left;
-  padding: 0 max(18px, 3.6vw) max(14px, env(safe-area-inset-bottom));
-  box-sizing: border-box;
 }
 .rope *,
 .rope *::before,
 .rope *::after {
   box-sizing: border-box;
 }
-.rope button,
-.rope select,
-.rope input {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  border-radius: 0;
-}
-.rope button:focus-visible,
-.rope a:focus-visible,
-.rope select:focus-visible,
-.rope input:focus-visible {
-  outline: 3px solid #207094;
-  outline-offset: 3px;
-}
-.rope button:disabled {
-  opacity: 0.5;
-  cursor: wait;
-}
-.rope-header {
-  max-width: 1580px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  height: clamp(56px, 8vh, 84px);
-  border-bottom: 2px solid var(--ink);
-}
-.rope-header button,
-.rope-back,
-.rope-plain,
-.rope-side-tools button {
-  border: 0;
-  background: none;
-  text-decoration: none;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 750;
-  padding: 8px 0;
-}
-.rope-back {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 24px;
-}
-.rope-back span {
-  font-size: 13px;
-}
-.rope-header-brand {
-  font:
-    900 clamp(11px, 1vw, 16px)/1 ui-monospace,
-    Menlo,
-    monospace;
-  letter-spacing: 0.08em;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.rope-header-brand i {
-  font:
-    normal 24px/1 Georgia,
-    serif;
-  color: var(--red);
-}
-.rope-header-brand span {
-  color: var(--muted);
-  font-weight: 500;
-  font-size: 0.79em;
-}
-.rope-board {
-  max-width: 1580px;
-  margin: clamp(14px, 3vh, 35px) auto 0;
-  display: grid;
-  grid-template-columns: minmax(226px, 0.83fr) minmax(0, 2.25fr);
-  grid-template-rows: minmax(350px, min(63vh, 790px)) auto;
-  border: 1px solid var(--ink);
-  border-top: 4px solid var(--ink);
-  box-shadow: 0 4px 0 #292e3212;
-}
-.rope-score {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: clamp(16px, 2.5vw, 40px);
-  border-right: 1px solid var(--ink);
-  background: #f5efdf;
-}
-.rope-overline {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font:
-    700 10px/1.3 ui-monospace,
-    monospace;
-  letter-spacing: 0.13em;
-  border-bottom: 1px solid var(--rule);
-  padding-bottom: 10px;
-}
-.rope-overline b {
-  color: var(--red);
-}
-.rope-overline span {
-  color: var(--muted);
-}
 .rope h1,
 .rope h2,
 .rope p {
   margin: 0;
 }
-.rope h1 {
-  font:
-    900 clamp(29px, 3.4vw, 58px)/1.08 system-ui,
-    sans-serif;
-  letter-spacing: -0.065em;
-  margin: clamp(14px, 2.2vh, 30px) 0;
+.rope button,
+.rope a,
+.rope select,
+.rope input {
+  font: inherit;
+  color: inherit;
 }
-.rope h1 small {
-  display: block;
-  color: var(--red);
-  font:
-    800 clamp(10px, 0.9vw, 14px)/1.1 ui-monospace,
-    monospace;
-  letter-spacing: 0.12em;
-  margin-bottom: 8px;
+.rope button,
+.rope-back {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 9px 16px;
+  min-height: 40px;
+  font-weight: 720;
+  cursor: pointer;
+  touch-action: manipulation;
+  text-decoration: none;
 }
-.rope-today {
-  margin-top: auto;
+.rope button:hover,
+.rope-back:hover {
+  background: #e9e9d9;
 }
-.rope-today > span,
-.rope-stats span,
-.rope-log-summary small {
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 750;
+.rope :focus-visible {
+  outline: 3px solid #137f94;
+  outline-offset: 2px;
 }
-.rope-today > div:not(.rope-track) {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
+.rope button:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
-.rope-today strong {
-  font:
-    700 clamp(52px, 7.3vw, 120px)/1 ui-monospace,
-    Menlo,
-    monospace;
-  letter-spacing: -0.09em;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
+.rope button.primary,
+.rope .rope-sheet-done {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
 }
-.rope-today em {
-  font:
-    500 clamp(14px, 1.5vw, 24px)/1 ui-monospace,
-    monospace;
-  color: var(--muted);
+.rope .primary:hover,
+.rope .rope-sheet-done:hover {
+  background: #304c47;
 }
-.rope-track {
-  height: 7px;
-  overflow: hidden;
-  background: #dcd4bf;
-  margin: 10px 0 16px;
-}
-.rope-track i {
-  display: block;
-  height: 100%;
-  background: var(--red);
-  transition: width 0.22s ease-out;
-}
-.rope-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-  border-top: 1px solid var(--rule);
-  padding-top: 10px;
-}
-.rope-stats div,
-.rope-log-summary div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.rope-stats b {
-  font:
-    700 clamp(17px, 1.8vw, 27px)/1.1 ui-monospace,
-    monospace;
-}
-.rope .rope-info {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--muted);
-  margin-top: auto;
-  padding-top: 18px;
-}
-.rope-side-tools {
+.rope-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 5px;
+  gap: 20px;
+  padding: max(10px, env(safe-area-inset-top)) max(18px, 3vw) 10px;
+  border-bottom: 1px solid var(--line);
 }
-.rope-side-tools button {
-  font-size: 12px;
+.rope-header h1 {
+  font-size: clamp(17px, 2.2vw, 30px);
+  font-weight: 850;
+  letter-spacing: -0.045em;
+}
+.rope-header nav {
+  margin-left: auto;
   display: flex;
-  align-items: center;
   gap: 6px;
 }
-.rope-side-tools b {
-  color: var(--red);
-  font:
-    750 11px/1 ui-monospace,
-    monospace;
+.rope-header button,
+.rope-back {
+  font-size: 13px;
+}
+.rope-back {
+  border: 0;
+  padding-inline: 0;
 }
 .rope-play {
-  min-width: 0;
+  flex: 1 0 auto;
+  min-height: 340px;
   position: relative;
-  background: #314554;
-  overflow: hidden;
   isolation: isolate;
+  overflow: hidden;
+  background: #254343;
 }
 .rope-stage {
   position: absolute;
   inset: 0;
 }
 .rope-stage :deep(canvas) {
-  display: block;
   width: 100%;
   height: 100%;
+  display: block;
 }
-.rope-tag {
+.rope-today {
   position: absolute;
-  left: 15px;
-  top: 14px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: #fff9e8ec;
-  color: #243137;
-  padding: 5px 9px;
-  border: 1px solid #625d53;
-  font: 700 11px/1.2 system-ui;
-  pointer-events: none;
+  left: 50%;
+  top: clamp(8px, 2.4vh, 28px);
+  transform: translateX(-50%);
+  color: var(--ink);
+  background: var(--gold);
+  text-align: center;
+  border-radius: 28px;
+  min-width: 130px;
+  padding: 6px 24px 9px;
+  box-shadow: 0 3px 0 #13282535;
+  font-variant-numeric: tabular-nums;
 }
-.rope-tag i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--red);
+.rope-today::after {
+  content: '';
+  position: absolute;
+  bottom: -8px;
+  left: calc(50% - 9px);
+  border: 9px solid transparent;
+  border-top-color: var(--gold);
+  border-bottom: 0;
 }
-.rope-tag b {
-  font-family: ui-monospace, monospace;
+.rope-today span {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  font-weight: 800;
+}
+.rope-today strong,
+.result-count {
+  font:
+    900 clamp(34px, 7.4vh, 82px)/1 system-ui,
+    sans-serif;
+  letter-spacing: -0.06em;
+}
+.rope-today em {
+  padding-left: 8px;
+  font-size: 15px;
+  font-weight: 750;
+  font-style: normal;
+}
+.rope-clock,
+.rope button.rope-tag,
+.rope-feedback {
+  position: absolute;
+  border: 0;
+  color: white;
+  background: #152625db;
+  padding: 5px 11px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 750;
+}
+.rope-clock {
+  top: 16px;
+  left: max(14px, 3vw);
+  font-variant-numeric: tabular-nums;
+}
+.rope button.rope-tag {
+  right: max(14px, 3vw);
+  bottom: 16px;
+  min-height: 36px;
+}
+.rope-energy {
+  position: absolute;
+  top: 43%;
+  right: max(16px, 4vw);
+  display: grid;
+  justify-items: center;
+}
+.rope-energy span {
+  font-size: 24px;
+  line-height: 1;
+  color: #fbf2bd;
+  text-shadow: 0 1px 3px #1e4234;
+}
+.rope-energy i {
+  height: clamp(48px, 15vh, 145px);
+  width: 9px;
+  border-radius: 5px;
+  background: linear-gradient(to top, #a1f489 var(--fill), #263f3ccc var(--fill));
+  border: 1px solid #153a30;
+}
+.rope-energy b {
+  width: 18px;
+  height: 10px;
+  border-radius: 2px 2px 6px 6px;
+  background: #bd5944;
+}
+.rope-energy.blooming span {
+  color: var(--gold);
 }
 .rope-camera {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: min(22%, 148px);
-  border: 1px solid #fff9;
-  display: grid;
-  background: #112028;
+  left: max(12px, 2vw);
+  bottom: 14px;
+  width: clamp(108px, 20vw, 240px);
+  border-radius: 12px;
+  overflow: hidden;
   color: white;
-  font-size: 10px;
-  line-height: 1.2;
+  background: #12241feb;
+  border: 1px solid #fff7;
+  text-align: center;
+}
+.rope-camera.ready {
+  width: clamp(80px, 12vw, 145px);
+}
+.rope-camera-frame {
+  position: relative;
 }
 .rope-camera video {
   width: 100%;
-  max-height: 100px;
+  height: clamp(100px, 22vh, 175px);
+  display: block;
   object-fit: contain;
   transform: scaleX(-1);
 }
-.rope-camera span {
+.rope-camera.ready video {
+  height: clamp(64px, 12vh, 108px);
+}
+.rope-camera strong {
+  display: block;
   padding: 3px;
-  text-align: center;
+  font-size: 11px;
 }
-.rope-announcement,
-.rope-screen-message {
+.rope-camera.ready strong {
+  color: #abffc0;
+}
+.rope-lanes {
   position: absolute;
+  inset: 0;
+  display: flex;
+  font: 700 11px system-ui;
+  text-shadow: 0 1px 3px black;
+}
+.rope-lanes span {
+  flex: 1;
+  padding-top: 4px;
+}
+.rope-lanes span + span {
+  border-left: 1px dashed white;
+}
+.rope-feedback {
   left: 50%;
+  bottom: 8%;
   transform: translateX(-50%);
-  text-align: center;
-  background: var(--paper);
-  border: 1px solid var(--ink);
-  box-shadow: 3px 3px 0 #242c3160;
-  pointer-events: none;
+  white-space: nowrap;
 }
-.rope-announcement {
-  bottom: 5%;
-  padding: 8px 24px;
-  display: grid;
-  min-width: 120px;
-  line-height: 1.15;
-}
-.rope-announcement small {
-  color: var(--red);
-  font:
-    700 9px/1.3 ui-monospace,
-    monospace;
-  letter-spacing: 0.12em;
-}
-.rope-announcement b {
-  font-size: clamp(18px, 2vw, 27px);
-}
-.rope-screen-message {
-  top: 45%;
-  min-width: 155px;
-  padding: 12px;
-  pointer-events: auto;
-  display: grid;
-  gap: 7px;
-}
-.rope-screen-message button {
-  background: var(--warm);
-  border: 1px solid var(--ink);
-}
-.rope-pop-enter-active,
-.rope-pop-leave-active {
-  transition:
-    opacity 0.18s,
-    translate 0.18s;
-}
-.rope-pop-enter-from,
-.rope-pop-leave-to {
-  opacity: 0;
-  translate: 0 5px;
-}
-.rope-deck {
-  grid-column: 1 / -1;
-  padding: clamp(10px, 1.6vw, 22px);
-  border-top: 2px solid var(--ink);
+.rope-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  flex-direction: column;
   gap: 12px;
+  padding: 22px;
+  color: white;
+  background: #12241dd9;
+  text-align: center;
+}
+.rope-overlay h2 {
+  font-size: clamp(22px, 3vw, 38px);
+}
+.rope-overlay p {
+  max-width: 34em;
+}
+.rope-overlay button {
+  margin: 3px;
+  border: 1px solid #fff9;
+  color: white;
+}
+.rope-overlay button:hover {
+  background: #526c5b;
+}
+.rope-overlay .primary {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--ink);
+}
+.rope-overlay .bloom {
+  font-size: 48px;
+  line-height: 1;
+  color: var(--gold);
+  animation: bloom 0.45s ease-out;
+}
+@keyframes bloom {
+  from {
+    transform: scale(0.45) rotate(-35deg);
+  }
+}
+.rope-overlay .result-count {
+  color: var(--gold);
+}
+.result-details {
+  display: flex;
+  gap: 14px;
   flex-wrap: wrap;
-  background: #fffaf0;
+  justify-content: center;
+}
+.result-details span {
+  display: grid;
+  font-size: 12px;
+}
+.result-details b {
+  font-size: 20px;
+}
+.rope-deck {
+  padding: 14px max(16px, 3vw) max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+  justify-content: space-between;
+}
+.rope-instructions {
+  max-width: 54em;
+  flex: 1 1 260px;
+}
+.rope-instructions b {
+  font-size: 17px;
+}
+.rope-instructions p,
+.rope-gesture {
+  color: #506057;
+  font-size: 13px;
+}
+.rope-gesture {
+  flex-basis: 100%;
 }
 .rope-players,
+.rope-player,
 .rope-deck-actions {
   display: flex;
   align-items: center;
-  gap: clamp(5px, 1vw, 16px);
+  gap: 8px;
+}
+.rope-players {
   flex-wrap: wrap;
+  gap: 6px 20px;
 }
 .rope-player {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 14px;
-  font-weight: 800;
+  font-weight: 750;
 }
 .rope-player i {
-  font:
-    700 12px/1 ui-monospace,
-    monospace;
-  padding: 4px 6px;
-  background: var(--red);
+  background: #1d6662;
   color: white;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: 800 12px/1.6 system-ui;
 }
 .rope-player.p2 i {
-  background: #24516a;
+  background: #974e21;
 }
-.rope-player > b {
-  font:
-    700 18px/1 ui-monospace,
-    monospace;
-  padding-right: 5px;
+.rope-player b {
+  font-variant-numeric: tabular-nums;
 }
-.rope button.rope-action {
-  touch-action: manipulation;
-  border: 1px solid var(--ink);
-  box-shadow: 2px 2px 0 var(--ink);
-  background: var(--warm);
-  color: var(--ink);
-  padding: 10px 19px;
-  min-height: 42px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  font-weight: 900;
-}
-.rope button.rope-action:active:not(:disabled) {
-  transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--ink);
-}
-.rope-action kbd {
-  border: 1px solid currentColor;
-  padding: 0 3px;
-  font:
-    700 11px/1.2 ui-monospace,
-    monospace;
-}
-.rope button.jump {
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: none;
-}
-.rope-plain {
-  padding: 8px 6px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  font-size: 12px;
-}
-.rope .rope-notice {
-  max-width: 1580px;
-  margin: 8px auto;
-  padding: 7px 12px;
-  border-left: 3px solid var(--red);
-  color: var(--red);
-  font-size: 13px;
-  background: #fff2dc;
+.rope-notice {
+  background: #66361f;
+  color: white;
+  text-align: center;
 }
 .rope-dialog {
   position: fixed;
   inset: 0;
+  width: min(520px, 94vw);
+  max-height: 88dvh;
   margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
   color: var(--ink);
   background: var(--paper);
-  border: 2px solid var(--ink);
-  width: min(500px, 94vw);
-  max-height: min(85dvh, 720px);
   overflow: auto;
-  padding: 0;
-  box-shadow: 5px 5px 0 #171c1f80;
 }
 .rope-dialog::backdrop {
-  background: #131917a8;
+  background: #12221dbf;
 }
 .rope-dialog section {
-  padding: clamp(16px, 3vw, 27px);
+  padding: clamp(16px, 3vw, 30px);
 }
-.rope-dialog header {
+.rope-dialog header,
+.rope-log-summary,
+.rope-option-row {
   display: flex;
   align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.rope-dialog header {
   justify-content: space-between;
-  gap: 8px;
-  border-bottom: 2px solid var(--ink);
-  padding-bottom: 12px;
-  margin-bottom: 15px;
-}
-.rope-dialog header small {
-  font:
-    700 10px/1.5 ui-monospace,
-    monospace;
-  color: var(--red);
-  letter-spacing: 0.1em;
-}
-.rope-dialog h2 {
-  font-size: 26px;
-  line-height: 1.15;
-  font-weight: 900;
-  letter-spacing: -0.04em;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
 }
 .rope-dialog header button {
   border: 0;
-  background: none;
-  font-size: 26px;
-  min-width: 38px;
+  font-size: 22px;
+  padding: 0 9px;
 }
-.rope-option-row {
-  display: flex;
-  gap: 4px;
-  margin: 0 0 15px;
+.rope-dialog h2 {
+  font-size: 24px;
 }
-.rope-option-row button {
-  border: 1px solid var(--ink);
-  background: transparent;
-  font-weight: 750;
-  padding: 6px 10px;
-}
-.rope-option-row button[aria-pressed='true'] {
+.rope-option-row [aria-pressed='true'] {
   background: var(--ink);
-  color: var(--paper);
+  color: white;
 }
 .rope-form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 .rope-form-grid label {
   display: grid;
+  align-content: start;
   gap: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 750;
+  font-size: 13px;
 }
 .rope-form-grid select,
-.rope-form-grid input {
-  width: 100%;
+.rope-form-grid input,
+.rope-cycle select {
   min-width: 0;
-  padding: 7px;
-  border: 1px solid #8d8b7e;
-  background: #fffaf0;
-  color: var(--ink);
-  font-size: 14px;
-  height: 38px;
+  height: 42px;
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+  background: white;
+}
+.rope-goal-stepper {
+  display: grid;
+  grid-template-columns: 32px 1fr 32px;
+  gap: 2px;
+}
+.rope-goal-stepper button {
+  padding: 0;
 }
 .rope .rope-sheet-hint {
-  margin: 18px 0 10px;
-  color: var(--muted);
+  margin: 16px 0;
   font-size: 13px;
-  line-height: 1.6;
+  color: #46564c;
 }
-.rope button.rope-sheet-done {
-  margin-top: 12px;
+.rope-sheet-done {
   width: 100%;
+  margin-top: 14px;
 }
 .rope-log-summary {
-  display: flex;
-  gap: 35px;
-  margin: 10px 0 18px;
+  gap: 32px;
+}
+.rope-log-summary div {
+  display: grid;
 }
 .rope-log-summary b {
-  font:
-    700 31px ui-monospace,
-    monospace;
+  font-size: 24px;
+}
+.rope-cycle {
+  flex-wrap: wrap;
+}
+.rope-cycle select {
+  margin-left: 6px;
+}
+.rope-cycle-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  list-style: none;
+  padding: 0;
+  gap: 3px;
+  text-align: center;
+  font-size: 11px;
+}
+.rope-cycle-grid li {
+  padding: 3px;
+  border-radius: 3px;
+  background: #e9e9df;
+}
+.rope-cycle-grid .practiced {
+  background: #c7e2c9;
+}
+.rope-cycle-grid .achieved {
+  background: var(--gold);
 }
 .rope-history-table {
   width: 100%;
+  text-align: left;
   border-collapse: collapse;
   font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
-.rope-history-table th,
-.rope-history-table td {
-  padding: 6px 2px;
-  border-bottom: 1px solid var(--rule);
-  text-align: right;
+.rope-history-table td,
+.rope-history-table th {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 2px;
 }
-.rope-history-table th:first-child,
-.rope-history-table td:first-child {
-  text-align: left;
-}
-@media (min-width: 1000px) and (min-height: 750px) {
-  .rope-board {
-    grid-template-rows: minmax(480px, min(69vh, 830px)) auto;
-  }
-}
-@media (max-width: 740px) and (min-aspect-ratio: 1/1) {
-  .rope {
-    padding: 0 10px 10px;
-  }
+@media (max-width: 620px) {
   .rope-header {
-    height: 37px;
+    gap: 8px;
+    padding-inline: 10px;
   }
-  .rope-board {
-    margin-top: 6px;
-    grid-template-columns: 180px minmax(0, 1fr);
-    grid-template-rows: minmax(208px, calc(100dvh - 112px)) auto;
+  .rope-header nav {
+    gap: 2px;
   }
-  .rope-score {
-    padding: 8px 12px;
-  }
-  .rope h1 {
-    font-size: 21px;
-    margin: 5px 0;
-  }
-  .rope h1 small,
-  .rope-overline,
-  .rope .rope-info {
-    display: none;
-  }
-  .rope-today strong {
-    font-size: 35px;
-  }
-  .rope-track {
-    margin: 3px 0 6px;
-  }
-  .rope-stats {
-    padding-top: 4px;
-  }
-  .rope-side-tools {
-    margin-top: 0;
+  .rope-header button {
+    padding: 6px 8px;
   }
   .rope-deck {
-    padding: 6px;
-    flex-wrap: nowrap;
+    gap: 7px;
   }
-  .rope button.rope-action {
-    padding: 5px 9px;
-    min-height: 36px;
-  }
-  .rope-players,
   .rope-deck-actions {
-    gap: 4px;
+    margin-left: auto;
   }
-  .rope-plain {
-    font-size: 10px;
+  .rope-deck-actions button {
+    padding-inline: 12px;
   }
-}
-@media (max-aspect-ratio: 1/1) and (max-width: 900px) {
-  .rope {
-    padding: 0 10px max(10px, env(safe-area-inset-bottom));
+  .rope-instructions {
+    flex-basis: 100%;
   }
-  .rope-header {
-    height: 47px;
+  .rope-gesture {
+    order: 0;
   }
-  .rope-header-brand span {
-    display: none;
+  .phase-ready .rope-deck-actions {
+    order: 1;
+    width: 100%;
   }
-  .rope-board {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(210px, clamp(210px, 42dvh, 560px)) auto;
-    margin-top: 9px;
-  }
-  .rope-score {
-    display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 4px 12px;
-    border: 0;
-    border-bottom: 1px solid var(--ink);
-    padding: 11px 13px;
-  }
-  .rope-overline,
-  .rope .rope-info {
-    display: none;
-  }
-  .rope h1 {
-    font-size: 24px;
-    margin: 0;
-    grid-column: 1;
-    align-self: center;
-  }
-  .rope h1 small {
-    font-size: 9px;
-    margin-bottom: 4px;
+  .phase-ready .rope-deck-actions .primary {
+    flex: 1;
   }
   .rope-today {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    margin: auto 0;
+    min-width: 108px;
+    padding-inline: 14px;
+  }
+  .rope-play {
+    min-height: 320px;
+  }
+  .rope-history-table {
+    font-size: 11px;
+  }
+}
+@media (orientation: landscape) and (max-height: 530px) {
+  .rope-header,
+  .rope-deck {
+    padding-block: 3px;
+  }
+  .rope-gesture {
+    display: none;
+  }
+  .rope-play {
+    min-height: 180px;
+  }
+  .rope-today {
+    top: 3px;
+    min-width: 92px;
+    padding: 2px 10px;
   }
   .rope-today strong {
-    font-size: 42px;
+    font-size: 25px;
   }
-  .rope-track {
-    height: 4px;
-    margin: 4px 0;
-  }
-  .rope-stats {
-    border: 0;
-    padding: 5px 0 0;
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .rope-stats span {
-    font-size: 10px;
-  }
-  .rope-stats b {
-    font-size: 16px;
-  }
-  .rope-side-tools {
-    grid-column: 1 / -1;
-    margin-top: 1px;
-    border-top: 1px solid var(--rule);
-  }
-  .rope-side-tools button {
-    padding: 4px 0;
-  }
-  .rope-today > div:not(.rope-track) {
-    gap: 6px;
-  }
-  .rope-deck {
-    display: grid;
-    gap: 8px;
-    padding: 10px;
-  }
-  .rope-players {
-    justify-content: space-between;
-  }
-  .rope-deck-actions {
-    display: flex;
-    gap: 5px;
-    justify-content: center;
-  }
-  .rope-deck-actions .rope-action {
-    flex: 1 1 auto;
-  }
-  .rope button.jump {
-    padding: 8px 10px;
-    gap: 4px;
-  }
-  .rope-plain {
-    padding: 6px 2px;
-  }
-  .rope-players {
-    border-bottom: 1px solid var(--rule);
-    padding-bottom: 5px;
-  }
-  .rope-player {
-    font-size: 12px;
-  }
-  .rope-player > b {
-    font-size: 16px;
-  }
-  .rope-tag {
-    top: 7px;
-    left: 7px;
-  }
-  .rope-camera {
-    right: 7px;
-    top: 7px;
+  .rope-today span {
+    font-size: 9px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .rope * {
-    transition: none !important;
-  }
-}
-
-/* Training takes priority over settings: the standing area and score share one board. */
-.rope-board {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: none;
-  position: relative;
-  overflow: hidden;
-}
-.rope-score {
-  grid-row: 1;
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  border: 0;
-  border-bottom: 1px solid var(--ink);
-  padding: 10px clamp(12px, 2vw, 24px);
-}
-.rope-score .rope-overline,
-.rope-score h1 small,
-.rope-score .rope-info:not(.intro) {
-  display: none;
-}
-.rope-score h1 {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 35px);
-}
-.rope-score .rope-info {
-  display: block;
-  flex: 1 1 200px;
-}
-.rope-score .rope-stats {
-  display: none;
-}
-.rope-side-tools {
-  margin: 0 0 0 auto;
-  border: 0;
-}
-.rope-play {
-  grid-column: 1;
-  grid-row: 2;
-  min-height: clamp(280px, 57dvh, 750px);
-}
-.rope-today {
-  position: absolute;
-  z-index: 2;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: max-content;
-  min-width: 110px;
-  margin: 0;
-  padding: 5px 15px 0;
-  color: #fff;
-  background: #15232be3;
-  box-shadow: 0 5px 12px #17263024;
-  border-radius: 10px;
-  pointer-events: none;
-}
-.rope-today span,
-.rope-today em {
-  color: #f8e5aa;
-}
-.rope-today strong {
-  color: white;
-  font-size: clamp(46px, 8dvh, 88px);
-}
-.rope-today .rope-track {
-  width: 100%;
-  height: 3px;
-  margin: 5px 0 7px;
-}
-.rope-today .rope-track i {
-  background: #f3ca68;
-}
-.rope-board.with-camera {
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-}
-.rope-camera {
-  position: relative;
-  inset: auto;
-  grid-column: 2;
-  grid-row: 2;
-  width: 100%;
-  display: grid;
-  grid-template-rows: minmax(160px, 1fr) auto;
-  border: 0;
-  border-left: 1px solid #364550;
-  color: #e5f2f7;
-  background: #14252f;
-}
-.rope-camera-frame {
-  position: relative;
-  overflow: hidden;
-  min-height: 160px;
-}
-.rope-camera video {
-  position: absolute;
-  inset: 0;
-  object-fit: contain;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.rope-framing {
-  position: absolute;
-  inset: 10%;
-  display: flex;
-  justify-content: center;
-  border: 1px dashed #e7bc64;
-  border-radius: 12px;
-  pointer-events: none;
-}
-.rope-framing i {
-  flex: 1;
-  padding: 6px;
-  font: 800 12px monospace;
-  text-align: center;
-  text-shadow: 0 1px 2px #000;
-}
-.rope-framing.split i + i {
-  border-left: 1px dashed #e7bc64;
-}
-.rope-camera.is-ready .rope-framing,
-.rope-camera.is-ready .rope-framing i + i {
-  border-color: #68dba5;
-}
-.rope-camera.is-ready strong {
-  color: #8af5bc;
-}
-.rope-camera-copy {
-  padding: 9px 14px;
-  font-size: 12px;
-}
-.rope-camera-copy p {
-  margin-top: 3px;
-  color: #e0e9ee;
-}
-.rope-deck {
-  grid-column: 1 / -1;
-  grid-row: 3;
-}
-@media (max-width: 680px) and (orientation: portrait) {
-  .rope-board,
-  .rope-board.with-camera {
-    grid-template-columns: 1fr;
-  }
-  .rope-play {
-    min-height: clamp(220px, 34dvh, 370px);
-  }
-  .rope-board:not(.with-camera) .rope-play {
-    min-height: 43dvh;
-  }
-  .rope-camera {
-    grid-row: 3;
-    grid-column: 1;
-    grid-template-rows: clamp(180px, 28dvh, 280px) auto;
-    border-left: 0;
-  }
-  .rope-deck {
-    grid-row: 4;
-  }
-  .rope-today strong {
-    font-size: clamp(40px, 6dvh, 65px);
-  }
-  .rope-score .rope-info {
-    order: 3;
-  }
-}
-.rope-deck .rope-stats {
-  border: 0;
-  padding: 0;
-  grid-area: auto;
-  gap: clamp(10px, 2vw, 20px);
-}
-.rope-deck .rope-stats b {
-  font-size: 15px;
-}
-.rope-deck .rope-stats span {
-  font-size: 10px;
-  white-space: nowrap;
-}
-.rope-button {
-  touch-action: manipulation;
-}
-.rope-clock {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 2;
-  background: #15232be3;
-  color: white;
-  padding: 6px 9px;
-  border-radius: 6px;
-  font:
-    650 14px/1 ui-monospace,
-    monospace;
-}
-.rope-cycle {
-  margin: 10px 0;
-  flex-wrap: wrap;
-}
-.rope-cycle label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.rope-history-table {
-  font-size: clamp(10px, 2.8vw, 13px);
-}
-.rope-hero-feedback {
-  position: absolute;
-  z-index: 3;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  border-radius: 22px;
-  padding: 7px 15px;
-  color: white;
-  background: #15232bef;
-  font-weight: 750;
-  pointer-events: none;
-}
-.rope-joy-status {
-  position: absolute;
-  bottom: 10px;
-  left: 12px;
-  right: 12px;
-  z-index: 2;
-  border-radius: 8px;
-  padding: 9px 12px;
-  color: white;
-  background: #15232bef;
-  font-size: 12px;
-}
-.rope-goal-stepper {
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 42px;
-  gap: 4px;
-}
-.rope-goal-stepper button {
-  background: #eee5d1;
-  border: 1px solid var(--rule);
-  font-weight: 800;
-}
-.rope-goal-stepper button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.rope-energy {
-  position: absolute;
-  z-index: 2;
-  bottom: 11px;
-  left: 12px;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  width: 35px;
-  padding: 5px 7px 3px;
-  border: 1px solid #ccecf3b3;
-  border-radius: 16px;
-  background: #15232bbd;
-  color: #effaff;
-  pointer-events: none;
-}
-.rope-energy-column {
-  width: 5px;
-  height: clamp(28px, 8vh, 50px);
-  background: #84cde73b;
-  border-radius: 8px;
-  overflow: hidden;
-}
-.rope-energy-column i {
-  display: block;
-  height: 100%;
-  transform: scaleY(var(--charge));
-  transform-origin: bottom center;
-  background: linear-gradient(#fff2ab, #6ce1f7);
-  transition: transform 180ms ease-out;
-}
-.rope-energy-flower {
-  font: 850 11px/1 system-ui;
-  color: #cfebf7;
-}
-.rope-energy b {
-  font: 700 12px/1 system-ui;
-}
-.rope-energy.charged .rope-energy-flower {
-  color: #ffe585;
-  text-shadow: 0 0 7px #ffcf4e;
-}
-.rope-energy.blooming .rope-energy-flower {
-  animation: rope-bloom 550ms ease-out;
-}
-@keyframes rope-bloom {
-  15% {
-    transform: scale(0.7) rotate(-12deg);
-  }
-  58% {
-    transform: scale(1.65) rotate(18deg);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rope-energy.blooming .rope-energy-flower {
-    animation: none;
-  }
-}
-.rope-cycle-grid {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 3px;
-  margin: 12px 0;
-  padding: 0;
-  list-style: none;
-}
-.rope-cycle-grid li {
-  display: grid;
-  place-items: center;
-  min-height: 20px;
-  border: 1px solid #d4cab6;
-  color: #67635b;
-  font:
-    700 10px ui-monospace,
-    monospace;
-}
-.rope-cycle-grid .practiced {
-  color: #19566b;
-  background: #cbe4e8;
-  border-color: #8eb7be;
-}
-.rope-cycle-grid .achieved {
-  color: #5a3b0a;
-  background: #f7dc91;
-  border-color: #cba95b;
-}
-
-/* 让计分板有自己的顶区，角色起跳时也不会被数字盖住头部。 */
-.rope-play {
-  --rope-hud-space: 86px;
-  background: #263c46;
-}
-.rope-stage {
-  top: var(--rope-hud-space);
-}
-.rope-today {
-  top: 5px;
-  min-width: 105px;
-  box-shadow: none;
-}
-.rope-today strong {
-  font-size: clamp(31px, 6dvh, 51px);
-}
-@media (max-width: 680px) and (orientation: portrait) {
-  .rope-play {
-    --rope-hud-space: 71px;
-  }
-  .rope-today strong {
-    font-size: 34px;
-  }
-}
-@media (max-height: 520px) and (orientation: landscape) {
-  .rope-play {
-    --rope-hud-space: 63px;
-  }
-  .rope-today strong {
-    font-size: 26px;
-  }
-}
-.rope button.rope-tag {
-  cursor: pointer;
-  pointer-events: auto;
-  z-index: 3;
-  color: #243137;
-  min-height: 32px;
-}
-.rope-goal-choice {
-  position: absolute;
-  z-index: 5;
-  inset: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 15px;
-  color: #fff7df;
-  background: #182635aa;
-  pointer-events: none;
-  text-align: center;
-}
-.rope-goal-choice strong {
-  flex: 0 0 100%;
-  font-size: clamp(19px, 4vw, 28px);
-}
-.rope-goal-total {
-  flex: 0 0 100%;
-  font: 800 clamp(38px, 8vw, 72px) / 1 ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-}
-.rope-goal-choice button {
-  pointer-events: auto;
-  background: #fff9e6;
-  color: #302510;
-  border: 1px solid #cba861;
-  border-radius: 6px;
-  padding: 7px 14px;
-  min-height: 40px;
-  font-weight: 750;
-}
-
-@media (max-width: 680px) {
-  .rope button.rope-tag {
-    inset: auto 9px 11px auto;
+    animation: none !important;
   }
 }

@@ -1,3 +1,4 @@
+import type { RopePose } from './motion'
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { loadGltfCached } from '../ultraman/assetCache'
@@ -17,12 +18,6 @@ export const ROPE_THEMES = [
 export type RopeTheme = (typeof ROPE_THEMES)[number]
 const TAU = Math.PI * 2
 const PLAYER_COLORS = [0x4ee2df, 0xffb972] as const
-const clamp = T.MathUtils.clamp
-const ease = (n: number) => {
-  n = clamp(n, 0, 1)
-  return n * n * (3 - 2 * n)
-}
-
 function releaseJumperAssets(root: T.Object3D) {
   const skeletons = new Set<T.Skeleton>()
   root.traverse((node) => {
@@ -32,25 +27,15 @@ function releaseJumperAssets(root: T.Object3D) {
   releaseModel(root)
 }
 
-// One physical jump; a double-under spins the cable twice within the same flight.
-export function ropeBeat(progress: number, double: boolean) {
-  const p = clamp(progress, 0, 1)
-  const flight = clamp((p - 0.08) / 0.84, 0, 1)
-  const lift = 4 * flight * (1 - flight) * (double ? 0.46 : 0.32)
-  const coil =
-    p < 0.16
-      ? Math.sin((Math.PI * p) / 0.16)
-      : p > 0.86
-        ? 0.7 * Math.sin((Math.PI * (p - 0.86)) / 0.14)
-        : 0
-  return {
-    lift,
-    bend: 0.09 + lift * 0.83 + coil * 0.45,
-    // The cable crosses the feet at mid-flight for a single, and on either
-    // side of the apex for a double. Slack hides the overhead phase at rest.
-    angle: TAU * (double ? 2 : 1) * p,
-    taut: ease(p / 0.11) * ease((1 - p) / 0.13),
-  }
+// A planted player can turn a rope quietly. Give the avatar just enough boot
+// clearance at the underside, while measured takeoff controls actual hop height.
+export function stagePose(input: RopePose | null) {
+  const angle = input?.angle ?? Math.PI,
+    taut = input?.taut ?? 0
+  const clearance = 0.13 * Math.max(0, -Math.cos(angle)) * taut
+  const lift = Math.max(clearance, Math.min(0.75, (input?.lift ?? 0) * 1.65))
+  const bend = 0.09 + lift * 0.83 + Math.min(0.8, (input?.bend ?? 0) * 2)
+  return { angle, taut, lift, bend }
 }
 
 // Static painted set in the tradition of miniature tokusatsu stages. It is drawn at
@@ -603,7 +588,7 @@ function cableGeometry() {
   g.setIndex(indices)
   return g
 }
-class Jumper {
+export class Jumper {
   readonly group = new T.Group()
   readonly body = new T.Group()
   readonly cable = new T.Mesh(
@@ -615,10 +600,7 @@ class Jumper {
   private readonly legs: { upper: Link; shin: Link; foot: Link; sign: number }[] = []
   private readonly contact: BootContact
   readonly shadow: T.Mesh<T.CircleGeometry, T.MeshBasicMaterial>
-  private elapsed = 0
-  private duration = 0
-  private twice = false
-  private queue: boolean[] = []
+  motion: RopePose | null = null
   private readonly samples = Array.from({ length: CABLE_STEPS + 1 }, () => new T.Vector3())
   private tangent = new T.Vector3()
   private normal = new T.Vector3()
@@ -695,31 +677,10 @@ class Jumper {
     this.shadow.scale.set(0.34, 0.16, 1)
     this.shadow.position.y = 0.008
     this.group.add(this.shadow)
-    this.update(0, 0)
+    this.update(0)
   }
-  get moving() {
-    return this.duration > 0
-  }
-  jump(double: boolean) {
-    if (this.moving) {
-      this.queue.push(double)
-      return
-    }
-    this.twice = double
-    this.elapsed = 0
-    this.duration = double ? 0.48 : 0.39
-  }
-  update(dt: number, t: number) {
-    if (this.moving) {
-      // Compress the final part of an earlier cycle smoothly if the next beat arrives early.
-      this.elapsed += dt * (this.queue.length ? 2.3 : 1)
-      if (this.elapsed >= this.duration) {
-        this.duration = 0
-        if (this.queue.length) this.jump(this.queue.shift()!)
-      }
-    }
-    const p = this.moving ? clamp(this.elapsed / this.duration, 0, 1) : 0
-    const { lift, bend, angle, taut } = ropeBeat(p, this.twice)
+  update(t: number) {
+    const { lift, bend, angle, taut } = stagePose(this.motion)
     const sw = Math.sin(angle),
       cw = Math.cos(angle),
       breath = Math.sin(t * 2.3) * 0.016
@@ -739,9 +700,10 @@ class Jumper {
       aim(leg.shin, leg.sign * 0.025, -1, -bend * 0.91)
       aim(leg.foot, leg.sign * 0.05, -0.12 - lift * 0.36, 1)
     }
-    this.body.updateWorldMatrix(true, true)
+    // 测量靴底前同步蒙皮绑定逆矩阵，与渲染器使用相同的世界变换。
+    this.group.updateMatrixWorld(true)
     this.body.position.y = lift - this.contact.bottomY()
-    this.body.updateWorldMatrix(true, true)
+    this.body.updateMatrixWorld(true)
     this.anchors[0]!.getWorldPosition(wristA)
     this.anchors[1]!.getWorldPosition(wristB)
     this.group.worldToLocal(wristA)
@@ -994,16 +956,25 @@ export class RopeStage {
     this.actors.forEach((a, i) => {
       a.group.position.x = fresh.length === 1 ? 0 : i === 0 ? -1.03 : 1.03
       this.scene.add(a.group)
-      a.update(0, this.time)
+      a.update(this.time)
     })
     this.resize()
   }
-  jump(p: 0 | 1, double: boolean) {
-    if (!this.disposed && !this.paused) this.actors[p]?.jump(double)
+  setMotion(slot: 0 | 1, pose: RopePose | null) {
+    const actor = this.actors[slot]
+    if (!actor || this.disposed || this.paused) return
+    actor.motion = pose
+    this.dirty = true
   }
+  private dirty = true
   setPaused(paused: boolean) {
     this.paused = paused
     this.last = 0
+    for (const actor of this.actors) {
+      actor.motion = null
+      actor.update(this.time)
+    }
+    this.renderer.render(this.scene, this.camera)
   }
   private loop = (now: number) => {
     if (this.disposed) return
@@ -1012,7 +983,7 @@ export class RopeStage {
       this.last = 0
       return
     }
-    const moving = this.actors.some((a) => a.moving)
+    const moving = this.dirty
     if (!moving && this.matte.matches) {
       this.last = 0
       return
@@ -1021,7 +992,8 @@ export class RopeStage {
     const dt = this.last ? Math.min(0.075, (now - this.last) / 1000) : 0
     this.last = now
     this.time += dt
-    for (const a of this.actors) a.update(dt, this.time)
+    this.dirty = false
+    for (const a of this.actors) a.update(this.time)
     this.renderer.render(this.scene, this.camera)
   }
   dispose() {

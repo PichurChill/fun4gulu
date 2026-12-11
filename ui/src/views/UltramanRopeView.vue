@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
-import { isRopeJoyConAvailable, startRopeJoyCon } from '@/games/ultraman-rope/joycon'
 import {
   ROPE_THEMES as themes,
   RopeStage,
@@ -16,6 +15,9 @@ import {
   addPractice,
   cycleDay,
   cleanCycles,
+  combinedBook,
+  trainingDates,
+  loadJournal,
   roundClock,
   dayKey,
   emptyDay,
@@ -33,20 +35,16 @@ type Options = {
   heroes: [HeroId, HeroId]
   theme: Theme | 'daily'
   goal: number
-  style: 'jump' | 'quiet'
   sound: boolean
 }
 const { locale, t } = useI18n()
 const word = (k: RopeWord) => ropeCopy(locale.value, k)
 const heroName = (id: HeroId) => t('message.ultramanView.heroNames.' + id)
-const joyAvailable = isRopeJoyConAvailable()
-const input = ref<'camera' | 'joycon'>('camera')
 const defaults: Options = {
   players: 1,
   heroes: ['tiga', 'zero'],
   theme: 'daily',
   goal: DEFAULT_GOAL,
-  style: 'jump',
   sound: true,
 }
 const storageError = ref(false)
@@ -78,13 +76,22 @@ function loadOptions(): Options {
     ) as Options['heroes'],
     theme: o.theme && o.theme !== 'daily' && themes.includes(o.theme) ? o.theme : 'daily',
     goal: validGoal(o.goal) ? o.goal : DEFAULT_GOAL,
-    style: o.style === 'quiet' ? 'quiet' : 'jump',
     sound: o.sound !== false,
   }
 }
-const opts = reactive(loadOptions()),
-  book = ref(parseBook(read('book'))),
-  today = ref(dayKey(new Date()))
+const opts = reactive(loadOptions())
+const today = ref(dayKey(new Date()))
+const legacyBook = parseBook(read('book'))
+const cycles = ref(
+  loadJournal(
+    read('journal'),
+    legacyBook,
+    cleanCycles(read('cycles'), Object.keys(legacyBook).sort()[0] ?? today.value),
+    today.value,
+  ),
+)
+const book = computed(() => cycles.value.at(-1)!.book)
+const saveJournal = () => save('journal', cycles.value)
 const run = ref(freshRun()),
   phase = ref<Phase>('ready'),
   stageHost = ref<HTMLElement>(),
@@ -95,56 +102,56 @@ const dialog = ref<HTMLDialogElement>(),
 const stageReady = ref(false)
 const busy = ref(true),
   sceneProblem = ref(false),
-  camProblem = ref(false),
-  milestone = ref(false)
+  camProblem = ref(false)
 const heroFeedback = ref('')
+const lastDouble = ref<[boolean, boolean]>([false, false])
 let heroTimer = 0
 type TrackingStatus = 'calibrating' | 'ready' | 'lost' | 'error'
 const tracking = ref<TrackingStatus>('calibrating')
+const showGoalChoice = ref(false)
+const todayStats = computed(() => book.value[today.value] ?? emptyDay(opts.goal))
+const dailyCount = computed(() => todayStats.value.points),
+  progress = computed(() => Math.min(100, (dailyCount.value / opts.goal) * 100))
 const activeTheme = computed<Theme>(() => {
   if (opts.theme !== 'daily') return opts.theme
-  return themes[cycleDay('2020-01-01', today.value) % themes.length] ?? themes[0]
+  const dailyIndex = cycleDay('2020-01-01', today.value)
+  const unlocked = dailyCount.value >= opts.goal ? 1 : 0
+  return themes[(dailyIndex + unlocked) % themes.length]!
 })
 function cycleTheme() {
   opts.theme = themes[(themes.indexOf(activeTheme.value) + 1) % themes.length]!
 }
-const showGoalChoice = ref(false)
-const todayStats = computed(() => book.value[today.value] ?? emptyDay(opts.goal))
-const dailyCount = computed(() => total(todayStats.value.jumps)),
-  progress = computed(() => Math.min(100, (dailyCount.value / opts.goal) * 100))
-const cycles = ref(cleanCycles(read('cycles'), Object.keys(book.value).sort()[0] ?? today.value))
-const cycleStart = computed(() => cycles.value.at(-1) ?? today.value)
-const cycleNumber = computed(() => Math.max(1, cycleDay(cycleStart.value, today.value)))
-const cycleReady = computed(() => cycleNumber.value > CYCLE_DAYS)
-const logScope = ref('all')
-const dates = computed(() =>
-  Object.keys(book.value)
-    .sort()
-    .reverse()
-    .filter(
-      (date) =>
-        logScope.value === 'all' ||
-        (cycleDay(logScope.value, date) >= 1 && cycleDay(logScope.value, date) <= CYCLE_DAYS),
-    ),
+const practiced = computed(() => trainingDates(book.value))
+const cycleNumber = computed(
+  () => practiced.value.length + (practiced.value.includes(today.value) ? 0 : 1),
 )
+const cycleReady = computed(() => practiced.value.length >= CYCLE_DAYS)
+const logScope = ref(-1)
+const selectedBook = computed(() =>
+  logScope.value < 0 ? combinedBook(cycles.value) : cycles.value[logScope.value]!.book,
+)
+const dates = computed(() => trainingDates(selectedBook.value).reverse())
 const logTotal = computed(() =>
-  dates.value.reduce((n, key) => n + total(book.value[key]!.jumps), 0),
+  dates.value.reduce((n, key) => n + selectedBook.value[key]!.points, 0),
 )
 const review = computed(() => {
-  if (logScope.value === 'all') return []
-  const [year, month, day] = logScope.value.split('-').map(Number)
-  return Array.from({ length: CYCLE_DAYS }, (_, index) => {
-    const key = dayKey(new Date(year!, month! - 1, day! + index, 12))
-    const record = book.value[key]
-    const jumps = record ? total(record.jumps) : 0
-    return { key, jumps, achieved: !!record && jumps >= record.goal }
+  if (logScope.value < 0) return []
+  const keys = trainingDates(selectedBook.value)
+  return Array.from({ length: CYCLE_DAYS }, (_, i) => {
+    const key = keys[i]
+    const d = key ? selectedBook.value[key] : undefined
+    return { key: key ?? '', jumps: d?.points ?? 0, achieved: !!d && d.points >= d.goal }
   })
 })
 function restartCycle() {
   if (!cycleReady.value) return
-  cycles.value = [...cycles.value, today.value]
-  save('cycles', cycles.value)
-  logScope.value = cycleStart.value
+  finish()
+  cycles.value.push({ start: today.value, book: {} })
+  saveJournal()
+  logScope.value = cycles.value.length - 1
+  run.value = freshRun()
+  elapsed.value = 0
+  phase.value = 'ready'
 }
 
 const participants = computed(() => (opts.players === 2 ? [0, 1] : [0]) as Slot[])
@@ -154,8 +161,7 @@ let stage: RopeStage | undefined,
   camSerial = 0,
   releaseCamera: (() => void) | undefined,
   cameraAbort: AbortController | undefined
-let milestoneTimer = 0,
-  midnightTimer = 0,
+let midnightTimer = 0,
   alive = true,
   audio: AudioContext | undefined
 const refreshDate = () => {
@@ -171,15 +177,13 @@ function updateClock(running: boolean) {
     // Bound interrupted/suspended ticks to avoid crediting an idle laptop overnight.
     const end = Math.min(now, stamp + 2000)
     elapsed.value += end - stamp
-    addPractice(book.value, stamp, end, opts.goal, sessionPending)
-    sessionPending = false
-    save('book', book.value)
+    addPractice(book.value, stamp, end, opts.goal, false)
+    saveJournal()
     refreshDate()
   }
   stamp = running ? now : 0
 }
-const cameraActive = computed(() => phase.value === 'live' && input.value === 'camera')
-const hint = computed(() => word(opts.style === 'quiet' ? 'quietHint' : 'jumpHint'))
+const cameraActive = computed(() => phase.value === 'live')
 watch(opts, () => save('options', opts), { deep: true })
 watch(
   () => opts.goal,
@@ -187,7 +191,7 @@ watch(
     const d = book.value[dayKey(new Date())]
     if (d) {
       d.goal = next
-      save('book', book.value)
+      saveJournal()
     }
   },
 )
@@ -267,32 +271,49 @@ function tone(slot: Slot, goal: boolean) {
     }
   }
 }
-function jump(slot: Slot, turns: 1 | 2) {
-  if (phase.value !== 'live' || openPanel.value || sceneProblem.value || slot >= opts.players)
+function jump(slot: Slot, turns: 1 | 2, now: number) {
+  if (
+    phase.value !== 'live' ||
+    showGoalChoice.value ||
+    openPanel.value ||
+    sceneProblem.value ||
+    slot >= opts.players
+  )
     return
   refreshDate()
   const key = today.value,
     d = book.value[key] ?? emptyDay(opts.goal),
-    before = total(d.jumps)
-  if (!recordHop(run.value, d, slot, performance.now(), turns === 2)) return
+    before = d.points
+  if (!recordHop(run.value, d, slot, now, turns === 2)) return
+  if (sessionPending) {
+    d.sessions++
+    sessionPending = false
+  }
+  lastDouble.value[slot] = turns === 2
   d.goal = opts.goal
   book.value[key] = d
-  save('book', book.value)
-  stage?.jump(slot, turns === 2)
-  const reached = before < opts.goal && total(d.jumps) >= opts.goal
-  if (!reached && showGoalChoice.value) showGoalChoice.value = false
+  saveJournal()
+  if (!stamp) updateClock(true)
+  const reached = before < opts.goal && d.points >= opts.goal
+
   if (reached) {
-    milestone.value = true
-    showGoalChoice.value = true
-    window.clearTimeout(milestoneTimer)
-    milestoneTimer = window.setTimeout(() => {
-      milestone.value = false
-    }, 2400)
+    // Both lanes deliver their results in this camera frame. Freeze after both
+    // have contributed, even when the first player crosses the daily goal.
+    queueMicrotask(() => {
+      if (phase.value !== 'live') return
+      updateClock(false)
+      stage?.setPaused(true)
+      showGoalChoice.value = true
+    })
   }
   tone(slot, reached)
 }
+function continueTraining() {
+  showGoalChoice.value = false
+  stage?.setPaused(false)
+}
 function nextHero(slot: Slot) {
-  if (phase.value !== 'live' || slot >= opts.players) return
+  if (phase.value !== 'live' || showGoalChoice.value || slot >= opts.players) return
   opts.heroes[slot] = HERO_IDS[(HERO_IDS.indexOf(opts.heroes[slot]) + 1) % HERO_IDS.length]!
   heroFeedback.value = 'P' + (slot + 1) + ' · ' + heroName(opts.heroes[slot])
   window.clearTimeout(heroTimer)
@@ -314,12 +335,12 @@ async function activateMotion() {
   cameraAbort = ctl
   tracking.value = 'calibrating'
   camProblem.value = false
-  const onJump = (p: Slot, turns: 1 | 2 = 1) => {
-    if (seq === camSerial) jump(p, turns)
+  const onJump = (p: Slot, turns: 1 | 2, now: number) => {
+    if (seq === camSerial) jump(p, turns, now)
   }
-  const onStatus = (s: TrackingStatus) => {
+  const onStatus = (s: TrackingStatus, tracked = false) => {
     if (seq !== camSerial) return
-    updateClock(s === 'ready')
+    updateClock(tracked && run.value.points > 0 && !showGoalChoice.value)
     tracking.value = s
     if (s === 'error') {
       camProblem.value = true
@@ -327,24 +348,22 @@ async function activateMotion() {
     }
   }
   try {
-    const stop =
-      input.value === 'joycon'
-        ? await startRopeJoyCon({ players: opts.players, signal: ctl.signal, onJump, onStatus })
-        : await (async () => {
-            await nextTick()
-            const { startRopeCamera } = await import('@/games/ultraman-rope/motion')
-            if (!alive || seq !== camSerial || !video.value) return () => {}
-            return startRopeCamera(video.value, {
-              players: opts.players,
-              style: opts.style,
-              signal: ctl.signal,
-              onJump,
-              onStatus,
-              onHeroGesture: (p) => {
-                if (seq === camSerial) nextHero(p)
-              },
-            })
-          })()
+    await nextTick()
+    const { startRopeCamera } = await import('@/games/ultraman-rope/motion')
+    if (!alive || seq !== camSerial || !video.value) return
+    const stop = await startRopeCamera(video.value, {
+      players: opts.players,
+      signal: ctl.signal,
+      suspended: () => showGoalChoice.value,
+      onJump,
+      onStatus,
+      onMotion: (slot, pose) => {
+        if (seq === camSerial && !showGoalChoice.value) stage?.setMotion(slot, pose)
+      },
+      onHeroGesture: (p) => {
+        if (seq === camSerial) nextHero(p)
+      },
+    })
     if (!alive || camSerial !== seq) stop()
     else releaseCamera = stop
   } catch {
@@ -358,6 +377,7 @@ async function start() {
   if (busy.value || sceneProblem.value || phase.value === 'live' || openPanel.value) return
   if (phase.value !== 'paused') {
     run.value = freshRun()
+    lastDouble.value = [false, false]
     elapsed.value = 0
     sessionPending = true
   } else {
@@ -385,15 +405,25 @@ function finish() {
   stage?.setPaused(false)
   phase.value = 'done'
   camProblem.value = false
-  milestone.value = false
   showGoalChoice.value = false
+  if (cycleReady.value && !openPanel.value) {
+    logScope.value = cycles.value.length - 1
+    showSheet('log')
+  }
 }
 function toggleCoop() {
-  if (phase.value === 'live') pause()
+  const resume = phase.value === 'live'
+  if (resume) pause()
   opts.players = opts.players === 1 ? 2 : 1
+  if (resume)
+    void nextTick(async () => {
+      await prepareStage()
+      if (alive && phase.value === 'paused') await start()
+    })
 }
 function showSheet(type: 'setup' | 'log') {
   if (phase.value === 'live') pause()
+  if (type === 'log' && cycleReady.value) logScope.value = cycles.value.length - 1
   panel.value = type
   openPanel.value = true
   dialog.value?.showModal()
@@ -443,7 +473,6 @@ onBeforeUnmount(() => {
   stage = undefined
   if (audio) void audio.close().catch(() => {})
   window.clearInterval(midnightTimer)
-  window.clearTimeout(milestoneTimer)
   window.clearTimeout(heroTimer)
   window.removeEventListener('keydown', keyDown)
   document.removeEventListener('visibilitychange', visibility)
@@ -451,208 +480,166 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="rope" :class="'theme-' + activeTheme" data-testid="rope-mode">
+  <main class="rope" :class="'phase-' + phase" data-testid="rope-mode">
     <header class="rope-header">
-      <router-link class="rope-back" :to="{ name: 'ultraman' }"
-        >‹ <span>{{ word('menu') }}</span></router-link
-      >
-      <div class="rope-header-brand">
-        <i aria-hidden="true">✦</i> ULTRA ATHLETICS <span>/ TRAINING DIVISION</span>
-      </div>
-      <button type="button" data-testid="rope-history" @click="showSheet('log')">
-        {{ word('record') }} ↗
-      </button>
-    </header>
-    <div class="rope-board" :class="{ 'with-camera': cameraActive }">
-      <aside class="rope-score">
-        <div class="rope-overline"><b>FIELD PROGRAM</b><span>NO. 07</span></div>
-        <h1><small>ULTRA JUMP CLUB</small>{{ word('title') }}</h1>
-        <p class="rope-info" :class="{ intro: phase === 'ready' }">
-          {{ phase === 'ready' ? word('setupHint') : phase === 'done' ? word('saved') : hint }}
-          <template v-if="phase === 'live' && opts.players === 2">{{ word('sides') }}</template>
-        </p>
-        <div class="rope-side-tools">
-          <button
-            type="button"
-            :aria-label="word(opts.players === 1 ? 'coop' : 'solo')"
-            :aria-pressed="opts.players === 2"
-            data-testid="rope-toggle-coop"
-            @click="toggleCoop"
-          >
-            {{ opts.players }}P ⇄
-          </button>
-          <button type="button" data-testid="rope-setup" @click="showSheet('setup')">
-            {{ word('settings') }} <b>↗</b>
-          </button>
-          <button
-            type="button"
-            :aria-label="word('sound')"
-            :aria-pressed="opts.sound"
-            class="rope-sound"
-            @click="toggleSound"
-          >
-            {{ word('sound') }} <b>{{ opts.sound ? 'ON' : 'OFF' }}</b>
-          </button>
-        </div>
-      </aside>
-      <section class="rope-play" :aria-label="word('scene')">
-        <div class="rope-clock" :aria-label="word('elapsed')" data-testid="rope-clock">
-          {{ roundClock(elapsed) }}
-        </div>
-        <div class="rope-stage" ref="stageHost"></div>
-        <div
-          class="rope-energy"
-          :class="{ charged: progress >= 100, blooming: milestone }"
-          :style="{ '--charge': progress / 100 }"
-          aria-hidden="true"
-        >
-          <span class="rope-energy-flower">✦</span>
-          <div class="rope-energy-column"><i /></div>
-          <b>◇</b>
-        </div>
-        <Transition name="rope-pop"
-          ><output
-            v-if="heroFeedback"
-            class="rope-hero-feedback"
-            role="status"
-            data-testid="rope-hero-gesture"
-            >{{ heroFeedback }}</output
-          ></Transition
-        >
-        <div class="rope-today">
-          <span>{{ word('today') }} · DAY {{ Math.min(CYCLE_DAYS, cycleNumber) }}</span>
-          <div>
-            <strong data-testid="daily-count">{{ dailyCount }}</strong
-            ><em>/ {{ opts.goal }}</em>
-          </div>
-          <div
-            class="rope-track"
-            role="progressbar"
-            :aria-label="word('goal')"
-            :aria-valuemax="opts.goal"
-            :aria-valuenow="Math.min(dailyCount, opts.goal)"
-            aria-valuemin="0"
-          >
-            <i :style="{ width: progress + '%' }" />
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="rope-tag"
-          data-testid="rope-cycle-background"
-          :aria-label="word('cycleBackground') + ' · ' + word(activeTheme)"
-          @click="cycleTheme"
-        >
-          <i /> <span>{{ word(activeTheme) }} ↻</span><b>／ {{ opts.players }}P</b>
+      <router-link class="rope-back" :to="{ name: 'ultraman' }">‹ {{ word('menu') }}</router-link>
+      <h1>{{ word('title') }}</h1>
+      <nav>
+        <button type="button" data-testid="rope-history" @click="showSheet('log')">
+          {{ word('record') }}
         </button>
-        <div v-if="phase === 'live' && input === 'joycon'" class="rope-joy-status">
-          <strong role="status" data-testid="rope-tracking">{{ word(tracking) }}</strong>
-          <p>{{ word('joyHint') }}</p>
+        <button type="button" data-testid="rope-setup" @click="showSheet('setup')">
+          {{ word('settings') }}
+        </button>
+      </nav>
+    </header>
+
+    <section class="rope-play" :aria-label="word('scene')">
+      <div class="rope-stage" ref="stageHost"></div>
+      <span class="rope-clock" :aria-label="word('elapsed')" data-testid="rope-clock"
+        >◷ {{ roundClock(elapsed) }}</span
+      >
+      <div class="rope-today">
+        <span>DAY {{ Math.min(CYCLE_DAYS, cycleNumber) }} · {{ word('today') }}</span>
+        <div>
+          <strong data-testid="daily-count">{{ dailyCount }}</strong
+          ><em>/ {{ opts.goal }}</em>
         </div>
-        <div v-if="(busy && !stageReady) || sceneProblem" class="rope-screen-message" role="status">
-          <span>{{ word(sceneProblem ? 'noWebgl' : 'loading') }}</span
-          ><button v-if="sceneProblem" @click="prepareStage">{{ word('retry') }}</button>
-        </div>
-        <div v-else-if="phase === 'paused' || phase === 'done'" class="rope-announcement">
-          <small>{{ phase === 'done' ? 'REPORT / 07' : 'HOLD / 07' }}</small
-          ><b>{{ word(phase === 'done' ? 'finished' : 'pause') }}</b>
-        </div>
-        <div
-          v-if="showGoalChoice && phase === 'live'"
-          class="rope-goal-choice"
-          data-testid="rope-goal-choice"
-        >
-          <strong role="status">{{ word('reached') }}</strong>
-          <b class="rope-goal-total" data-testid="rope-goal-total">{{ dailyCount }}</b>
-          <button type="button" @click="showGoalChoice = false">{{ word('keepGoing') }}</button>
-          <button type="button" @click="finish">{{ word('finish') }}</button>
-        </div>
-      </section>
-      <section
+      </div>
+      <button
+        class="rope-tag"
+        type="button"
+        data-testid="rope-cycle-background"
+        :aria-label="word('cycleBackground')"
+        @click="cycleTheme"
+      >
+        {{ word(activeTheme) }} ↻
+      </button>
+      <div
+        class="rope-energy"
+        :class="{ blooming: progress >= 100 }"
+        role="progressbar"
+        :aria-label="word('goal')"
+        :aria-valuemin="0"
+        :aria-valuemax="opts.goal"
+        :aria-valuenow="Math.min(dailyCount, opts.goal)"
+      >
+        <span>✦</span><i :style="{ '--fill': progress + '%' }"></i><b></b>
+      </div>
+      <div
         v-if="cameraActive"
         class="rope-camera"
-        :class="{ 'is-ready': tracking === 'ready' }"
-        aria-label="Camera"
+        :class="{ ready: tracking === 'ready' }"
         data-testid="rope-camera"
       >
         <div class="rope-camera-frame">
           <video ref="video" autoplay muted playsinline />
-          <div class="rope-framing" :class="{ split: opts.players === 2 }" aria-hidden="true">
-            <i>P1</i><i v-if="opts.players === 2">P2</i>
-          </div>
+          <div v-if="opts.players === 2" class="rope-lanes"><span>P1</span><span>P2</span></div>
         </div>
-        <div class="rope-camera-copy">
-          <strong role="status" data-testid="rope-tracking">{{ word(tracking) }}</strong>
-          <p>{{ hint }}</p>
-          <p>{{ word('heroGesture') }}</p>
-          <p v-if="opts.players === 2">{{ word('sides') }}</p>
+        <strong role="status" data-testid="rope-tracking">{{ word(tracking) }}</strong>
+      </div>
+      <output v-if="heroFeedback" class="rope-feedback" data-testid="rope-hero-gesture">{{
+        heroFeedback
+      }}</output>
+      <div v-if="(busy && !stageReady) || sceneProblem" class="rope-overlay" role="status">
+        <b>{{ word(sceneProblem ? 'noWebgl' : 'loading') }}</b>
+        <button v-if="sceneProblem" @click="prepareStage">{{ word('retry') }}</button>
+      </div>
+      <div
+        v-else-if="showGoalChoice && phase === 'live'"
+        class="rope-overlay goal"
+        data-testid="rope-goal-choice"
+      >
+        <span class="bloom" aria-hidden="true">✿</span>
+        <h2>{{ word('reached') }}</h2>
+        <b class="result-count" data-testid="rope-goal-total">{{ dailyCount }}</b>
+        <div>
+          <button type="button" @click="finish">{{ word('finish') }}</button>
+          <button type="button" class="primary" @click="continueTraining">
+            {{ word('keepGoing') }}
+          </button>
         </div>
-      </section>
-      <footer class="rope-deck">
-        <div class="rope-players">
-          <div v-for="p in participants" :key="p" class="rope-player" :class="{ p2: p === 1 }">
-            <i>P{{ p + 1 }}</i
-            ><span>{{ heroName(opts.heroes[p]) }}</span
-            ><b :data-testid="'player-count-' + (p + 1)">{{ run.jumps[p] }}</b>
-          </div>
+      </div>
+      <div v-else-if="phase === 'done'" class="rope-overlay report">
+        <h2>{{ word('finished') }}</h2>
+        <span>{{ word('passes') }}</span>
+        <b class="result-count" data-testid="round-points">{{ run.points }}</b>
+        <div class="result-details">
+          <span
+            >{{ word('session') }} <b data-testid="round-count">{{ total(run.jumps) }}</b></span
+          >
+          <span
+            >{{ word('elapsed') }} <b>{{ roundClock(elapsed) }}</b></span
+          >
+          <span
+            >{{ word('best') }} <b>{{ run.best }}</b></span
+          >
         </div>
-        <div class="rope-stats">
-          <div>
-            <span>{{ word('session') }}</span
-            ><b data-testid="round-count">{{ total(run.jumps) }}</b>
-          </div>
-          <div>
-            <span>{{ word('points') }}</span
-            ><b data-testid="round-points">{{ run.points }}</b>
-          </div>
-          <div>
-            <span>{{ word('best') }}</span
-            ><b>{{ run.best }}</b>
-          </div>
+        <button @click="showSheet('log')">{{ word('record') }} ↗</button>
+      </div>
+      <div v-else-if="phase === 'paused'" class="rope-overlay">
+        <h2>{{ word(camProblem ? 'camera' : 'pause') }}</h2>
+        <p v-if="camProblem" role="alert">{{ word('error') }}</p>
+      </div>
+    </section>
+
+    <footer class="rope-deck">
+      <div
+        class="rope-instructions"
+        v-if="phase === 'ready' || (cameraActive && tracking !== 'ready')"
+      >
+        <b>{{ word(opts.players === 2 ? 'sides' : 'frameHint') }}</b>
+        <p>{{ word('motionHint') }}</p>
+      </div>
+      <div v-else class="rope-players">
+        <div v-for="p in participants" :key="p" class="rope-player" :class="{ p2: p === 1 }">
+          <i>P{{ p + 1 }}</i
+          ><span>{{ heroName(opts.heroes[p]) }}</span
+          ><b :data-testid="'player-count-' + (p + 1)">{{ run.jumps[p] }}</b>
+          <small v-if="lastDouble[p]">{{ word('doubleUnder') }}</small>
         </div>
-        <div class="rope-deck-actions">
-          <template v-if="phase === 'live'">
-            <button type="button" class="rope-plain" data-testid="rope-pause" @click="pause">
-              {{ word('pause') }}
-            </button>
-            <button type="button" class="rope-plain" data-testid="rope-finish" @click="finish">
-              {{ word('finish') }}
-            </button>
-          </template>
-          <template v-else>
-            <button v-if="phase === 'paused'" type="button" class="rope-plain" @click="finish">
-              {{ word('finish') }}
-            </button>
-            <button
-              type="button"
-              class="rope-action"
-              data-testid="rope-start"
-              :disabled="busy || sceneProblem"
-              @click="start"
-            >
-              {{
-                word(
-                  camProblem
-                    ? 'retry'
-                    : phase === 'paused'
-                      ? 'resume'
-                      : phase === 'done'
-                        ? 'next'
-                        : input === 'joycon'
-                          ? 'joyStart'
-                          : 'start',
-                )
-              }}
-              <b>↗</b>
-            </button>
-          </template>
-        </div>
-      </footer>
-    </div>
-    <p v-if="camProblem || storageError" class="rope-notice" role="alert">
-      {{ camProblem ? word(input === 'joycon' ? 'joyError' : 'error') : word('storage') }}
-    </p>
+      </div>
+      <div class="rope-deck-actions">
+        <button
+          type="button"
+          data-testid="rope-toggle-coop"
+          :aria-label="word(opts.players === 1 ? 'coop' : 'solo')"
+          @click="toggleCoop"
+        >
+          {{ opts.players }}P ⇄
+        </button>
+        <template v-if="phase === 'live'">
+          <button type="button" data-testid="rope-pause" @click="pause">{{ word('pause') }}</button>
+          <button type="button" data-testid="rope-finish" @click="finish">
+            {{ word('finish') }}
+          </button>
+        </template>
+        <template v-else>
+          <button v-if="phase === 'paused'" @click="finish">{{ word('finish') }}</button>
+          <button
+            class="primary"
+            type="button"
+            data-testid="rope-start"
+            :disabled="busy || sceneProblem"
+            @click="start"
+          >
+            {{
+              word(
+                camProblem
+                  ? 'retry'
+                  : phase === 'paused'
+                    ? 'resume'
+                    : phase === 'done'
+                      ? 'next'
+                      : 'start',
+              )
+            }}
+          </button>
+        </template>
+      </div>
+      <p v-if="phase === 'ready'" class="rope-gesture">{{ word('heroGesture') }}</p>
+    </footer>
+    <p v-if="storageError" class="rope-notice" role="alert">{{ word('storage') }}</p>
     <dialog
       ref="dialog"
       class="rope-dialog"
@@ -664,7 +651,6 @@ onBeforeUnmount(() => {
       <section>
         <header>
           <div>
-            <small>ULTRA ATHLETICS / {{ panel === 'setup' ? 'EQUIPMENT' : 'LOGBOOK' }}</small>
             <h2 :id="titleId">{{ word(panel === 'setup' ? 'settings' : 'record') }}</h2>
           </div>
           <button type="button" :aria-label="word('close')" @click="closeSheet">×</button>
@@ -727,26 +713,15 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </label>
-            <label>
-              {{ word('input')
-              }}<select v-model="input" data-testid="rope-input">
-                <option value="camera">{{ word('camera') }}</option>
-                <option value="joycon" :disabled="!joyAvailable">
-                  Joy-Con{{ joyAvailable ? '' : ' · ' + word('unsupported') }}
-                </option>
-              </select>
+            <label
+              >{{ word('sound') }}
+              <button type="button" :aria-pressed="opts.sound" @click="toggleSound">
+                {{ opts.sound ? 'ON' : 'OFF' }}
+              </button>
             </label>
-            <label v-if="input === 'camera'"
-              >{{ word('movement')
-              }}<select v-model="opts.style">
-                <option value="jump">{{ word('jumpStyle') }}</option>
-                <option value="quiet">{{ word('quiet') }}</option>
-              </select></label
-            >
           </div>
           <p class="rope-sheet-hint">
-            {{ input === 'joycon' ? word('joyHint') : hint }}
-            {{ input === 'camera' && opts.players === 2 ? word('sides') : '' }}
+            {{ word('motionHint') }} {{ word('doubleHint') }} {{ word('heroGesture') }}
           </p>
         </template>
         <template v-else>
@@ -764,9 +739,9 @@ onBeforeUnmount(() => {
             <label
               >{{ word('cycle') }}
               <select v-model="logScope" data-testid="rope-cycle-select">
-                <option value="all">{{ word('allHistory') }}</option>
-                <option v-for="(date, i) in cycles" :key="date" :value="date">
-                  {{ i + 1 }} · {{ date }}
+                <option :value="-1">{{ word('allHistory') }}</option>
+                <option v-for="(cycle, i) in cycles" :key="i" :value="i">
+                  {{ i + 1 }} · {{ cycle.start }}
                 </option>
               </select>
             </label>
@@ -782,7 +757,7 @@ onBeforeUnmount(() => {
           <ol v-if="review.length" class="rope-cycle-grid" data-testid="rope-cycle-grid">
             <li
               v-for="({ key, jumps, achieved }, i) in review"
-              :key="key"
+              :key="i"
               :class="{ practiced: jumps > 0, achieved }"
               :title="key + ' · ' + jumps"
               :aria-label="key + ' · ' + jumps"
@@ -796,7 +771,7 @@ onBeforeUnmount(() => {
               <tr>
                 <th>{{ word('date') }}</th>
                 <th>{{ word('today') }}</th>
-                <th>{{ word('points') }}</th>
+                <th>{{ word('session') }}</th>
                 <th>{{ word('elapsed') }}</th>
                 <th>{{ word('sessions') }}</th>
               </tr>
@@ -804,10 +779,10 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="date in dates" :key="date">
                 <td>{{ date }}</td>
-                <td>{{ total(book[date]!.jumps) }} / {{ book[date]!.goal }}</td>
-                <td>{{ book[date]!.points }}</td>
-                <td>{{ roundClock(book[date]!.elapsed) }}</td>
-                <td>{{ book[date]!.sessions || '—' }}</td>
+                <td>{{ selectedBook[date]!.points }} / {{ selectedBook[date]!.goal }}</td>
+                <td>{{ total(selectedBook[date]!.jumps) }}</td>
+                <td>{{ roundClock(selectedBook[date]!.elapsed) }}</td>
+                <td>{{ selectedBook[date]!.sessions || '—' }}</td>
               </tr>
             </tbody>
           </table>
