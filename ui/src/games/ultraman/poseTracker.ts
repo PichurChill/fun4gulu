@@ -321,8 +321,8 @@ export class UltraPoseTracker {
   public async start(video: HTMLVideoElement, maxPoses: 1 | 2 = 1, trackHands = true, sampleEveryFrame = false): Promise<void> {
     if (!video) throw new Error('Video element unavailable')
     const session = ++this.session
-    // Rope co-op keeps each filter in its on-screen lane even when the other player exits view.
-    this.filterByMirroredLane = maxPoses === 2 && !trackHands
+    // 双人模式按镜像分区保留各自的滤波历史，一人离场时另一人不会换滤波器。
+    this.filterByMirroredLane = maxPoses === 2
     this.filterBanks[0].reset()
     this.filterBanks[1].reset()
     this.handFilterL.reset()

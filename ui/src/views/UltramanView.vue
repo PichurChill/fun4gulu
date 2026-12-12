@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { UltramanGameEngine } from '@/games/ultraman/engine'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
+import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import { HERO_IDS, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
@@ -163,7 +164,11 @@ const HERO_STATS: Record<HeroId, { atk: number; spd: number; eng: number }> = {
   blu: { atk: 82, spd: 95, eng: 94 },
 }
 
-const PRACTICE_MOVES = ['jab', 'hook', 'uppercut', 'kick', 'guard', 'disc', 'beam'] as const
+const practiceMoves = computed(() => {
+  const moves = ['jab', 'hook', 'uppercut', 'kick', 'guard']
+  if (hud.combatStyle === 'full') moves.push('disc', 'beam')
+  return moves
+})
 const recentMoveKey = ref<string | null>(null)
 let recentMoveTimer: number | null = null
 watch(
@@ -203,6 +208,7 @@ const isMocapTest = computed(() => isPlaying.value && hud.gameMode === 'mocap-te
 const activeHeroHex = computed(() => HERO_PROFILES[hud.heroId]?.uiHex ?? '#38e8ff')
 
 const stageLoadingText = computed(() => {
+  if (menuStep.value === 'mode') return ''
   if (!hud.assetsReady || hud.switchingTarget === 'init') {
     return t('message.ultramanView.stageInitializing')
   }
@@ -472,6 +478,8 @@ function clearPhotoTimers() {
 }
 
 function stopCameraTracking() {
+  cameraRequest++
+  startingCamera.value = false
   clearPhotoTimers()
   poseTracker.stop(videoRef.value)
   latestRadar = null
@@ -489,7 +497,7 @@ watch(
   (next) => {
     clearPhotoTimers()
     photoDataUrl.value = null
-    showBattleMenu.value = false
+    if (!isPlaying.value) showBattleMenu.value = false
     if (next === 'victory' && selectedMode.value === 'camera') {
       startPhotoCountdown()
     } else if (next === 'defeat') {
@@ -701,11 +709,11 @@ function syncMenuStagePreset() {
 function focusMainEntry(entry: MainEntryId) {
   if (focusedMainEntry.value === entry) return
   focusedMainEntry.value = entry
-  syncMenuStagePreset()
 }
 
 function enterMainEntry(entry: MainEntryId) {
   if (entry === 'rope') { void router.push({ name: 'ultraman-rope' }); return }
+  if (!engine) initializeBattleStage()
   engine?.audio.unlock()
   focusedMainEntry.value = entry
   if (entry === 'solo-kaiju') {
@@ -737,6 +745,7 @@ function enterMainEntry(entry: MainEntryId) {
 }
 
 function goMenuStep(step: ConsoleMenuStep) {
+  if (startingCamera.value) stopCameraTracking()
   if (step === 'stage' && playerCount.value === 1 && selectedGameMode.value === 'mocap-test') {
     void handleConsoleLaunch()
     return
@@ -748,6 +757,7 @@ function goMenuStep(step: ConsoleMenuStep) {
 }
 
 function goPrevMenuStep() {
+  if (startingCamera.value) stopCameraTracking()
   cameraError.value = null
   showGuide.value = false
   if (menuStep.value === 'stage') {
@@ -790,6 +800,7 @@ async function handleConsoleLaunch(overrideMode?: ControlMode) {
 }
 
 function selectControlMode(mode: ControlMode) {
+  if (mode !== selectedMode.value && startingCamera.value) stopCameraTracking()
   selectedMode.value = mode
   engine?.setControlMode(mode)
 }
@@ -837,6 +848,7 @@ function handlePreviewForm() {
 }
 
 // ---- 游戏流程控制 ----
+let cameraRequest = 0
 async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode = selectedGameMode.value) {
   if (!engine || startingCamera.value || startingBattle.value) return
   pendingGameMode.value = gameMode
@@ -853,12 +865,14 @@ async function handleStartBattle(overrideMode?: ControlMode, gameMode: GameMode 
   stopCameraTracking()
 
   if (selectedMode.value === 'camera') {
+    const request = cameraRequest
     startingCamera.value = true
     try {
       await poseTracker.start(videoRef.value!, 1)
+      if (request !== cameraRequest) return
     } catch (err: unknown) {
+      if (request !== cameraRequest) return
       stopCameraTracking()
-      startingCamera.value = false
       cameraError.value = err instanceof Error ? err.message : String(err)
       return
     }
@@ -890,7 +904,7 @@ function handleTriggerFinisher() {
 function handleExitToMenu() {
   showBattleMenu.value = false
   stopCameraTracking()
-  onWindowBlur()
+  clearHeldControls()
   engine?.stopToMenu()
 }
 
@@ -906,7 +920,8 @@ function toggleMute() {
 }
 
 function handleRecenter() {
-  engine?.recenter()
+  if (showBattleMenu.value) setBattlePaused(false)
+  engine?.recenter(latestRadar?.pose?.mirroredCenterX)
 }
 
 function handleSkipTransform() {
@@ -941,14 +956,18 @@ function releasePointer(e: PointerEvent) {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (!engine || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
   // 主机风格菜单键盘导航（上下方向键切模式 / Enter 确认 / Esc 返回上一步）
   if (hud.phase === 'menu') {
     if (e.code === 'Escape') {
       e.preventDefault()
-      if (!e.repeat) goPrevMenuStep()
+      if (!e.repeat) {
+        if (showGuide.value) showGuide.value = false
+        else goPrevMenuStep()
+      }
       return
     }
+    if (showGuide.value) return
     if (e.code === 'Enter' && e.repeat) {
       e.preventDefault()
       return
@@ -990,9 +1009,19 @@ function onKeyDown(e: KeyboardEvent) {
         e.preventDefault()
         goMenuStep('stage')
       }
+    } else if (e.code === 'Enter') {
+      e.preventDefault()
+      void handleConsoleLaunch()
     }
     return
   }
+  if (!engine) return
+  if (e.code === 'Escape' && isPlaying.value && !isMocapTest.value) {
+    e.preventDefault()
+    if (!e.repeat) setBattlePaused(!showBattleMenu.value)
+    return
+  }
+  if (showBattleMenu.value) return
   if (hud.phase === 'calibrating') {
     if (['Space', 'Enter'].includes(e.code)) {
       e.preventDefault()
@@ -1008,7 +1037,6 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
   if (hud.phase !== 'fighting') return
-  if (showBattleMenu.value && e.target instanceof Element && e.target.closest('#battle-settings')) return
   if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.code)) {
     e.preventDefault()
   }
@@ -1038,9 +1066,18 @@ function onKeyUp(e: KeyboardEvent) {
   if (held.release(e.code)) syncHeld()
 }
 
-function onWindowBlur() {
+function clearHeldControls() {
   held.clear()
   syncHeld(true)
+}
+function setBattlePaused(paused: boolean) {
+  clearHeldControls()
+  engine?.setPaused(paused)
+  showBattleMenu.value = paused
+}
+function onWindowBlur() {
+  if (isPlaying.value && !isMocapTest.value) setBattlePaused(true)
+  else clearHeldControls()
 }
 function onVisibilityChange() {
   if (document.hidden) onWindowBlur()
@@ -1074,7 +1111,7 @@ function onTouchTypeSwitch() {
   engine?.triggerManualTypeSwitch()
 }
 
-onMounted(() => {
+function initializeBattleStage() {
   if (!stageRef.value) return
 
   engine = new UltramanGameEngine(stageRef.value, {
@@ -1108,8 +1145,11 @@ onMounted(() => {
     },
   })
 
+  engine.setMuted(muted.value)
   void engine.preloadBaseAssets()
+}
 
+onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)
@@ -1231,7 +1271,7 @@ onUnmounted(() => {
     <div v-if="hud.phase === 'calibrating'" class="transform-overlay">
       <div class="transform-guide-card calibrate-card">
         <div class="distance-pill" :class="hud.distanceHint">
-          {{ t(`message.ultramanView.distanceHints.${hud.distanceHint}`) }}
+          {{ hud.tracking ? t(`message.ultramanView.distanceHints.${hud.distanceHint}`) : t('message.ultramanView.hints.hintStandCenter') }}
         </div>
         <div class="transform-guide-title">{{ t('message.ultramanView.calibrateTitle') }}</div>
         <div class="transform-guide-desc">{{ t('message.ultramanView.calibrateDesc') }}</div>
@@ -1859,10 +1899,10 @@ onUnmounted(() => {
             <span class="telemetry-dot" />
             <span>{{ t(`message.ultramanView.moveTags.${recentMoveKey}`) }}</span>
           </div>
-          <!-- 试招靶场 7 招全套点亮清单 -->
+          <!-- 只展示本次规则下可用的招式 -->
           <div v-if="hud.gameMode === 'practice'" class="practice-checklist">
             <span
-              v-for="mk in PRACTICE_MOVES"
+              v-for="mk in practiceMoves"
               :key="mk"
               class="practice-chip"
               :class="{ done: hud.practiceMastered.includes(mk) }"
@@ -1912,15 +1952,15 @@ onUnmounted(() => {
               class="tac-btn icon-btn"
               :class="{ active: showBattleMenu }"
               :aria-expanded="showBattleMenu" aria-controls="battle-settings"
-              @click="showBattleMenu = !showBattleMenu"
+              @click="setBattlePaused(true)"
             >
               <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="3" />
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" />
               </svg>
-              <span>{{ t('message.ultramanView.settings') }}</span>
+              <span>{{ t('message.ultramanView.pause') }}</span>
             </button>
-            <div id="battle-settings" v-show="showBattleMenu" class="battle-menu-popover">
+            <UltraBattlePause :open="showBattleMenu" @resume="setBattlePaused(false)" @exit="handleExitToMenu">
               <button type="button" class="menu-item-btn" @click="cycleActiveArena">
                 <span class="inline-svg-label">
                   <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1931,7 +1971,7 @@ onUnmounted(() => {
                 <strong>{{ t(`message.ultramanView.arenas.${hud.activeTheme}`) }}</strong>
               </button>
               <div class="menu-item-row">
-                <UltraSoundtrack v-model:track="soundtrack" inline :playing="isPlaying" :muted="muted" />
+                <UltraSoundtrack v-model:track="soundtrack" inline :playing="isPlaying && !showBattleMenu" :muted="muted" />
                 <button type="button" class="tac-btn compact-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
                   {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
                 </button>
@@ -1965,11 +2005,8 @@ onUnmounted(() => {
                 </span>
                 <strong>{{ showSkeleton ? 'ON' : 'OFF' }}</strong>
               </button>
-            </div>
+            </UltraBattlePause>
           </div>
-          <button type="button" class="tac-btn danger" @click="handleExitToMenu">
-            {{ t('message.ultramanView.stop') }}
-          </button>
         </div>
       </div>
 
@@ -2184,7 +2221,7 @@ onUnmounted(() => {
 
         <div class="bottom-right-cluster">
           <!-- 右下角防卫队动态关节示范指令卡 -->
-          <div v-if="actionCoachMeta && !hasCenterActionHud" class="action-coach-card" :class="actionCoachMeta.tone">
+          <div v-if="actionCoachMeta && !hasCenterActionHud && !hud.warningTextKey" class="action-coach-card" :class="actionCoachMeta.tone">
             <svg class="coach-icon" :class="'anim-' + actionCoachMeta.kind" viewBox="0 0 80 80" aria-hidden="true">
               <g class="coach-body-rig">
                 <circle cx="40" cy="18" r="7" />

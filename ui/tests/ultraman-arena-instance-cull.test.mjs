@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createJiti } from 'jiti'
-import { Box3, BoxGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three'
+import { Box3, BoxGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three'
 
 const load = createJiti(import.meta.url)
 const { ArenaManager } = load('../src/games/ultraman/environment.ts')
@@ -52,4 +52,12 @@ test('offscreen casters remain available to the shadow pass', () => {
   const { arena, camera } = build(true)
   arena.cullStaticInstances(camera)
   assert.ok(arena.stageInstancedMeshes.every(m => m.count === 2))
+})
+
+test('foreground props clear the actor sightline and return when behind the actor', () => {
+  const { arena, camera } = build()
+  arena.cullStaticInstances(camera, [new Vector3(0, 0, -18)])
+  assert.ok(arena.stageInstancedMeshes.every(mesh => mesh.count === 0))
+  arena.cullStaticInstances(camera, [new Vector3(0, 0, -4)])
+  assert.ok(arena.stageInstancedMeshes.every(mesh => mesh.count === 1))
 })

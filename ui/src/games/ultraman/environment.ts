@@ -131,6 +131,20 @@ interface StaticInstanceBatch {
   scratch: number[]
 }
 
+// 战士在地面上的投影半宽。把视线段与扩展后的布景包围盒相交，
+// 只剔除镜头和角色之间的整组道具，保留身后的建筑与街景。
+const actorClearance = new THREE.Vector3(2.9, 0, 2.9)
+const sightline = new THREE.Ray()
+const obstruction = new THREE.Vector3()
+function blocksActor(bounds: THREE.Box3, eye: THREE.Vector3, actor: THREE.Vector3) {
+  sightline.origin.copy(eye)
+  sightline.direction.subVectors(actor, eye)
+  const distance = sightline.direction.length()
+  sightline.direction.normalize()
+  return bounds.containsPoint(eye) || (sightline.intersectBox(bounds, obstruction) !== null &&
+    obstruction.distanceToSquared(eye) < distance * distance)
+}
+
 export class ArenaManager {
   private theme: ConcreteSceneTheme = 'city'
   private selected: ConcreteSceneTheme | null = null
@@ -511,7 +525,7 @@ export class ArenaManager {
   }
 
   /** Cull off-camera extents once per actual draw, without splitting the GLB material batches. */
-  public cullStaticInstances(camera: THREE.Camera) {
+  public cullStaticInstances(camera: THREE.Camera, actors: readonly THREE.Vector3[] = []) {
     if (!this.fixtures.visible || this.staticInstanceBatches.length === 0) return
     camera.updateMatrixWorld()
     this.staticInstanceProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -521,7 +535,10 @@ export class ArenaManager {
       next.length = 0
       for (let i = 0; i < batch.bounds.length; i++) {
         this.staticInstanceWorldBounds.copy(batch.bounds[i]!).applyMatrix4(this.fixtures.matrixWorld)
-        if (this.staticInstanceFrustum.intersectsBox(this.staticInstanceWorldBounds)) next.push(i)
+        const bounds = this.staticInstanceWorldBounds
+        if (!this.staticInstanceFrustum.intersectsBox(bounds)) continue
+        bounds.expandByVector(actorClearance)
+        if (!actors.some(actor => blocksActor(bounds, camera.position, actor))) next.push(i)
       }
       if (batch.active.length === next.length && batch.active.every((index, i) => index === next[i])) continue
       for (const { instance, matrices } of batch.meshes) {

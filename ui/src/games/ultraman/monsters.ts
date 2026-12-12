@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { KaijuEncounter, strikeExtension, STRIKE_CONTACT_TIME, WINDUP_TIME } from './encounter'
+import { KaijuEncounter, strikeExtension, STRIKE_CONTACT_TIME } from './encounter'
 import type { MonsterSpec, StrikeHeight } from './types'
 
 export const MONSTER_WAVES: MonsterSpec[] = [
@@ -164,15 +164,18 @@ export class KaijuController {
   private readonly alignment = new THREE.Quaternion()
   private stepPhase = 0
   private patrolPhase = 0
-  private readonly hurtBoxes: Record<StrikeHeight, THREE.Box3> = {
-    low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3(),
-  }
+  private readonly hurtBoxes = { low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3() }
+  private readonly hitRegions = [
+    { low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3() },
+    this.hurtBoxes,
+    { low: new THREE.Box3(), mid: new THREE.Box3(), high: new THREE.Box3() },
+  ]
   private modelHeight = 17
   /** Bind-pose outer silhouettes, not the unstable per-frame collider. */
   public readonly framingProfile: THREE.Vector3[] = []
   private readonly beamAnchor = new THREE.Vector3()
   private beamAnchorFrame: THREE.Object3D = this.root
-  /** 怪兽归一化缩放后向 +Z（英雄方向）探出的真实物理前端距离，用于防穿模 */
+  /** 躯干碰撞面；头角等完整轮廓另外参与取景和分段命中检测。 */
   public frontExtentZ = 3.8
   private lungeOffsetZ = 0
   private heroAnchorZ = 8.6
@@ -369,7 +372,9 @@ export class KaijuController {
 
     const alignedBox = new THREE.Box3().setFromObject(model)
     // 按模型实际顶点测量三段受击区。此时根节点为单位变换，盒子保存在怪兽局部空间。
-    for (const box of Object.values(this.hurtBoxes)) box.makeEmpty()
+    for (const region of this.hitRegions) {
+      for (const box of Object.values(region)) box.makeEmpty()
+    }
     const vertex = new THREE.Vector3()
     const chestY = alignedBox.min.y + this.modelHeight * 0.57
     // Keep each extreme's actual depth, avoiding a huge fake near corner
@@ -395,7 +400,9 @@ export class KaijuController {
           }
         }
         const h = (vertex.y - alignedBox.min.y) / this.modelHeight
-        this.hurtBoxes[h < 0.44 ? 'low' : h < 0.7 ? 'mid' : 'high'].expandByPoint(vertex)
+        // 躯干与两翼分别取界，避免侧面伸出的长触手把正面整片空气变成命中区。
+        const region = this.hitRegions[vertex.x < -2.9 ? 0 : vertex.x > 2.9 ? 2 : 1]!
+        region[h < 0.44 ? 'low' : h < 0.7 ? 'mid' : 'high'].expandByPoint(vertex)
         // Prefer a real forward vertex close to the central chest, not the
         // furthest shell edge, claw or horn used for collision stand-off.
         const x = Math.abs(vertex.x) / this.modelHeight
@@ -419,21 +426,7 @@ export class KaijuController {
     this.beamAnchorFrame = this.rig.chest ?? this.root
     this.beamAnchor.z += 0.10 // Place sparks immediately outside the surface.
     this.beamAnchorFrame.worldToLocal(this.beamAnchor)
-    let measuredFrontZ = alignedBox.max.z
-    for (const b of [
-      this.rig.head,
-      this.rig.handL,
-      this.rig.handR,
-      this.rig.clawL,
-      this.rig.clawR,
-      ...this.rig.tentacles,
-    ]) {
-      if (!b) continue
-      const wz = b.getWorldPosition(new THREE.Vector3()).z + 1.2
-      if (wz > measuredFrontZ) measuredFrontZ = wz
-    }
-    // 完整保留加坦杰厄等巨型纵深怪兽（实测前探可达 22m）的真实物理前探厚度，彻底杜绝穿模吞人
-    this.frontExtentZ = THREE.MathUtils.clamp(measuredFrontZ, 2.8, 24.5)
+    this.frontExtentZ = this.hurtBoxes.mid.max.z
 
     // 为巴尔坦星人预构建 2 个半透明青色幻影分身网格（仅在 illusion 状态显示）
     if (spec.id === 'baltan') {
@@ -563,9 +556,14 @@ export class KaijuController {
     this.triggerHitReaction(strength, side, 'mid')
   }
 
-  /** 根据英雄站位与当前怪兽真实前探深度，计算零穿模的推荐怪兽基础站位 Z */
+  /** 选关预览需给两边模型留出展台空间。 */
   public getRecommendedSafeZ(heroZ: number, gap = 3.2): number {
     return Math.min(-1.8, heroZ - (this.frontExtentZ + gap))
+  }
+
+  /** 对齐中段受击面，保留出拳踏步和怪兽突进的空间。 */
+  public getMeleeStageZ(heroZ: number): number {
+    return heroZ - this.frontExtentZ - 4.6
   }
 
   public getFrontSurfaceZ(): number {
@@ -601,16 +599,18 @@ export class KaijuController {
     const bounds = new THREE.Box3()
     let nearest = Infinity
     let contact: { height: StrikeHeight; point: THREE.Vector3; fraction: number } | null = null
-    for (const height of ['low', 'mid', 'high'] as const) {
-      const body = this.hurtBoxes[height]
-      if (body.isEmpty()) continue
-      bounds.copy(body).expandByScalar(radius)
-      if (bounds.containsPoint(from)) point.copy(from)
-      else if (!length || !ray.intersectBox(bounds, point)) continue
-      const distance = point.distanceTo(from)
-      if (distance > length || distance >= nearest) continue
-      nearest = distance
-      contact = { height, point: this.root.localToWorld(body.clampPoint(point, new THREE.Vector3())), fraction: length > 0 ? distance / length : 0 }
+    for (const region of this.hitRegions) {
+      for (const height of ['low', 'mid', 'high'] as const) {
+        const body = region[height]
+        if (body.isEmpty()) continue
+        bounds.copy(body).expandByScalar(radius)
+        if (bounds.containsPoint(from)) point.copy(from)
+        else if (!length || !ray.intersectBox(bounds, point)) continue
+        const distance = point.distanceTo(from)
+        if (distance > length || distance >= nearest) continue
+        nearest = distance
+        contact = { height, point: this.root.localToWorld(body.clampPoint(point, new THREE.Vector3())), fraction: length > 0 ? distance / length : 0 }
+      }
     }
     return contact
   }
@@ -676,7 +676,7 @@ export class KaijuController {
     }
 
     if (this.state === 'windup') {
-      const load = THREE.MathUtils.smoothstep(this.stateTime, 0, WINDUP_TIME)
+      const load = THREE.MathUtils.smoothstep(this.stateTime, 0, this.encounter.windupDuration)
       const isHigh = this.currentAttack === 'melee-high'
       const isLow = this.currentAttack === 'melee-low'
       this.uRimColor.value.setHex(isHigh ? 0xf59e0b : isLow ? 0x38bdf8 : 0xff521b)
@@ -817,7 +817,7 @@ export class KaijuController {
       } else if (this.state === 'windup' || this.state === 'attack') {
         const windingUp = this.state === 'windup'
         const extension = windingUp ? 0 : strikeExtension(this.stateTime)
-        const load = windingUp ? Math.min(1, this.stateTime / WINDUP_TIME)
+        const load = windingUp ? Math.min(1, this.stateTime / this.encounter.windupDuration)
           : this.stateTime < STRIKE_CONTACT_TIME ? 1 - extension : 0
         const low = this.currentAttack === 'melee-low'
         const charge = this.currentAttack === 'charge'
@@ -890,7 +890,7 @@ export class KaijuController {
             ? 0.72 + 0.25 * Math.sin(elapsedTime * 18)
             : 0
       if (this.rig.jaw) this.rig.jaw.rotation.x += open * 0.55 + Math.max(0, bodyMotion) * 0.23
-      const pincers = this.state === 'windup' ? Math.min(1, this.stateTime / WINDUP_TIME) : open
+      const pincers = this.state === 'windup' ? Math.min(1, this.stateTime / this.encounter.windupDuration) : open
       if (this.rig.clawL) this.rig.clawL.rotation.z += pincers * 0.55
       if (this.rig.clawR) this.rig.clawR.rotation.z -= pincers * 0.55
 
@@ -954,7 +954,7 @@ export class KaijuController {
     } else if (this.useActingMotion && (this.state === 'windup' || this.state === 'attack')) {
       sampleKaijuStrike(this.state, this.currentAttack, this.stateTime, side, upper, lower)
     } else if (this.state === 'windup') {
-      const p = Math.min(1, this.stateTime / WINDUP_TIME)
+      const p = Math.min(1, this.stateTime / this.encounter.windupDuration)
       if (this.currentAttack === 'melee-high') {
         upper.set(side * 0.78, 0.62 * p, -0.35 * p)
         lower.set(side * 0.45, 0.85 * p, 0.25)

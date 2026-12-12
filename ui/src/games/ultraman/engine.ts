@@ -15,7 +15,7 @@ import { frameHeroBeam } from './beamCamera'
 import { fitFightSilhouettes, frameGroundFight } from './fightCamera'
 import { BattleEffects, type Projectile } from './effects'
 import { heroFireballContact, shotContact } from './projectileContact'
-import { WINDUP_TIME } from './encounter'
+import { ImpactClock } from './impactClock'
 import type { EncounterEvent, Impact } from './encounter'
 import { ARENA_HQ_URLS, ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
@@ -255,8 +255,8 @@ export class UltramanGameEngine {
   private gestureTransformProgress = 0
 
   // 命中顿帧与战斗提示
-  private hitStopTimer = 0
-  private hitStopCooldown = 0
+  private readonly impacts = new ImpactClock()
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
   private shadersWarmedUp = false
   private skillBannerKey: string | null = null
   private skillBannerTimer = 0
@@ -265,6 +265,7 @@ export class UltramanGameEngine {
   private hudSyncAccumulator = 0
 
   private readonly cameraAnchor = new THREE.Vector3(6.6, 9.8, 31.2)
+  private readonly visibleActors: THREE.Vector3[] = []
   private readonly lookAnchor = new THREE.Vector3(-0.3, 7.2, 3.8)
   // 渲染热循环零 GC 复用临时向量
   private readonly tmpTargetCam = new THREE.Vector3()
@@ -403,7 +404,11 @@ export class UltramanGameEngine {
   }
 
   private renderScene(now: number, forceShadow = false): void {
-    this.arena.cullStaticInstances(this.camera)
+    this.visibleActors.length = 0
+    if (this.hero.root.visible) this.visibleActors.push(this.hero.root.position)
+    if (this.previewHero2.root.visible) this.visibleActors.push(this.previewHero2.root.position)
+    if (this.kaiju.root.visible) this.visibleActors.push(this.kaiju.root.position)
+    this.arena.cullStaticInstances(this.camera, this.visibleActors)
     this.lastSceneRender = now
     const { shadowMs, bloom } = this.viewportSettings
     if (shadowMs > 0 && (forceShadow || now - this.lastShadowRender >= shadowMs - 1)) {
@@ -446,6 +451,8 @@ export class UltramanGameEngine {
     }
     if (this.disposed || this.phase !== 'menu') return
     this.applyMenuStageLayout()
+    // 正反打换镜时直接切到新机位，避免镜头沿插值路径穿过角色。
+    this.updateCamera(0, true)
     this.emitHud()
   }
 
@@ -808,7 +815,7 @@ export class UltramanGameEngine {
       this.previewNextForm()
       return
     }
-    if (this.phase !== 'fighting') return
+    if (!this.canManeuver()) return
     this.switchHeroForm()
   }
 
@@ -840,7 +847,8 @@ export class UltramanGameEngine {
   }
 
   public setManualCrouch(active: boolean) {
-    if (active && !this.manualCrouch && this.phase === 'fighting' && !this.isFinishing()) {
+    if (active && !this.canManeuver()) return
+    if (active && !this.manualCrouch) {
       this.hero.triggerAction('crouch-dodge', 0.42)
       this.audio.playDodge()
       this.recordPlayerMove('crouch')
@@ -859,7 +867,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualJump() {
-    if (this.phase !== 'fighting' || this.isFinishing() || this.manualJumpTimer > 0) return
+    if (!this.canManeuver() || this.manualJumpTimer > 0) return
     this.manualJumpTimer = 0.56
     this.hero.triggerAction('jump', 0.56)
     this.audio.playDodge()
@@ -928,6 +936,7 @@ export class UltramanGameEngine {
     // 开局即满能，随时可释放光波；释放完再通过连招/防御与时间缓充重新积攒
     this.energy = 100
     this.score = 0
+    this.impacts.reset()
     this.combo = 0
     this.maxCombo = 0
     this.perfectGuards = 0
@@ -954,15 +963,6 @@ export class UltramanGameEngine {
     this.kickAltCount = 0
     this.wasGuarding = false
     this.guardStartedAt = -Infinity
-    this.gestureLean = 0
-    this.gestureGuard = false
-    this.gestureCrouching = false
-    this.gestureJumping = false
-    this.gestureBeamCharge = 0
-    this.gestureBeamHolding = false
-    this.gestureDiscCharge = 0
-    this.gestureSpreading = false
-    this.gestureStrugglePower = 0
     this.beamCooldown = 0
     this.discCooldown = 0
     this.beamClashActive = false
@@ -998,7 +998,7 @@ export class UltramanGameEngine {
     ])
     if (this.disposed) return
 
-    // 体感模式先做 1.5s 快捷站位校准（可随时一键跳过）；键盘模式直接进场
+    // 体感模式先校准站位，键盘模式直接进场。
     if (mode === 'camera') {
       this.phase = 'calibrating'
       this.calibrationProgress = 0
@@ -1085,8 +1085,7 @@ export class UltramanGameEngine {
       if (this.disposed) return
     }
 
-    // 严格按怪兽真实前探深度拉开零穿模安全距（含第 5 关巨型邪神加坦杰厄，绝不把奥特曼包进模型内部）
-    const safeKaijuZ = this.kaiju.getRecommendedSafeZ(7.6, 3.3)
+    const safeKaijuZ = this.kaiju.getMeleeStageZ(7.6)
     this.hero.resetPose()
     this.hero.setStageBaseZ(7.6, true)
     this.hero.setLeanRange(5.8)
@@ -1110,6 +1109,7 @@ export class UltramanGameEngine {
   }
 
   public stopToMenu() {
+    this.paused = false
     setIdlePreloadPaused(false)
     this.phase = 'menu'
     this.battleStage = 'melee'
@@ -1119,8 +1119,7 @@ export class UltramanGameEngine {
     this.pendingSwing = null
     this.bufferedInput = null
     this.bulletTimeLeft = 0
-    this.hitStopTimer = 0
-    this.hitStopCooldown = 0
+    this.impacts.reset()
     this.arena.setCosmicMode(false)
     this.audio.setDangerAlarm(false)
     this.audio.setChargeHum(0)
@@ -1137,7 +1136,12 @@ export class UltramanGameEngine {
   }
 
   public setPaused(paused: boolean) {
+    if (this.paused === paused) return
     this.paused = paused
+    this.bufferedInput = null
+    this.resetTracking()
+    this.lastTimestamp = performance.now()
+    this.audio.setAmbience(this.arena.getTheme(), !paused && this.phase === 'fighting')
     this.syncHeroBeamAudio()
     this.audio.setDangerAlarm(
       !paused && this.heroHp > 0 && this.heroHp <= this.heroMaxHp * 0.3 && this.phase === 'fighting',
@@ -1152,7 +1156,7 @@ export class UltramanGameEngine {
       this.audio.setDangerAlarm(false)
       this.audio.setChargeHum(0)
       this.audio.setAmbience(this.arena.getTheme(), false)
-    } else if (this.phase === 'fighting') {
+    } else if (this.phase === 'fighting' && !this.paused) {
       this.audio.setAmbience(this.arena.getTheme(), true)
     }
   }
@@ -1184,7 +1188,7 @@ export class UltramanGameEngine {
     laneCenter?: number,
     hands?: HandLandmarksInput | null,
   ) {
-    if (this.controlMode !== 'camera') return
+    if (this.controlMode !== 'camera' || this.paused) return
     const allowSpecials = this.gameMode === 'mocap-test' || this.combatStyle === 'full'
     const canTriggerBeam =
       this.phase === 'fighting' &&
@@ -1348,20 +1352,20 @@ export class UltramanGameEngine {
       return
     }
 
-    // 体感侧闪跨步
+    if (this.beamClashActive) {
+      if (snap.punch || physicalKick) {
+        this.boostBeamClash(0.14)
+      }
+      return
+    }
+
+    if (!this.canManeuver()) return
     if (
       Math.abs(snap.lateralVelocity) > 2.3 &&
       this.elapsedTime - this.lastDodgeTriggerAt >= SIDE_DODGE_DURATION
     ) {
       this.lastDodgeTriggerAt = this.elapsedTime
       this.hero.triggerAction(snap.lateralVelocity < 0 ? 'dodge-left' : 'dodge-right', SIDE_DODGE_DURATION)
-    }
-
-    if (this.beamClashActive) {
-      if (snap.punch || physicalKick) {
-        this.boostBeamClash(0.14)
-      }
-      return
     }
 
     if (snap.typeTrigger) {
@@ -1390,21 +1394,41 @@ export class UltramanGameEngine {
   public resetTracking() {
     this.feetTracked = false
     this.gesture.reset()
+    this.hero.setLiveBodyPose(null, 0)
+    this.gestureTracking = false
+    this.gestureCoverage = 'none'
+    this.gestureDistanceHint = 'off-center'
+    this.gestureActiveCue = 'none'
+    this.gestureHintKey = 'hintStandCenter'
+    this.gestureLean = 0
+    this.gestureGuard = false
+    this.gestureCrouching = false
+    this.gestureJumping = false
+    this.gestureBeamCharge = 0
+    this.gestureBeamHolding = false
+    this.gestureDiscCharge = 0
+    this.gestureDiscSide = null
+    this.gestureTypeCharge = 0
+    this.gestureSpreading = false
+    this.gestureStrugglePower = 0
+    this.gestureTransformProgress = 0
+    this.jumpDodgeGrace = 0
   }
 
-  public recenter() {
-    this.gesture.recenter()
+  public recenter(mirroredCenterX?: number) {
+    this.gesture.recenter(mirroredCenterX === undefined ? undefined : 1 - mirroredCenterX)
+  }
+
+  private canManeuver() {
+    return this.phase === 'fighting' && !this.paused && !this.beamClashActive &&
+      (this.battleStage === 'melee' || this.battleStage === 'ranged') &&
+      !this.effects.isHeroBeamActive()
   }
 
   public setManualLean(dir: -1 | 0 | 1, cancelStep = false) {
     if (cancelStep) this.manualDodgeStep = null
-    if (
-      this.phase === 'fighting' &&
-      !this.paused &&
-      !this.isFinishing() &&
-      dir !== 0 &&
-      dir !== this.manualLean
-    ) {
+    if (dir !== 0 && !this.canManeuver()) return
+    if (dir !== 0 && dir !== this.manualLean) {
       this.lastDodgeTriggerAt = this.elapsedTime
       // 点按也完成撤出攻击线的第一步，松开后再回中。
       this.manualDodgeStep = { direction: dir, until: this.elapsedTime + MANUAL_DODGE_STEP_TIME }
@@ -1422,6 +1446,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualPunch(side: 'left' | 'right', styleOverride?: PunchStyle) {
+    if (this.paused) return
     if (this.gameMode === 'mocap-test') {
       if (this.phase !== 'fighting' || this.hero.isStrikeRecovering()) return
       const styleCycle: PunchStyle[] = ['jab', 'hook', 'chop', 'uppercut', 'palm']
@@ -1467,7 +1492,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualKick(side: 'left' | 'right' = 'right') {
-    if (this.phase !== 'fighting') return
+    if (this.phase !== 'fighting' || this.paused) return
     if (this.gameMode === 'mocap-test') {
       if (this.hero.isStrikeRecovering()) return
       const useRoundhouse = this.kickAltCount++ % 2 === 1
@@ -1509,6 +1534,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualDisc(side: 'left' | 'right' = 'right') {
+    if (this.paused) return
     if (this.phase !== 'fighting') return
     if (this.gameMode === 'mocap-test') {
       this.hero.setDiscCharge(0, side)
@@ -1539,6 +1565,7 @@ export class UltramanGameEngine {
   }
 
   public triggerManualBeam() {
+    if (this.paused) return
     if (this.gameMode === 'mocap-test') {
       if (this.phase !== 'fighting') return
       this.hero.triggerAction('beam', 1.15)
@@ -1934,6 +1961,7 @@ export class UltramanGameEngine {
   // ---- 条件自然触发特摄名场面（角力过肩摔 / 主动必杀终结 / 双光线对波） ----
 
   private beginGrappleStage() {
+    this.bufferedInput = null
     this.grappleTriggeredThisWave = true
     this.battleStage = 'grapple'
     this.stageTimer = 0
@@ -2015,7 +2043,7 @@ export class UltramanGameEngine {
       this.hero.triggerAction('hit-heavy', 0.5)
       this.hero.triggerHurtFlash(0.85)
       this.kaiju.encounter.enter('recovering')
-      this.kaiju.setStageAnchor(-2.0, 7.6, null)
+      this.kaiju.setStageAnchor(this.kaiju.getMeleeStageZ(7.6), 7.6)
       this.hero.setStageBaseZ(7.6, false)
       this.hero.setLeanRange(5.8)
       this.heroHp = Math.max(12, this.heroHp - 12)
@@ -2173,10 +2201,7 @@ export class UltramanGameEngine {
   }
 
   private addHitStop(seconds: number) {
-    // 收敛单次顿帧上限并引入 280ms 冷却，防止连击时连续叠顿帧让玩家感觉画面卡死
-    if (this.hitStopCooldown > 0) return
-    this.hitStopTimer = Math.max(this.hitStopTimer, Math.min(0.042, seconds))
-    this.hitStopCooldown = 0.28
+    this.impacts.hit(seconds)
   }
 
   private triggerPerfectDodge(label = 'PERFECT DODGE!') {
@@ -2348,7 +2373,7 @@ export class UltramanGameEngine {
     }
 
     if (hardImpact || res.guardBroken) {
-      this.addHitStop(res.guardBroken ? 0.042 : 0.034)
+      this.addHitStop(res.guardBroken || melee?.isFinisher ? 0.068 : 0.046)
       // Stone and dust come off the stage, not out of the monster's chest.
       // An interrupt already has its own colored read, so don't stack more rings on it.
       if (melee?.isKick || res.guardBroken || melee?.isFinisher) {
@@ -2539,6 +2564,9 @@ export class UltramanGameEngine {
     }
 
     // 4. A real hit breaks the firing pose and its attached ray/sound.
+    this.bufferedInput = null
+    this.pendingSwing = null
+    this.pendingMeleeStrike = null
     if (this.effects.isHeroBeamActive()) this.stopHeroBeamCast()
     this.punchChain.reset()
     this.combo = 0
@@ -2654,17 +2682,10 @@ export class UltramanGameEngine {
     this.elapsedTime += rawDt
 
     // 分层顿帧与完美闪避子弹时间流速调度
-    if (this.hitStopCooldown > 0) {
-      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
-    }
-    let dt = rawDt
-    if (this.hitStopTimer > 0) {
-      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt)
-      dt = rawDt * 0.16
-    } else if (this.bulletTimeLeft > 0) {
-      this.bulletTimeLeft = Math.max(0, this.bulletTimeLeft - rawDt)
-      dt = rawDt * 0.42
-    }
+    const activeTime = this.impacts.advance(rawDt)
+    const slowTime = Math.min(this.bulletTimeLeft, activeTime)
+    this.bulletTimeLeft -= slowTime
+    const dt = activeTime - slowTime * 0.58
 
     this.stepSimulation(dt, rawDt, now)
     // On 120 Hz phones don't pay twice for bloom/scene draw; input and collision still
@@ -2707,18 +2728,18 @@ export class UltramanGameEngine {
       if (this.comboResetTimer <= 0) this.combo = 0
     }
 
-    // 收招进入可接续阶段后，消费最近一次缓冲的输入
-    if (this.bufferedInput && this.phase === 'fighting') {
-      if (this.elapsedTime > this.bufferedInput.expiresAt) {
+    const canMoveLateral =
+      this.phase === 'fighting' && !this.beamClashActive &&
+      (this.battleStage === 'melee' || this.battleStage === 'ranged')
+    // 缓冲只属于当前自由战斗阶段，不能跨过角力、对波或转场。
+    if (this.bufferedInput) {
+      if (!canMoveLateral || this.elapsedTime > this.bufferedInput.expiresAt) {
         this.bufferedInput = null
       } else if (this.tryExecuteInput(this.bufferedInput)) {
         this.bufferedInput = null
       }
     }
 
-    const canMoveLateral =
-      this.phase === 'fighting' &&
-      (this.battleStage === 'melee' || this.battleStage === 'ranged')
     if (this.manualDodgeStep && (!canMoveLateral || this.elapsedTime >= this.manualDodgeStep.until)) {
       this.manualDodgeStep = null
     }
@@ -2826,15 +2847,12 @@ export class UltramanGameEngine {
       rawDt,
     )
 
-    // 极速站位校准（捕捉到人影 0.7s 自动完成并静默锚定自然中心，亦可随时一键跳过）
+    // 连续站稳后才锚定中心，丢失追踪时重新计时。
     if (this.phase === 'calibrating') {
       const good = this.gestureTracking && this.gestureDistanceHint === 'ok'
-      const rate = good ? 1.45 : this.gestureTracking ? 0.95 : 0.35
-      this.calibrationProgress = Math.min(1, this.calibrationProgress + rawDt * rate)
+      this.calibrationProgress = good ? Math.min(1, this.calibrationProgress + rawDt / 0.7) : 0
       if (this.calibrationProgress >= 1) {
-        if (this.gestureTracking) {
-          this.gesture.recenter()
-        }
+        this.gesture.recenter()
         if (this.gameMode === 'practice') {
           void this.loadWave(this.waveIndex, true)
         } else {
@@ -2945,14 +2963,14 @@ export class UltramanGameEngine {
     const isWarning =
       this.phase === 'fighting' &&
       canMoveLateral &&
-      fight.state === 'windup' &&
+      fight.warningProgress !== null &&
       !this.beamClashActive
     const showKaijuOrb =
       isWarning && (fight.attack === 'fireball' || fight.attack === 'dark-beam')
     this.effects.updateKaijuChargeOrb(
       showKaijuOrb,
       kaijuEmit,
-      isWarning ? fight.time / WINDUP_TIME : 0,
+      fight.warningProgress ?? 0,
       spec.accentColor,
       this.elapsedTime,
     )
@@ -2966,7 +2984,7 @@ export class UltramanGameEngine {
       isWarning,
       fight.attack === 'fireball' ? fight.targetX : this.hero.currentX,
       this.hero.baseZ,
-      isWarning ? fight.time / WINDUP_TIME : 0,
+      fight.warningProgress ?? 0,
       this.elapsedTime,
       warnTint,
     )
@@ -3076,7 +3094,7 @@ export class UltramanGameEngine {
         this.stageTimer = 0
         this.hero.setStageBaseZ(7.6, false)
         this.hero.setLeanRange(5.8)
-        const safeKaijuZ = Math.min(-1.8, -(this.kaiju.frontExtentZ - 0.8))
+        const safeKaijuZ = this.kaiju.getMeleeStageZ(7.6)
         this.kaiju.setStageAnchor(safeKaijuZ, 7.6, null)
         this.kaiju.encounter.directorLocked = false
         this.kaiju.encounter.enter('stunned')
@@ -3325,7 +3343,7 @@ export class UltramanGameEngine {
     }
   }
 
-  private updateCamera(dt: number) {
+  private updateCamera(dt: number, cut = false) {
     const wideFactor = THREE.MathUtils.clamp((this.viewportAspect - 0.68) / 0.72, 0, 1)
     const portraitFactor = THREE.MathUtils.clamp((0.92 - this.viewportAspect) / 0.46, 0, 1)
     const targetCam = this.tmpTargetCam.set(0, 0, 0)
@@ -3338,13 +3356,13 @@ export class UltramanGameEngine {
       const p = this.menuStagePreset
       if (p === 'hero-1p' || p === 'mocap-1p') {
         // 单人角色选择：正面全身英雄特写（留足上下呼吸感与左右铭牌净空）
-        targetCam.set(1.0 + sway * 0.7, 7.4, -6.2 - portraitFactor * 5.6)
-        targetLook.set(0, 6.4, 11.6)
+        targetCam.set(1.0 + sway * 0.7, 6.8, -18.6 + portraitFactor * 6)
+        targetLook.set(0, 4.5, 11.6)
         desiredBaseFov = 42
       } else if (p === 'hero-2p-pvp' || p === 'hero-2p-coop') {
         // 双人角色选择：正面双奥同台全身展示（P1 在画面左、P2 在画面右，头脚与铭牌留足黄金留白）
-        targetCam.set(sway * 0.6, 7.8, -10.6 - portraitFactor * 7.2)
-        targetLook.set(0, 6.3, 11.2)
+        targetCam.set(sway * 0.6, 7.8, -21.6 - portraitFactor * 4.2)
+        targetLook.set(0, 3.7, 11.2)
         desiredBaseFov = 44
       } else if (p === 'stage-2p-pvp') {
         // 双人对决选场地：侧面宽景展示双奥面对面对峙与实景战场
@@ -3353,15 +3371,15 @@ export class UltramanGameEngine {
         desiredBaseFov = 45
       } else if (p === 'stage-2p-coop') {
         // 双人打怪兽选怪/选场地：肩后斜侧大景展示双奥并肩面向巨兽
-        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 5.5) * 1.5
-        targetCam.set(11.5 + sway, 11.2 + depthPad * 0.2, 26.8 + depthPad * 0.7 + portraitFactor * 8)
-        targetLook.set(0, 7.6, -2.5)
+        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 5.5) * 0.35
+        targetCam.set(13 + sway, 10 + depthPad * 0.2, 34 + depthPad + portraitFactor * 8)
+        targetLook.set(0, 4.5, 2)
         desiredBaseFov = 45
       } else if (this.menuOrbitFocus === 'monster' || p === 'stage-1p') {
         // 切换怪兽或选关确认：按怪兽实际纵深自适应聚焦，完整展示加坦杰厄与战场
-        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 3.6) * 2.1
-        targetCam.set(6.2 + sway, 11.2 + depthPad * 0.22, 23.6 + depthPad + portraitFactor * 8)
-        targetLook.set(0, 7.8, -2.8)
+        const depthPad = Math.max(0, this.kaiju.frontExtentZ - 3.6) * 0.35
+        targetCam.set(16 + sway, 10 + depthPad * 0.22, 34 + depthPad + portraitFactor * 4)
+        targetLook.set(0, 5, 3)
         desiredBaseFov = 44
       } else if (this.menuOrbitFocus === 'hero') {
         targetCam.set(3.2 + sway, 9.2, 23.8 + portraitFactor * 6)
@@ -3491,11 +3509,14 @@ export class UltramanGameEngine {
         : this.battleStage === 'grapple' || this.battleStage === 'finisher-spread'
           ? 8.5
           : 6.8
-    const cameraBlend = 1 - Math.exp(-dt * camRate)
+    const cameraBlend = cut ? 1 : 1 - Math.exp(-dt * camRate)
     this.cameraAnchor.lerp(targetCam, cameraBlend)
-    this.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * (camRate + 1.6)))
+    this.lookAnchor.lerp(targetLook, cut ? 1 : 1 - Math.exp(-dt * (camRate + 1.6)))
     this.camera.position.copy(this.cameraAnchor)
     this.camera.lookAt(this.lookAnchor)
+    if (!this.reducedMotion.matches && this.impacts.recoil > 0) {
+      this.camera.translateZ(this.impacts.recoil * 0.86)
+    }
 
     if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, desiredFov, cameraBlend)
@@ -3513,7 +3534,7 @@ export class UltramanGameEngine {
     const fight = this.kaiju.encounter
     if (fight.state === 'illusion') return 'disc-illusion'
     if (fight.state === 'guarding') return 'kick-break'
-    if (fight.state === 'windup' && !this.beamClashActive) {
+    if (fight.warningProgress !== null && !this.beamClashActive) {
       if (fight.attack === 'melee-high') return 'crouch-dodge'
       if (fight.attack === 'melee-low') return 'jump-dodge'
       if (fight.attack === 'fireball') return 'dodge-shoot'
@@ -3529,7 +3550,7 @@ export class UltramanGameEngine {
     const canWarn =
       this.phase === 'fighting' &&
       (this.battleStage === 'melee' || this.battleStage === 'ranged') &&
-      fight.state === 'windup' &&
+      fight.warningProgress !== null &&
       !this.beamClashActive
 
     let warningTextKey: string | null = null
@@ -3624,7 +3645,7 @@ export class UltramanGameEngine {
       perfectDodges: this.perfectDodges,
       defeatedCount: this.defeatedCount,
       warningTextKey,
-      warningUrgency: warningTextKey ? Math.min(1, fight.time / WINDUP_TIME) : 0,
+      warningUrgency: canWarn ? fight.warningProgress ?? 0 : 0,
       monsterState: fight.state,
       chargeKind,
       chargeProgress,

@@ -748,6 +748,15 @@
 .pvp-split-cockpit.portrait .round-scoreboard {
   top: 50%;
   transform: translate(-50%, -50%);
+  padding: 3px 9px;
+  gap: 6px;
+}
+
+.portrait .pvp-battle-hud:not(.coop-single-screen) .vp-p1 {
+  padding-bottom: 30px;
+}
+.portrait .pvp-battle-hud:not(.coop-single-screen) .vp-p2 {
+  padding-top: 30px;
 }
 
 .win-stars {
@@ -963,10 +972,6 @@
   top: 84px;
 }
 
-.pvp-battle-hud.coop-single-screen .vp-p2 .self-status-panel {
-  align-self: flex-end;
-}
-
 .pvp-battle-hud.coop-single-screen .incoming-ray-alert,
 .pvp-battle-hud.coop-single-screen .vp-skill-banner {
   top: 80px;
@@ -1135,10 +1140,11 @@
   white-space: nowrap;
 }
 
-/* 视口左下/右下：玩家自身昭和计测仪（P1 朱红 / P2 铁青，与选角一致） */
+/* 分屏镜头从右肩取景，近景战士在左侧。合作模式的两块仪表分列两端。 */
 .self-status-panel {
   display: flex;
   align-items: center;
+  align-self: flex-end;
   gap: 10px;
   width: min(240px, calc(100% - 20px));
   padding: 5px 8px;
@@ -1149,11 +1155,14 @@
 }
 
 .vp-p2 .self-status-panel {
-  align-self: flex-end;
   border-top-color: var(--blue);
 }
 
-.coop-single-screen .self-status-panel {
+.coop-single-screen .vp-p1 .self-status-panel {
+  align-self: flex-start;
+}
+
+:is(.coop-single-screen, .portrait) .self-status-panel {
   width: min(184px, 100%);
   gap: 5px;
   padding: 3px 5px;
@@ -1161,36 +1170,36 @@
   box-shadow: var(--shadow-sm);
 }
 
-.coop-single-screen .self-color-timer {
+:is(.coop-single-screen, .portrait) .self-color-timer {
   width: 24px;
   height: 24px;
 }
 
-.coop-single-screen .timer-gem {
+:is(.coop-single-screen, .portrait) .timer-gem {
   width: 9px;
   height: 9px;
 }
 
-.coop-single-screen .self-head {
+:is(.coop-single-screen, .portrait) .self-head {
   flex-wrap: wrap;
   column-gap: 4px;
   font-size: 10px;
 }
 
-.coop-single-screen .self-hp-val {
+:is(.coop-single-screen, .portrait) .self-hp-val {
   white-space: nowrap;
 }
 
-.coop-single-screen .energy-track-pvp {
+:is(.coop-single-screen, .portrait) .energy-track-pvp {
   height: 5px;
   margin-top: 3px;
 }
 
-.coop-single-screen .pvp-shield-row {
+:is(.coop-single-screen, .portrait) .pvp-shield-row {
   margin-top: 3px;
 }
 
-.coop-single-screen .self-combo-chip {
+:is(.coop-single-screen, .portrait) .self-combo-chip {
   padding-inline: 4px;
 }
 
@@ -1538,5 +1547,17 @@
   }
   .bar-title {
     display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .pvp-topbar { padding: 0 6px; }
+  .bar-right { gap: 4px; }
+  .pvp-topbar .tac-btn { padding: 6px; font-size: 11px; }
+  .vp-cell { padding-inline: 7px; }
+  .pvp-battle-hud.coop-single-screen .global-cutin {
+    top: 56px;
+    font-size: 13px;
+    padding: 4px 10px;
   }
 }

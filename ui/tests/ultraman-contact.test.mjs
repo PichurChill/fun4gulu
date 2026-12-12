@@ -5,11 +5,101 @@ import { Group, Vector3 } from 'three'
 
 const load = createJiti(import.meta.url)
 const { UltramanGameEngine } = load('../src/games/ultraman/engine.ts')
+const { UltramanSplitPvpEngine } = load('../src/games/ultraman/pvpEngine.ts')
 const { HeroController } = load('../src/games/ultraman/hero.ts')
 const { KaijuEncounter } = load('../src/games/ultraman/encounter.ts')
 const { MONSTER_WAVES } = load('../src/games/ultraman/monsters.ts')
 const { ConfirmedPunchChain } = load('../src/games/ultraman/punchChain.ts')
-const { STRIKE_TIMING } = load('../src/games/ultraman/strikeTiming.ts')
+const { STRIKE_TIMING, CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE } = load('../src/games/ultraman/strikeTiming.ts')
+const { ImpactClock } = load('../src/games/ultraman/impactClock.ts')
+
+test('split fighters release once at their own extension frame and lose interrupted strikes', () => {
+  const engine = Object.create(UltramanSplitPvpEngine.prototype)
+  const releases = []
+  const fighters = [0, 1].map(slot => ({
+    slot, hp: 100, profile: { burstColor: 0xffffff },
+    hero: {
+      isStrikeRecovering: () => false,
+      triggerStrike(action) { this.action = action; this.progress = 0 },
+      getAction() { return this.action },
+      getStrikeContactInfo() { return { progress: this.progress } },
+      getKnucklePosition: () => new Vector3(),
+      getFootOrigin: () => new Vector3(),
+      getTargetCenter: () => new Vector3(),
+    },
+    effects: {
+      isHeroBeamActive: () => false,
+      spawnPunchWave: () => releases.push([slot, 'punch']),
+      spawnKickWave: () => releases.push([slot, 'kick']),
+      spawnBurst() {}, spawnMeleeSlash() {},
+    },
+  }))
+  Object.assign(engine, {
+    phase: 'fighting', splitMode: 'versus', combatStyle: 'melee-only', fighters,
+    getDamageMul: () => 1, audio: { playSwing() {} }, showFighterBanner() {},
+  })
+  engine.executePunch(0, 'left')
+  engine.executeKick(1, 'right', true)
+  function advance(progress) {
+    for (const fighter of fighters) {
+      fighter.hero.progress = progress
+      engine.releaseStrike(fighter)
+    }
+  }
+  advance(CAMERA_STRIKE_PHASE.peak - 0.01)
+  assert.deepEqual(releases, [])
+  advance(CAMERA_STRIKE_PHASE.peak)
+  assert.deepEqual(releases, [[1, 'kick']])
+  advance(KEYBOARD_STRIKE_PHASE.peak)
+  advance(0.9)
+  assert.deepEqual(releases, [[1, 'kick'], [0, 'punch']])
+
+  engine.executePunch(0, 'right')
+  fighters[0].hero.action = 'hit'
+  advance(0.1)
+  fighters[0].hero.action = 'punch-right'
+  advance(0.5)
+  assert.equal(fighters[0].pendingStrike, null)
+  assert.equal(releases.length, 2)
+})
+
+test('impact time integrates identically at 20, 60 and 120 Hz without stacking simultaneous hits', () => {
+  for (const fps of [20, 60, 120]) {
+    const clock = new ImpactClock()
+    clock.hit(0.068)
+    clock.hit(0.014)
+    let elapsed = 0
+    for (let i = 0; i < fps; i++) elapsed += clock.advance(1 / fps)
+    assert.ok(Math.abs(elapsed - (1 - 0.068 * 0.84)) < 1e-10)
+    assert.equal(clock.recoil, 0)
+  }
+})
+
+test('attack guidance lasts through the contact frame for each windup and disappears on interruption', () => {
+  for (const practice of [true, false]) {
+    for (const attack of ['melee-high', 'charge', 'fireball']) {
+      const encounter = new KaijuEncounter()
+      encounter.forceAttack(attack, 0)
+      let previous = 0
+      let strike = false
+      for (let i = 0; i < 180; i++) {
+        const event = encounter.advance(1 / 60, true, 1, 0, MONSTER_WAVES[0], undefined, 1, practice)
+        if (event === 'strike') {
+          strike = true
+          assert.equal(encounter.warningProgress, null)
+          assert.ok(previous > 0.98)
+          break
+        }
+        assert.ok(encounter.warningProgress > previous)
+        previous = encounter.warningProgress
+      }
+      assert.ok(strike)
+      encounter.forceAttack(attack, 0)
+      encounter.enter('staggered')
+      assert.equal(encounter.warningProgress, null)
+    }
+  }
+})
 
 // Exercise actual sweep dispatch, rules, hit-confirm and recovery without WebGL/audio.
 function fixture() {

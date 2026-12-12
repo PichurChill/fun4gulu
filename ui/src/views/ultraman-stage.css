@@ -876,21 +876,6 @@
   position: relative;
 }
 
-.battle-menu-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  min-width: 232px;
-  padding: 10px;
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  z-index: 60;
-}
-
 .menu-item-btn {
   display: flex;
   align-items: center;
@@ -2453,16 +2438,13 @@
 }
 
 .battle-layout .boss-slim-meta {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 3px 5px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.battle-layout .boss-wave-tag { grid-area: 1 / 1; }
-.battle-layout .boss-state-chip { grid-area: 1 / 2 / 2 / 4; justify-self: end; }
-.battle-layout .boss-title { grid-area: 2 / 1 / 3 / 3; margin: 0; font-size: 13px; }
-.battle-layout .boss-health-value { grid-area: 2 / 3; font-size: 12px; }
-.battle-layout .slim-bar-track { height: 8px; }
+.battle-layout .boss-title { font-size: clamp(14px, 1.5vw, 21px); }
+.battle-layout .boss-health-value { font-size: 14px; }
+.battle-layout .slim-bar-track { height: clamp(9px, 1.5vh, 14px); }
 
 .battle-layout .special-tactic-banner {
   margin-top: 0;
@@ -2470,12 +2452,10 @@
   font-size: 11px;
 }
 
-.battle-layout > :is(.stage-canvas-wrap, .cinema-vignette, .floating-layer) {
-  position: relative;
-  inset: auto;
-  overflow: hidden;
-  min-width: 0;
-  min-height: 0;
+.battle-layout > .cinema-vignette {
+  background:
+    linear-gradient(180deg, #100e0bea, transparent 22%, transparent 72%, #100e0bc9),
+    radial-gradient(ellipse at center, transparent 54%, #130e0a77);
 }
 
 .battle-layout .battle-hud {
@@ -2501,9 +2481,9 @@
 }
 
 .battle-layout .hazard-text { margin-bottom: 2px; }
-.battle-layout .stage-combo-burst { gap: 3px; margin-inline-start: auto; }
-.battle-layout .stage-combo-num { font-size: 22px; }
-.battle-layout .stage-combo-label { font-size: 11px; }
+.battle-layout .stage-combo-burst { gap: 5px; margin-inline-start: auto; }
+.battle-layout .stage-combo-num { font-size: clamp(26px, 4vw, 48px); }
+.battle-layout .stage-combo-label { font-size: 13px; }
 
 .battle-layout .hud-mid-dock { padding-bottom: 0; }
 .battle-layout .finisher-ready-cta { padding: 5px 8px; font-size: 12px; }
@@ -2533,7 +2513,7 @@
   .battle-layout {
     --hud-left: max(8px, env(safe-area-inset-left));
     --hud-right: max(8px, env(safe-area-inset-right));
-    --battle-header-space: clamp(146px, 23svh, 178px);
+    --battle-header-space: 88px;
     --battle-footer-space: clamp(86px, 14svh, 116px);
     display: grid;
     grid-template-columns: [left] minmax(0, 1fr) [camera] auto [right];
@@ -2543,10 +2523,6 @@
 
   .battle-layout:has(.arcade-deck) {
     --battle-footer-space: clamp(162px, 24svh, 190px);
-  }
-
-  .battle-layout > :is(.stage-canvas-wrap, .cinema-vignette, .floating-layer) {
-    grid-area: stage / left / bottom / right;
   }
 
   .battle-layout .battle-hud {
@@ -2563,7 +2539,7 @@
     position: relative;
     z-index: 1;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'left right' '. boss';
+    grid-template-areas: 'left right' 'boss boss';
     align-items: center;
     gap: 4px 6px;
     padding-bottom: 6px;
@@ -2590,8 +2566,7 @@
 
   .battle-layout .boss-slim-hud {
     grid-area: boss;
-    width: min(180px, 44vw);
-    justify-self: end;
+    width: 100%;
   }
 
   .battle-layout .hud-notices {
@@ -2709,23 +2684,19 @@
     --battle-controls-space: 0px;
     display: grid;
     grid-template-columns:
-      [left] clamp(110px, 15vw, 166px)
+      [left] clamp(150px, 22vw, 288px)
       [stage] minmax(0, 1fr)
-      [right] clamp(128px, 17vw, 196px)
+      [right] clamp(150px, 22vw, 288px)
       [end];
     grid-template-rows:
       [top] auto [boss] auto [body] minmax(0, 1fr) [action] auto [meters] auto [controls] minmax(var(--battle-controls-space), auto) [end];
     column-gap: clamp(6px, 1vw, 14px);
-    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
-      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    padding: max(1.8vh, env(safe-area-inset-top)) max(1.6vw, env(safe-area-inset-right))
+      max(1.8vh, env(safe-area-inset-bottom)) max(1.6vw, env(safe-area-inset-left));
   }
 
   .battle-layout:has(.arcade-deck) {
     --battle-controls-space: 73px;
-  }
-
-  .battle-layout > :is(.stage-canvas-wrap, .cinema-vignette, .floating-layer) {
-    grid-area: top / stage / controls / right;
   }
 
   .battle-layout .battle-hud { grid-area: top / left / end / end; }
@@ -2737,30 +2708,34 @@
   .battle-layout .hud-top-left { grid-area: top / left / body / stage; }
 
   .battle-layout .hud-top-right {
-    grid-area: top / right / boss / end;
+    grid-area: top / right / body / end;
     align-self: start;
     position: relative;
     z-index: 1;
   }
 
   .battle-layout .hud-top-right .tac-btn {
-    padding: 5px 7px;
-    font-size: 11px;
+    min-height: 40px;
+    padding: 6px 14px;
+    font-size: 14px;
     white-space: nowrap;
   }
 
   .battle-layout .hud-top-left-row { gap: 4px; }
   .battle-layout .score-plate { padding: 3px 6px; gap: 4px; }
-  .battle-layout .plate-value { font-size: 15px; }
-  .battle-layout .stage-pill { padding: 3px 6px; font-size: 10px; }
+  .battle-layout .plate-value { font-size: 21px; }
+  .battle-layout .stage-pill { padding: 4px 8px; font-size: 12px; }
 
   .battle-layout .boss-slim-hud {
-    grid-area: boss / right / body / end;
-    margin-block: 8px 4px;
+    grid-area: top / stage / body / right;
+    width: min(100%, 580px);
+    justify-self: center;
+    align-self: start;
   }
 
   .battle-layout .hud-notices {
-    grid-area: body / right / action / end;
+    grid-area: top / right / action / end;
+    margin-top: 50px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -2789,12 +2764,12 @@
     grid-area: meters / left / controls / stage;
     width: 100%;
     align-self: end;
-    padding: 4px 5px;
+    padding: 7px 9px;
     gap: 4px;
     box-shadow: var(--shadow-sm);
   }
 
-  .battle-layout .hero-cockpit-panel .color-timer { display: none; }
+  .battle-layout .hero-cockpit-panel .color-timer { width: 38px; height: 38px; }
   .battle-layout .meter-head { gap: 3px; line-height: 1.2; }
   .battle-layout .meter-title { min-width: 0; }
   .battle-layout .meter-val { white-space: nowrap; }
@@ -2830,14 +2805,14 @@
   }
 
   .battle-layout .arcade-deck {
-    grid-area: controls / stage / end / right;
+    grid-area: controls / left / end / end;
     display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    width: min(100%, 520px);
-    justify-self: center;
+    grid-template-columns: subgrid;
+    width: 100%;
     margin-top: 6px;
-    gap: 6px;
   }
+  .battle-layout .movement-pad { grid-column: 1; }
+  .battle-layout .strike-pad { grid-column: 3; }
 
   .battle-layout :is(.movement-pad, .strike-pad) {
     width: auto;
@@ -2849,15 +2824,22 @@
   .battle-layout .arcade-deck .deck-btn {
     flex: 1;
     min-width: 0;
-    min-height: 32px;
+    min-height: clamp(38px, 6vh, 54px);
     padding: 3px;
-    font-size: 11px;
+    font-size: clamp(11px, 1vw, 14px);
     overflow-wrap: anywhere;
   }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
   .battle-layout .arcade-deck kbd { display: none; }
+  .battle-layout .hero-cockpit-panel { padding: 4px 6px; }
+  .battle-layout .hero-cockpit-panel .color-timer { display: none; }
+  .battle-layout .action-coach-card .coach-desc { display: none; }
+  .battle-layout .practice-chip { padding: 2px 4px; font-size: 10px; }
+  .battle-layout .stage-combo-num { font-size: 24px; }
+  .battle-layout .hud-top-right .tac-btn { min-height: 34px; }
+  .battle-layout .hud-notices { margin-top: 40px; }
 }
 
 /* Preserve the playfield, but keep controls big enough for thumbs on larger landscape phones. */

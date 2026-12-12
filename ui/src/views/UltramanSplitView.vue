@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
+import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
@@ -42,6 +43,7 @@ const ARENA_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volc
 const slots: readonly PvpSlot[] = [0, 1]
 
 const foreground = ref(!document.hidden)
+const paused = ref(false)
 const muted = ref(false)
 const showSkeleton = ref(true)
 const showKeyGuide = ref(false)
@@ -170,7 +172,7 @@ const stageLoadingText = computed(() => {
 })
 const engineActive = computed(
   () =>
-    foreground.value &&
+    foreground.value && !paused.value &&
     (hud.phase === 'menu' ||
       hud.phase === 'match-over' ||
       isBattleStage.value),
@@ -207,9 +209,10 @@ tracker.onError = (err) => {
 }
 
 tracker.onPoses = (poses, now, width, height) => {
-  if (!foreground.value) return
+  if (!foreground.value || paused.value) return
   const lanes = slots.map((i) => poses.filter((p) => (p.mirroredCenterX < 0.5 ? 0 : 1) === i))
-  tracked.value = [lanes[0]!.length >= 1, lanes[1]!.length >= 1]
+  // 同区出现两人时没有可靠归属，等双方重新分开再接收动作。
+  tracked.value = [lanes[0]!.length === 1, lanes[1]!.length === 1]
 
   const canvas = radarCanvasRef.value
   if (canvas) {
@@ -234,7 +237,7 @@ tracker.onPoses = (poses, now, width, height) => {
 
   if (!isBattleStage.value) return
   slots.forEach((i) => {
-    const pose = lanes[i]?.[0]
+    const pose = tracked.value[i] ? lanes[i]?.[0] : null
     engine?.feedPlayerPose(
       i,
       pose?.landmarks ?? null,
@@ -332,6 +335,7 @@ async function handleStartDuel(overrideMode?: ControlMode) {
 }
 
 function handleExitToMenu() {
+  paused.value = false
   tracker.stop(videoRef.value)
   clearHeldKeys()
   tracked.value = [false, false]
@@ -373,7 +377,13 @@ function clearHeldKeys() {
 }
 
 function handleKeyEvent(e: KeyboardEvent) {
-  if (!engine || hud.phase !== 'fighting') return
+  if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.code === 'Escape' && isBattleStage.value && e.type === 'keydown') {
+    e.preventDefault()
+    if (!e.repeat) paused.value = !paused.value
+    return
+  }
+  if (!engine || hud.phase !== 'fighting' || !engineActive.value) return
   slots.forEach((slot) => {
     const bind: readonly string[] = KEY_BINDINGS[slot]
     const actionIdx = bind.indexOf(e.code)
@@ -403,9 +413,17 @@ function handleKeyEvent(e: KeyboardEvent) {
   })
 }
 
+function pauseOnBlur() {
+  if (isBattleStage.value) paused.value = true
+  else clearHeldKeys()
+}
+
 function syncVisibility() {
   foreground.value = !document.hidden
-  if (!foreground.value) tracked.value = [false, false]
+  if (!foreground.value) {
+    pauseOnBlur()
+    tracked.value = [false, false]
+  }
 }
 
 onMounted(() => {
@@ -446,7 +464,7 @@ onMounted(() => {
     },
   })
   document.addEventListener('visibilitychange', syncVisibility)
-  window.addEventListener('blur', clearHeldKeys)
+  window.addEventListener('blur', pauseOnBlur)
   window.addEventListener('keydown', handleKeyEvent)
   window.addEventListener('keyup', handleKeyEvent)
 
@@ -486,7 +504,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', syncVisibility)
-  window.removeEventListener('blur', clearHeldKeys)
+  window.removeEventListener('blur', pauseOnBlur)
   window.removeEventListener('keydown', handleKeyEvent)
   window.removeEventListener('keyup', handleKeyEvent)
   for (const timer of floatTimers.values()) {
@@ -547,7 +565,7 @@ onBeforeUnmount(() => {
             }}
           </span>
         </div>
-        <UltraSoundtrack inline :playing="isBattleStage" :muted="muted" />
+        <UltraSoundtrack inline :playing="isBattleStage && engineActive" :muted="muted" />
         <button type="button" class="tac-btn" @click="toggleMute">
           {{ msg(muted ? 'mute' : 'unmute') }}
         </button>
@@ -568,8 +586,11 @@ onBeforeUnmount(() => {
         >
           {{ msg('skeleton') }}
         </button>
+        <button v-if="isBattleStage" type="button" class="tac-btn" @click="paused = true">
+          {{ msg('pause') }}
+        </button>
         <button
-          v-if="hud.phase !== 'menu'"
+          v-else-if="hud.phase === 'match-over'"
           type="button"
           class="tac-btn danger"
           @click="handleExitToMenu"
@@ -578,6 +599,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+    <UltraBattlePause :open="paused" @resume="paused = false" @exit="handleExitToMenu" />
 
     <!-- 共享单场景双视口 3D WebGL 舞台 -->
     <div ref="stageRef" class="pvp-stage-canvas" />

@@ -1932,6 +1932,21 @@ export class HeroController {
     )
   }
 
+  /** 重定向后直拳的发力轴应与肩同高。只修正前伸时的俯仰，保留原动作的收肘和横向轨迹。 */
+  private alignStraightPunch(progress: number) {
+    const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    const weight = THREE.MathUtils.smoothstep(progress, phase.start, phase.peak) *
+      (1 - THREE.MathUtils.smoothstep(progress, phase.end, phase.end + 0.2))
+    if (weight === 0) return
+    const left = this.action.endsWith('-left')
+    const arm = this.logical.get(left ? 'upperArmL' : 'upperArmR')!
+    const hand = this.logical.get(left ? 'handL' : 'handR')!
+    const fist = hand.localToWorld(tmpV1.copy(this.boneTips.get(hand)!))
+    const axis = fist.sub(arm.getWorldPosition(tmpV2))
+    const forward = -axis.z * this.sideSign
+    if (forward > 0) this.applyArenaEulerDelta(arm.name, 0, Math.atan2(axis.y, forward) * weight, 0)
+  }
+
   /** 应用已融合的预设全身语义姿态帧（含解剖极向量防拧 + 强制双脚贴地） */
   private applyPresetPoseFrame(
     pose: HeroPoseFrame,
@@ -2029,6 +2044,7 @@ export class HeroController {
       }
       if (authoredL) this.drivePoseArm('L', pose.armL)
       if (authoredR) this.drivePoseArm('R', pose.armR)
+      if (motion && this.action.startsWith('punch-')) this.alignStraightPunch(progress)
     } finally {
       this.arenaYawOffset = 0
     }

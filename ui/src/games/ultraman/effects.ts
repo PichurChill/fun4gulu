@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { OpticalRay, RAY_TRAVEL } from './opticalRay'
 import type { HeroController } from './hero'
 import type { HeroProfile } from './heroes'
+import type { PunchStyle } from './types'
 
 export interface HeroBeamCues {
   /** Seconds from the authored action start to emission. */
@@ -92,6 +93,7 @@ export interface Projectile {
   maxAge: number
   fromHero: boolean
   punchSide?: 'left' | 'right'
+  punchStyle?: PunchStyle
   finisher?: boolean
   hitTriggered: boolean
   lavaMat?: THREE.ShaderMaterial
@@ -1360,6 +1362,7 @@ export class BattleEffects {
     damage: number,
     side: 'left' | 'right',
     finisher: boolean,
+    punchStyle: PunchStyle,
   ) {
     const wave = new THREE.Mesh(
       finisher ? this.sharedPunchFinisherGeo : this.sharedPunchNormalGeo,
@@ -1380,6 +1383,7 @@ export class BattleEffects {
     this.projectiles.push({
       kind: 'punch-wave',
       punchSide: side,
+      punchStyle,
       finisher,
       mesh: wave,
       pos: origin.clone(),

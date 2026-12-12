@@ -381,8 +381,8 @@ export class UltraGestureRecognizer {
     this.lastCueUntil = -Infinity
   }
 
-  public recenter() {
-    this.centerOffset = clamp(this.lastMidXRatio - 0.5, -0.26, 0.26)
+  public recenter(centerX = this.lastMidXRatio) {
+    this.centerOffset = clamp(centerX - 0.5, -0.26, 0.26)
     this.centerInitialized = true
     this.stableCenterSince = null
     this.lateralCalmSince = null

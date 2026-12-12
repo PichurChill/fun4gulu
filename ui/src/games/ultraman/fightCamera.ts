@@ -19,7 +19,8 @@ export function frameGroundFight(
   const depth = Math.max(0, stageHeroZ - kaijuZ)
   const giant = MathUtils.clamp((kaijuExtent - 6) * 0.48, 0, 6.2)
   // Bias to one side of the hero so both limbs and the kaiju windup are readable.
-  const shoulder = MathUtils.lerp(5.0, 9.8, wide)
+  // 近距离沿同一轴站立时，向外绕肩以保证双方的手臂与起手动作可读。
+  const shoulder = MathUtils.lerp(12, 19, wide)
   camera.set(
     heroX * 0.58 + kaijuX * 0.10 + shoulder,
     8.7 + tall * 1.4 + giant * 0.20,

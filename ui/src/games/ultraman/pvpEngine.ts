@@ -11,7 +11,7 @@ import {
 } from './assetCache'
 import { UltraAudio } from './audio'
 import { BattleEffects } from './effects'
-import { WINDUP_TIME } from './encounter'
+import { ImpactClock } from './impactClock'
 import type { EncounterEvent, Impact } from './encounter'
 import { ARENA_HQ_URLS, ArenaManager } from './environment'
 import { UltraGestureRecognizer } from './gesture'
@@ -19,8 +19,10 @@ import type { HandLandmarksInput } from './gesture'
 import { HERO_PROFILES } from './heroes'
 import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { HeroController } from './hero'
+import humanoidMotions from './humanoidMotions.json'
 import { canTrackFeet } from './jump'
 import { KaijuController, MONSTER_WAVES } from './monsters'
+import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   CombatStyle,
   ConcreteSceneTheme,
@@ -28,7 +30,6 @@ import type {
   DistanceHint,
   FloatingDamageEvent,
   GestureActiveCue,
-  HeroAction,
   MonsterAttackKind,
   PoseLandmark,
   PunchStyle,
@@ -129,6 +130,14 @@ interface FighterRuntime {
   perfectDodges: number
   punchChain: number
   manualCycle: number
+  pendingStrike: {
+    action: TimedStrike
+    side: 'left' | 'right'
+    peak: number
+    damage: number
+    finisher: boolean
+    style: PunchStyle | null
+  } | null
   lastPunchSide: 'left' | 'right' | null
   chainTimeLeft: number
   discCooldown: number
@@ -247,8 +256,7 @@ export class UltramanSplitPvpEngine {
   private beamClashTimer = 0
   private beamClashBalance = 0.5
 
-  private hitStopTimer = 0
-  private hitStopCooldown = 0
+  private readonly impacts = new ImpactClock()
   private shadersWarmedUp = false
   private floatingIdCounter = 1
   private floatSpread = [0, 0]
@@ -262,6 +270,7 @@ export class UltramanSplitPvpEngine {
   private readonly tmpBeamMid = new THREE.Vector3()
   private readonly tmpTypePos = new THREE.Vector3()
   private readonly tmpLookOffset = new THREE.Vector3()
+  private readonly visibleActors: THREE.Vector3[] = []
   private readonly tmpCamTarget = new THREE.Vector3()
   private readonly tmpLookTarget = new THREE.Vector3()
   private readonly resizeObserver: ResizeObserver
@@ -400,7 +409,7 @@ export class UltramanSplitPvpEngine {
       sideSign,
       profile,
       formIndex: 0,
-      hero: new HeroController(this.scene, { sideSign, baseZ: 8.4 }),
+      hero: new HeroController(this.scene, { sideSign, baseZ: 8.4, motionLibrary: humanoidMotions }),
       effects: new BattleEffects(this.scene),
       gesture: new UltraGestureRecognizer(),
       feetTracked: false,
@@ -414,6 +423,7 @@ export class UltramanSplitPvpEngine {
       perfectGuards: 0,
       perfectDodges: 0,
       punchChain: 0,
+      pendingStrike: null,
       manualCycle: 0,
       lastPunchSide: null,
       chainTimeLeft: 0,
@@ -732,6 +742,8 @@ export class UltramanSplitPvpEngine {
 
   public setPaused(paused: boolean) {
     this.paused = paused
+    this.lastTimestamp = performance.now()
+    this.audio.setAmbience(this.activeTheme, !paused && (this.phase === 'round-intro' || this.phase === 'fighting'))
     this.syncDangerAlarm()
   }
 
@@ -739,6 +751,17 @@ export class UltramanSplitPvpEngine {
     for (const f of this.fighters) {
       f.feetTracked = false
       f.gesture.reset()
+      f.hero.setLiveBodyPose(null, 0)
+      f.gestureTracking = false
+      f.gestureCoverage = 'none'
+      f.gestureActiveCue = 'none'
+      f.gestureLean = 0
+      f.gestureGuard = false
+      f.gestureBeamCharge = 0
+      f.gestureBeamHolding = false
+      f.gestureDiscCharge = 0
+      f.gestureDiscSide = null
+      f.gestureTypeCharge = 0
     }
   }
 
@@ -867,6 +890,7 @@ export class UltramanSplitPvpEngine {
     f.combo = 0
     f.comboTimer = 0
     f.punchChain = 0
+    f.pendingStrike = null
     f.manualCycle = 0
     f.chainTimeLeft = 0
     f.discCooldown = 0
@@ -890,6 +914,7 @@ export class UltramanSplitPvpEngine {
   }
 
   private beginRound(roundNum: number) {
+    this.impacts.reset()
     this.round = roundNum
     this.roundTimeLeft = PVP_ROUND_SECONDS
     this.roundWinner = null
@@ -903,12 +928,16 @@ export class UltramanSplitPvpEngine {
 
     this.phase = 'round-intro'
     this.phaseTimer = 1.45
+    this.updateCameras(0, true)
     this.showCenterBanner(roundNum >= 3 ? 'bannerPvpFinalRound' : 'bannerPvpRoundStart', 1.4)
     this.syncDangerAlarm()
     this.emitHud()
   }
 
   private async beginCoopWave(waveIdx: number, resetHeroHp: boolean): Promise<void> {
+    this.impacts.reset()
+    this.phase = 'loading'
+    this.emitHud()
     this.coopWaveIndex = THREE.MathUtils.clamp(waveIdx, 0, MONSTER_WAVES.length - 1)
     const spec = MONSTER_WAVES[this.coopWaveIndex]!
     this.coopMonsterMaxHp = Math.round(spec.maxHp * COOP_MONSTER_HP_MUL)
@@ -925,9 +954,10 @@ export class UltramanSplitPvpEngine {
 
     this.audio.setMonster(spec.id)
     await this.kaiju.spawn(this.loader, spec)
-    if (this.disposed) return
+    if (this.disposed || this.phase !== 'loading') return
 
-    const safeZ = this.kaiju.getRecommendedSafeZ(8.6, 3.6)
+    const safeZ = this.kaiju.getMeleeStageZ(8.6)
+    this.kaiju.snapToPosition(0, safeZ)
     this.kaiju.setStageAnchor(safeZ, 8.6, null)
     this.kaiju.root.visible = true
 
@@ -938,6 +968,7 @@ export class UltramanSplitPvpEngine {
 
     this.phase = 'round-intro'
     this.phaseTimer = 1.35
+    this.updateCameras(0, true)
     this.audio.playRoar(spec.id)
     this.showCenterBanner('bannerCoopStart', 1.35)
     this.syncDangerAlarm()
@@ -947,8 +978,7 @@ export class UltramanSplitPvpEngine {
   public stopToMenu() {
     setIdlePreloadPaused(false)
     this.phase = 'menu'
-    this.hitStopTimer = 0
-    this.hitStopCooldown = 0
+    this.impacts.reset()
     this.beamClashActive = false
     this.beamClashTimer = 0
     this.coopTeamBeamActive = false
@@ -1080,6 +1110,7 @@ export class UltramanSplitPvpEngine {
       return
     }
     const f = this.fighters[slot]
+    if (f.hero.isStrikeRecovering()) return
     const styles: PunchStyle[] = ['jab', 'hook', 'chop', 'uppercut']
     const style = styles[f.manualCycle++ % styles.length]!
     this.executePunch(slot, side, style, style === 'uppercut' || style === 'hook' ? 0.9 : 0.72)
@@ -1148,15 +1179,14 @@ export class UltramanSplitPvpEngine {
     instant = false,
   ) {
     const f = this.fighters[slot]
-    const opp = this.fighters[(1 - slot) as PvpSlot]
-    if (f.effects.isHeroBeamActive() || f.hp <= 0) return
+    if (f.effects.isHeroBeamActive() || f.hero.isStrikeRecovering() || f.hp <= 0) return
 
     f.punchChain = f.chainTimeLeft > 0 && f.lastPunchSide !== side ? f.punchChain + 1 : 1
     const finisher = f.punchChain >= 3 || style === 'uppercut'
     f.lastPunchSide = side
     f.chainTimeLeft = finisher ? 0 : 1.5
 
-    const action: HeroAction =
+    const action: TimedStrike =
       style === 'uppercut'
         ? side === 'left'
           ? 'uppercut-left'
@@ -1170,36 +1200,58 @@ export class UltramanSplitPvpEngine {
               ? 'chop-left'
               : 'chop-right'
             : finisher
-              ? 'punch-heavy'
+              ? side === 'left' ? 'punch-heavy-left' : 'punch-heavy'
               : side === 'left'
                 ? 'punch-left'
                 : 'punch-right'
 
-    const baseDur = finisher ? 0.4 : 0.3
-    f.hero.triggerAction(action, baseDur, instant)
-
-    const origin = f.hero.getFistOrigin(side)
-    const target =
-      this.splitMode === 'coop'
-        ? this.kaiju.getTargetCenter(style === 'uppercut' || style === 'chop' ? 'high' : 'mid')
-        : opp.hero.getTargetCenter()
     const baseDmg =
       style === 'uppercut' ? 26 : style === 'hook' || style === 'chop' ? 19 : finisher ? 26 : 14
     const damage = Math.round(baseDmg * (0.85 + power * 0.25) * this.getDamageMul(slot))
+    f.hero.triggerStrike(action, instant)
+    f.pendingStrike = {
+      action, side, damage, finisher, style,
+      peak: instant ? CAMERA_STRIKE_PHASE.peak : KEYBOARD_STRIKE_PHASE.peak,
+    }
+    if (finisher) f.punchChain = 0
+  }
 
-    if (this.splitMode === 'coop') {
-      // 双人打怪兽近身拳风直接打击怪兽外甲并触发破招/护甲交互
-      const hitKind: Impact = finisher ? 'heavy' : 'light'
-      this.applyCoopDamageToKaiju(
-        slot,
-        damage,
-        hitKind,
-        style,
-        side,
-        finisher ? '#fef08a' : '#fde047',
-      )
-    } else if (this.combatStyle === 'melee-only') {
-      f.effects.spawnPunchWave(origin, target, damage, side, finisher)
+  private executeKick(slot: PvpSlot, side: 'left' | 'right', instant = false) {
+    const f = this.fighters[slot]
+    if (f.effects.isHeroBeamActive() || f.hero.isStrikeRecovering() || f.hp <= 0) return
+    const action = side === 'left' ? 'kick-left' : 'kick-right'
+    f.hero.triggerStrike(action, instant)
+    f.pendingStrike = {
+      action, side, damage: Math.round(24 * this.getDamageMul(slot)), finisher: false, style: null,
+      peak: instant ? CAMERA_STRIKE_PHASE.peak : KEYBOARD_STRIKE_PHASE.peak,
+    }
+  }
+
+  /** 以每位战士的实际伸展帧发出拳风或踢击，受击打断时取消尚未发出的招式。 */
+  private releaseStrike(f: FighterRuntime) {
+    const strike = f.pendingStrike
+    if (!strike) return
+    if (this.phase !== 'fighting' || f.hp <= 0 || f.hero.getAction() !== strike.action) {
+      f.pendingStrike = null
+      return
+    }
+    if (f.hero.getStrikeContactInfo().progress < strike.peak) return
+    f.pendingStrike = null
+    const { side, damage, style, finisher } = strike
+    const target = this.splitMode === 'coop'
+      ? this.kaiju.getTargetCenter(style === 'uppercut' || style === 'chop' ? 'high' : 'mid')
+      : this.fighters[(1 - f.slot) as PvpSlot].hero.getTargetCenter()
+    this.audio.playSwing(side, style === null)
+    if (style === null) {
+      const origin = f.hero.getFootOrigin(side)
+      f.effects.spawnKickWave(origin, target, damage)
+      f.effects.spawnBurst(origin, 0xf97316, 12, 18, 0.85)
+      this.showFighterBanner(f.slot, 'bannerKick', 0.85)
+      return
+    }
+    const origin = f.hero.getKnucklePosition(side)
+    if (this.splitMode === 'coop' || this.combatStyle === 'melee-only') {
+      f.effects.spawnPunchWave(origin, target, damage, side, finisher, style)
     } else {
       f.effects.spawnPalmBolt(origin, target, damage, side)
     }
@@ -1211,29 +1263,6 @@ export class UltramanSplitPvpEngine {
       side === 'left' ? -1 : 1,
     )
     f.effects.spawnBurst(origin, f.profile.burstColor, 8, 16, 0.65)
-    this.audio.playSwing(side, false)
-    if (finisher) f.punchChain = 0
-    this.emitHud()
-  }
-
-  private executeKick(slot: PvpSlot, side: 'left' | 'right', instant = false) {
-    const f = this.fighters[slot]
-    const opp = this.fighters[(1 - slot) as PvpSlot]
-    if (f.effects.isHeroBeamActive() || f.hp <= 0) return
-
-    f.hero.triggerAction(side === 'left' ? 'kick-left' : 'kick-right', 0.38, instant)
-    const origin = f.hero.getFootOrigin(side)
-    const target =
-      this.splitMode === 'coop' ? this.kaiju.getTargetCenter('mid') : opp.hero.getTargetCenter()
-    const damage = Math.round(24 * this.getDamageMul(slot))
-    if (this.splitMode === 'coop') {
-      this.applyCoopDamageToKaiju(slot, damage, 'heavy', 'uppercut', side, '#fb923c')
-    } else {
-      f.effects.spawnKickWave(origin, target, damage)
-    }
-    f.effects.spawnBurst(origin, 0xf97316, 12, 18, 0.85)
-    this.audio.playSwing(side, true)
-    this.showFighterBanner(slot, 'bannerKick', 0.85)
   }
 
   private executeDisc(slot: PvpSlot, side: 'left' | 'right') {
@@ -1725,21 +1754,23 @@ export class UltramanSplitPvpEngine {
       }
     }
 
-    // 两位奥特曼投出的光轮命中怪兽外甲结算
-    const frontZ = this.kaiju.getFrontSurfaceZ()
+    // 特效在结算后推进，在怪兽局部空间扫掠本帧将经过的整段轨迹。
     for (const slot of [0, 1] as const) {
       const f = this.fighters[slot]
       for (const proj of f.effects.projectiles) {
         if (this.phase !== 'fighting') return
-        if (proj.hitTriggered || !proj.fromHero) continue
-        if (proj.pos.z <= frontZ + 1.8) {
+        if (proj.hitTriggered || !proj.fromHero || proj.age >= proj.maxAge) continue
+        const from = this.kaiju.root.worldToLocal(proj.pos.clone())
+        const to = this.kaiju.root.worldToLocal(proj.pos.clone().addScaledVector(proj.vel, Math.min(dt, proj.maxAge - proj.age)))
+        if (this.kaiju.traceStrike(from, to, proj.radius)) {
           proj.hitTriggered = true
-          const impact: Impact = proj.kind === 'ultra-disc' ? 'disc' : proj.kind === 'kick-wave' ? 'heavy' : 'light'
+          const kick = proj.kind === 'kick-wave'
+          const impact: Impact = proj.kind === 'ultra-disc' ? 'disc' : kick || proj.finisher ? 'heavy' : 'light'
           this.applyCoopDamageToKaiju(
             slot,
             proj.damage,
             impact,
-            undefined,
+            kick ? 'uppercut' : proj.punchStyle,
             proj.punchSide,
             proj.kind === 'ultra-disc' ? '#67e8f9' : '#fde047',
           )
@@ -1810,12 +1841,14 @@ export class UltramanSplitPvpEngine {
     }
 
     // 蓄力预警球体可视化
-    const inWindup = this.kaiju.encounter.state === 'windup'
-    const windupProg = inWindup ? THREE.MathUtils.clamp(this.kaiju.encounter.time / WINDUP_TIME, 0, 1) : 0
+    const warning = this.kaiju.encounter.warningProgress
+    if (warning === null && (this.coopWarningSlots[0] || this.coopWarningSlots[1])) {
+      this.coopWarningSlots = [null, null]
+    }
     this.fighters[0].effects.updateKaijuChargeOrb(
-      inWindup,
+      warning !== null,
       this.kaiju.getAttackEmitOrigin(),
-      windupProg,
+      warning ?? 0,
       spec.accentColor,
       this.elapsedTime,
     )
@@ -1824,6 +1857,7 @@ export class UltramanSplitPvpEngine {
   private handleCoopEncounterEvent(evt: EncounterEvent, spec: (typeof MONSTER_WAVES)[number]) {
     if (evt === 'warn') {
       const slot = this.pickCoopAliveSlot()
+      this.kaiju.encounter.targetX = this.fighters[slot].hero.currentX
       const atk = this.kaiju.encounter.attack
       const warnKey =
         atk === 'dark-beam'
@@ -2068,9 +2102,7 @@ export class UltramanSplitPvpEngine {
   }
 
   private addHitStop(seconds: number) {
-    if (this.hitStopCooldown > 0) return
-    this.hitStopTimer = Math.max(this.hitStopTimer, Math.min(0.042, seconds))
-    this.hitStopCooldown = 0.28
+    this.impacts.hit(seconds)
   }
 
   private spawnFloating(
@@ -2110,16 +2142,7 @@ export class UltramanSplitPvpEngine {
     if (this.paused) return
     this.elapsedTime += rawDt
 
-    if (this.hitStopCooldown > 0) {
-      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - rawDt)
-    }
-    let dt = rawDt
-    if (this.hitStopTimer > 0) {
-      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt)
-      dt = rawDt * 0.16
-    }
-
-    this.stepSimulation(dt, rawDt, now)
+    this.stepSimulation(this.impacts.advance(rawDt), rawDt, now)
     this.renderSplitViews()
   }
 
@@ -2195,12 +2218,17 @@ export class UltramanSplitPvpEngine {
       const danger =
         this.phase === 'fighting' && f.hp > 0 && f.hp <= this.getCurrentHeroMaxHp() * 0.3
       f.hero.update(dt, this.elapsedTime, danger, nowMs, rawDt)
+      this.releaseStrike(f)
 
       // 拳脚动态拖尾丝带
       f.effects.updateLimbTrails(f.hero, f.profile.accentColor, rawDt)
     }
 
     if (this.splitMode === 'coop' && this.kaiju.root.visible) {
+      // 入场动画在开战倒计时内完成，开战后的第一拳就能接触地面上的怪兽。
+      if (this.phase === 'round-intro') {
+        this.kaiju.encounter.advance(dt, false, 1, 0, MONSTER_WAVES[this.coopWaveIndex]!)
+      }
       const focusHero = this.fighters[this.coopTargetSlot].hp > 0
         ? this.fighters[this.coopTargetSlot].hero
         : this.fighters[(1 - this.coopTargetSlot) as PvpSlot].hero
@@ -2431,7 +2459,7 @@ export class UltramanSplitPvpEngine {
     }
   }
 
-  private updateCameras(dt: number) {
+  private updateCameras(dt: number, cut = false) {
     const aspect = this.getSlotAspect()
     const wideFactor = THREE.MathUtils.clamp((aspect - 0.68) / 0.72, 0, 1)
 
@@ -2479,18 +2507,20 @@ export class UltramanSplitPvpEngine {
         targetCam.set(midX, 9.6, 22.8)
         targetLook.set(midX, 7.6, 8.6)
       } else {
-        const spreadPad = Math.max(0, spreadX - 8.4) * 0.45
-        const camDistZ = THREE.MathUtils.lerp(26.2, 23.2, wideFactor) + giantPad + spreadPad
-        targetCam.set(midX * 0.55, 12.2 + giantPad * 0.26, camDistZ)
+        const fov = THREE.MathUtils.clamp(47 + Math.max(0, (1.35 - aspect) * 16), 39, 70)
+        const aperture = Math.tan(THREE.MathUtils.degToRad(fov / 2))
+        const halfWidth = spreadX * 0.5 + 3.2
+        const retreat = Math.max(10.3 / aperture, halfWidth / (aspect * aperture * 0.9))
+        targetCam.set(midX, 12.2 + giantPad * 0.26, 8.6 + retreat + giantPad)
         targetLook.set(
-          this.kaiju.currentX * 0.45 + midX * 0.35,
-          8.7,
-          this.kaiju.getFrontSurfaceZ() - 2.6,
+          midX,
+          7.3,
+          this.kaiju.getFrontSurfaceZ(),
         )
       }
 
-      f0.camAnchor.lerp(targetCam, 1 - Math.exp(-dt * 7.2))
-      f0.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 8.6))
+      f0.camAnchor.lerp(targetCam, cut ? 1 : 1 - Math.exp(-dt * 7.2))
+      f0.lookAnchor.lerp(targetLook, cut ? 1 : 1 - Math.exp(-dt * 8.6))
       cam.position.copy(f0.camAnchor)
 
       const narrowComp = Math.max(0, (1.35 - aspect) * 16)
@@ -2516,18 +2546,18 @@ export class UltramanSplitPvpEngine {
         targetCam.set(s * 3.2, 9.2, s * 22.5)
         targetLook.copy(f.hero.root.position).add(new THREE.Vector3(0, 7, 0))
       } else {
-        const shoulderX = s * THREE.MathUtils.lerp(2.7, 4.1, wideFactor)
-        const camDistZ = THREE.MathUtils.lerp(22.8, 20.6, wideFactor)
-        targetCam.set(f.hero.currentX * 0.6 + shoulderX, 11.7, s * camDistZ)
+        const shoulderX = s * THREE.MathUtils.lerp(8.6, 13, wideFactor)
+        const camDistZ = THREE.MathUtils.lerp(30.5, 29, wideFactor)
+        targetCam.set(f.hero.currentX * 0.6 + shoulderX, 10.6, s * camDistZ)
         targetLook.set(
-          f.hero.currentX * 0.18 + opp.hero.currentX * 0.72 - shoulderX * 0.14,
-          8.5,
-          opp.hero.worldZ * 0.78,
+          (f.hero.currentX + opp.hero.currentX) * 0.5,
+          7.1,
+          0,
         )
       }
 
-      f.camAnchor.lerp(targetCam, 1 - Math.exp(-dt * 7.5))
-      f.lookAnchor.lerp(targetLook, 1 - Math.exp(-dt * 9.0))
+      f.camAnchor.lerp(targetCam, cut ? 1 : 1 - Math.exp(-dt * 7.5))
+      f.lookAnchor.lerp(targetLook, cut ? 1 : 1 - Math.exp(-dt * 9.0))
       cam.position.copy(f.camAnchor)
 
       const narrowComp = Math.max(0, (1.18 - aspect) * 15)
@@ -2545,6 +2575,12 @@ export class UltramanSplitPvpEngine {
     const h = this.fullHeight
     // 每帧显式只更新一次阴影贴图，双半屏相机共享同一张 ShadowMap
     this.renderer.shadowMap.needsUpdate = true
+    this.visibleActors.length = 0
+    for (const { hero } of this.fighters) {
+      if (hero.root.visible) this.visibleActors.push(hero.root.position)
+    }
+    if (this.kaiju.root.visible) this.visibleActors.push(this.kaiju.root.position)
+    this.arena.cullStaticInstances(this.cameras[0], this.visibleActors)
 
     if (this.isSingleViewport()) {
       this.renderer.setScissorTest(false)
@@ -2556,6 +2592,7 @@ export class UltramanSplitPvpEngine {
     // 1. 分别离屏渲染两路带选择性 Bloom + ACES 色调映射的高精缓冲（仅第 1 路更新 ShadowMap）
     this.renderer.setScissorTest(false)
     this.splitComposers[0].render()
+    this.arena.cullStaticInstances(this.cameras[1], this.visibleActors)
     this.splitComposers[1].render()
 
     // 2. 切回主画布并按横/竖分屏区域贴图合成

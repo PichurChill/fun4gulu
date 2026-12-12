@@ -79,6 +79,20 @@ export class KaijuEncounter {
   private sequence = 0
   private lightHits = 0
   private specialCycle = 0
+  private practice = false
+
+  get windupDuration() {
+    return WINDUP_TIME * (this.practice ? 1.2 : this.attack === 'charge' ? 1.15 : 1)
+  }
+
+  /** 远程攻击在发射时结束预警，近战攻击延续到实际接触帧。 */
+  get warningProgress(): number | null {
+    const contact = this.isMeleeLike(this.attack) ? STRIKE_CONTACT_TIME : 0
+    const duration = this.windupDuration + contact
+    if (this.state === 'windup') return this.time / duration
+    if (this.state === 'attack' && this.time < contact) return (this.windupDuration + this.time) / duration
+    return null
+  }
 
   enter(state: MonsterState) {
     this.state = state
@@ -89,6 +103,7 @@ export class KaijuEncounter {
   }
 
   reset() {
+    this.practice = false
     this.cooldown = 1.9
     this.sequence = 0
     this.lightHits = 0
@@ -316,6 +331,7 @@ export class KaijuEncounter {
     cooldownMul = 1,
     practiceMode = false,
   ): EncounterEvent | undefined {
+    this.practice = practiceMode
     const previous = this.time
     this.time += dt
 
@@ -348,7 +364,7 @@ export class KaijuEncounter {
           this.cooldown = 6.2
           return 'warn'
         }
-      } else if (this.state === 'windup' && this.time >= WINDUP_TIME * 1.2) {
+      } else if (this.state === 'windup' && this.time >= this.windupDuration) {
         this.enter('attack')
         if (!this.isMeleeLike(this.attack)) return 'strike'
       } else if (this.state === 'attack') {
@@ -426,8 +442,7 @@ export class KaijuEncounter {
         break
 
       case 'windup': {
-        const windupLimit = this.attack === 'charge' ? WINDUP_TIME * 1.15 : WINDUP_TIME
-        if (this.time >= windupLimit) {
+        if (this.time >= this.windupDuration) {
           this.enter('attack')
           if (!this.isMeleeLike(this.attack)) return 'strike'
         }
