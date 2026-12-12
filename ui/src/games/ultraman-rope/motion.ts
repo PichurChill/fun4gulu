@@ -2,6 +2,7 @@ import type { TrackedPose } from '../ultraman/poseTracker'
 
 type Player = 0 | 1
 type Status = 'calibrating' | 'ready' | 'lost' | 'error'
+export type Framing = 'missing' | 'hands' | 'feet' | 'full'
 type Pose = Pick<TrackedPose, 'landmarks' | 'mirroredCenterX'> &
   Partial<Pick<TrackedPose, 'worldLandmarks'>>
 
@@ -12,6 +13,8 @@ interface Options {
   onHeroGesture?: (player: Player) => void
   suspended?: () => boolean
   onStatus?: (status: Status, tracked?: boolean) => void
+  onPreview?: (poses: readonly Pose[], width: number, height: number) => void
+  onFraming?: (first: Framing, second: Framing) => void
   signal?: AbortSignal
 }
 
@@ -215,8 +218,9 @@ function armTravel(frames: readonly [Vector, Vector][]) {
       b = right.map((p) => p[axis])
     if (!a.every((v): v is number => v !== null) || !b.every((v): v is number => v !== null))
       return false
-    if (Math.min(Math.max(...a) - Math.min(...a), Math.max(...b) - Math.min(...b)) < span)
-      return false
+    const rangeA = Math.max(...a) - Math.min(...a)
+    const rangeB = Math.max(...b) - Math.min(...b)
+    if (rangeA * rangeB < span * span) return false
     const mean = (v: number[]) => v.reduce((n, x) => n + x, 0) / v.length
     const ma = mean(a),
       mb = mean(b)
@@ -245,6 +249,9 @@ class Flight {
   private takeoff: number | null = null
   private peak = 0
   private previousFoot = 0
+  private previousTime = 0
+  private peakHip = 0
+  angle = 0
   private strokes: Stroke[] = []
   private recent: { t: number; arms: [Vector, Vector] }[] = []
   lift = 0
@@ -252,9 +259,10 @@ class Flight {
   reset() {
     this.ground = null
     this.takeoff = null
-    this.peak = this.previousFoot = this.lift = 0
+    this.peak = this.peakHip = this.previousFoot = this.previousTime = this.lift = 0
     this.strokes = []
     this.recent = []
+    this.angle = 0
   }
 
   frame(
@@ -271,12 +279,18 @@ class Flight {
     const g = this.ground
     const foot = Math.min(g.leftFoot - p.leftFoot, g.rightFoot - p.rightFoot) / g.size
     const hip = (g.hip - p.hip) / g.size
+    const previousLift = this.lift
     this.lift = Math.max(0, Math.min(foot, hip))
     this.recent = this.recent.filter((f) => now - f.t <= 1100)
     if (arms) this.recent.push({ t: now, arms })
 
-    if (this.takeoff === null && foot > 0.065 && hip > 0.048) this.takeoff = now
+    if (this.takeoff === null && foot > 0.065 && hip > 0.048) {
+      this.takeoff = this.previousFoot > 0 && this.previousFoot < foot ? this.previousTime : now
+    }
+    const elapsed = (now - this.previousTime) / 1000
+    this.previousTime = now
     if (this.takeoff === null) {
+      this.previousFoot = foot
       if (p.leftFoot >= g.leftFoot && p.rightFoot >= g.rightFoot) {
         // Follow the supporting feet. A soft landing changes hip height but
         // does not move the floor plane.
@@ -292,6 +306,13 @@ class Flight {
       this.previousFoot < this.peak * 0.5 && foot > this.previousFoot && hip <= this.peak * 0.5
     this.previousFoot = foot
     this.peak = Math.max(this.peak, foot)
+    this.peakHip = Math.max(this.peakHip, hip)
+    if (elapsed > 0 && this.lift > 0) {
+      const gravity = 9.81 / 0.52
+      const velocity = (this.lift - previousLift) / elapsed - 0.5 * gravity * elapsed
+      const launchSpeed = Math.sqrt(velocity ** 2 + 2 * gravity * this.lift)
+      this.angle = Math.max(this.angle, Math.PI * (1 - velocity / launchSpeed))
+    }
     const landed = foot <= 0.055 || supportReversal
     if (stroke) this.strokes.push(stroke)
     if (!landed && now - this.takeoff < 950) return []
@@ -299,7 +320,9 @@ class Flight {
     const two = this.strokes.length === 2 && first!.from >= this.takeoff && first!.direction === second!.direction
     const rotated =
       this.strokes.length > 0 ||
-      (this.peak > 0.105 && now - this.takeoff >= 90 && armTravel(this.recent.map((f) => f.arms)))
+      (this.peak * this.peakHip > 0.105 ** 2 &&
+        now - this.takeoff >= 90 &&
+        armTravel(this.recent.map((f) => f.arms)))
     this.reset()
     this.ground = { ...p }
     return landed && rotated ? [two ? 2 : 1] : []
@@ -397,8 +420,9 @@ class Lane {
   }
 
   step(p: Sample | null, now: number, expired: boolean) {
-    this.pose = null
     const none = { hero: false, awards: [] as Award[] }
+    if (!p && !expired && now >= this.lastSeen && now - this.lastSeen <= 120) return none
+    this.pose = null
     if (!p) {
       this.clearMotion()
       this.heroStarted = null
@@ -462,7 +486,10 @@ class Lane {
       right = this.orbit[1][axis].phase
     let angle = Math.PI,
       taut = 0
-    if (left !== null && right !== null && Math.cos(left - right) > 0) {
+    if (this.flight.angle && strength(axis) < Math.PI / 2 && this.axis === null) {
+      angle = this.flight.angle
+      taut = 1
+    } else if (left !== null && right !== null && Math.cos(left - right) > 0) {
       angle = Math.atan2(Math.sin(left) + Math.sin(right), Math.cos(left) + Math.cos(right))
       taut = 1
     } else if (this.bend.depth > 0.04 || this.flight.lift > 0.04) {
@@ -537,23 +564,27 @@ export class RopeMotionCounter {
       return
     }
     const slots: [Sample | null, Sample | null] = [null, null]
-    const seen = [0, 0]
+    const framing: [Framing, Framing] = ['missing', 'missing']
+    const seen: [number, number] = [0, 0]
     for (const pose of poses) {
-      const s = sample(pose, aspect)
-      if (!s) continue
+      const center = pose.mirroredCenterX
+      if (!Number.isFinite(center)) continue
       // 双人按镜像站区而非推理返回顺序识别；同一站区挤入两人时不猜身份。
-      if (players === 2 && Math.abs(s.x - 0.5) < 0.035) continue
-      const slot: Player = players === 1 || s.x < 0.5 ? 0 : 1
-      seen[slot]!++
-      slots[slot] = seen[slot] === 1 ? s : null
+      if (players === 2 && Math.abs(center - 0.5) < 0.035) continue
+      const slot: Player = players === 1 || center < 0.5 ? 0 : 1
+      seen[slot]++
+      const player = seen[slot] === 1 ? sample(pose, aspect) : null
+      slots[slot] = player
+      framing[slot] = seen[slot] > 1 ? 'missing' : !player ? 'hands' : player.lower ? 'full' : 'feet'
     }
+    this.options.onFraming?.(...framing)
     let tracked = false
     let allReady = true
     let missing = false
     for (const i of [0, 1] as const) {
       if (i >= players) break
       const lane = this.lanes[i]
-      const event = lane.step(slots[i], now, poses.length === 0)
+      const event = lane.step(slots[i], now, seen[i] !== 1)
       onMotion?.(i, lane.pose)
       if (event.hero) onHeroGesture?.(i)
       for (const award of event.awards) onJump(i, award, now)
@@ -607,7 +638,10 @@ export async function startRopeCamera(
     tracker.stop(video)
   }
   signal?.addEventListener('abort', aborted, { once: true })
-  tracker.onPoses = (poses, now, width, height) => counter.frame(poses, now, width / height || 1)
+  tracker.onPoses = (poses, now, width, height) => {
+    options.onPreview?.(poses, width, height)
+    counter.frame(poses, now, width / height || 1)
+  }
   tracker.onError = failed
   try {
     // 只测身体，不使用格斗模式的第二套手指模型和逐帧手部推理。

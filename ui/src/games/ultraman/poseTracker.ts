@@ -13,11 +13,9 @@ export interface TrackedPose {
   rightHandWorldLandmarks?: PoseLandmark[] | null
 }
 
-const TASKS_VISION_URL =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs'
-const TASKS_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm'
-const POSE_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
+const TASKS_WASM_URL = `${import.meta.env.BASE_URL}models/pose-landmarker`
+const TASKS_VISION_URL = `${TASKS_WASM_URL}/vision_bundle.mjs`
+const POSE_MODEL_URL = `${TASKS_WASM_URL}/pose-landmarker-lite-v1.task`
 const HAND_MODEL_URL = `${import.meta.env.BASE_URL}models/hand-landmarker/hand-landmarker-v1.task`
 
 interface TasksVisionModule {

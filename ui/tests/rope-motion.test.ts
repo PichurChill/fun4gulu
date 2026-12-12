@@ -375,3 +375,42 @@ test('已完整观察到的连续快速双手转圈逐圈入账', () => {
   spin(8.25, (angle) => [pose({ angle })], 8)
   assert.equal(jumps.length, 8)
 })
+
+test('低帧率下上升沿和单帧腾空峰值能区分连续轻跳，左右摆幅可不同', () => {
+  const { frames, jumps } = setup(1, 1, 80)
+  frames([pose()], 10)
+  for (let repeat = 0; repeat < 3; repeat++) {
+    for (const [hip, feet, swing] of [
+      [0, 0, 0], [0, 0, 0.5], [0.08, 0.05, 1], [0.18, 0.1, 0.9], [0.06, 0, 0.3], [0, 0, 0],
+    ] as const) {
+      const input = pose({ rise: hip * 0.23 })
+      for (const side of [0, 1]) {
+        input.landmarks[27 + side]!.y += (hip - feet) * 0.23
+        input.landmarks[15 + side]!.y += swing * 0.035
+        input.landmarks[15 + side]!.x += swing * (side ? 0.021 : -0.009)
+      }
+      frames([input])
+    }
+  }
+  assert.deepEqual(jumps, [[0, 1], [0, 1], [0, 1]])
+})
+
+test('手腕短暂遮挡可衔接一圈，站区冲突会作废当前动作', () => {
+  const { frames, jumps } = setup(2)
+  frames([pose({ x: 0.25 })], 12)
+  for (const conflict of [false, true]) {
+    for (let frame = 0; frame < 21; frame++) {
+      const player = pose({ x: 0.25, angle: frame * Math.PI / 9 })
+      if (frame === 8) {
+        if (conflict) {
+          frames([player, pose({ x: 0.34 })])
+          continue
+        }
+        player.landmarks[15]!.visibility = 0.1
+      }
+      frames([player])
+    }
+    frames([pose({ x: 0.25 })], 15)
+  }
+  assert.deepEqual(jumps, [[0, 1]])
+})

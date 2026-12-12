@@ -222,14 +222,22 @@
 .rope-camera-frame {
   position: relative;
 }
-.rope-camera video {
+.rope-camera video,
+.rope-camera canvas {
   width: 100%;
   height: clamp(100px, 22vh, 175px);
   display: block;
   object-fit: contain;
+}
+.rope-camera video {
   transform: scaleX(-1);
 }
-.rope-camera.ready video {
+.rope-camera canvas {
+  position: absolute;
+  inset: 0;
+}
+.rope-camera.ready video,
+.rope-camera.ready canvas {
   height: clamp(64px, 12vh, 108px);
 }
 .rope-camera strong {
@@ -251,8 +259,8 @@
   flex: 1;
   padding-top: 4px;
 }
-.rope-lanes span + span {
-  border-left: 1px dashed white;
+.rope-lanes .framed {
+  color: #a4ffb8;
 }
 .rope-feedback {
   left: 50%;
@@ -332,12 +340,24 @@
   flex: 1 1 260px;
 }
 .rope-instructions b {
-  font-size: 17px;
+  font-size: clamp(17px, 1.35vw, 23px);
 }
 .rope-instructions p,
 .rope-gesture {
   color: #506057;
-  font-size: 13px;
+  font-size: clamp(13px, 1.05vw, 17px);
+}
+.rope .rope-deck-actions .primary {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: #de9b26;
+  box-shadow: 0 3px 0 #ac701e;
+  min-height: 48px;
+  padding-inline: 24px;
+  font-size: clamp(16px, 1.15vw, 21px);
+}
+.rope .rope-deck-actions .primary:hover {
+  background: #ffdf77;
 }
 .rope-gesture {
   flex-basis: 100%;
@@ -538,6 +558,10 @@
   .rope-today {
     min-width: 108px;
     padding-inline: 14px;
+    top: 10px;
+  }
+  .rope-today strong {
+    font-size: clamp(32px, 5.5vh, 50px);
   }
   .rope-play {
     min-height: 320px;

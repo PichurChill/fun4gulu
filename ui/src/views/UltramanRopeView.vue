@@ -8,6 +8,8 @@ import {
   type RopeTheme as Theme,
 } from '@/games/ultraman-rope/stage'
 import { ropeCopy, type RopeWord } from '@/games/ultraman-rope/copy'
+import type { Framing } from '@/games/ultraman-rope/motion'
+import { drawTacticalSkeleton } from '@/games/ultraman/poseTracker'
 import {
   DEFAULT_GOAL,
   CYCLE_DAYS,
@@ -108,6 +110,15 @@ const lastDouble = ref<[boolean, boolean]>([false, false])
 let heroTimer = 0
 type TrackingStatus = 'calibrating' | 'ready' | 'lost' | 'error'
 const tracking = ref<TrackingStatus>('calibrating')
+const preview = ref<HTMLCanvasElement>()
+const framing = reactive<[Framing, Framing]>(['missing', 'missing'])
+const cameraReady = ref(false)
+const framingHint = computed(() => {
+  if (!cameraReady.value) return word('starting')
+  const slot = participants.value.find((index) => framing[index] !== 'full')
+  if (slot === undefined) return word(tracking.value)
+  return (opts.players === 2 ? `P${slot + 1} · ` : '') + word(framing[slot])
+})
 const showGoalChoice = ref(false)
 const todayStats = computed(() => book.value[today.value] ?? emptyDay(opts.goal))
 const dailyCount = computed(() => todayStats.value.points),
@@ -334,6 +345,8 @@ async function activateMotion() {
     ctl = new AbortController()
   cameraAbort = ctl
   tracking.value = 'calibrating'
+  cameraReady.value = false
+  framing.fill('missing')
   camProblem.value = false
   const onJump = (p: Slot, turns: 1 | 2, now: number) => {
     if (seq === camSerial) jump(p, turns, now)
@@ -357,6 +370,21 @@ async function activateMotion() {
       suspended: () => showGoalChoice.value,
       onJump,
       onStatus,
+      onFraming(first, second) {
+        framing[0] = first
+        framing[1] = second
+      },
+      onPreview(poses, width, height) {
+        const canvas = preview.value
+        if (!canvas || seq !== camSerial) return
+        const context = canvas.getContext('2d')
+        if (!context) return
+        const scaledHeight = Math.round(240 * height / width)
+        if (canvas.height !== scaledHeight) canvas.height = scaledHeight
+        const lanes = opts.players === 1 ? [poses[0]?.landmarks] :
+          [poses.find(p => p.mirroredCenterX < 0.5)?.landmarks, poses.find(p => p.mirroredCenterX >= 0.5)?.landmarks]
+        drawTacticalSkeleton(context, canvas.width, canvas.height, lanes, true, opts.players === 2)
+      },
       onMotion: (slot, pose) => {
         if (seq === camSerial && !showGoalChoice.value) stage?.setMotion(slot, pose)
       },
@@ -365,7 +393,10 @@ async function activateMotion() {
       },
     })
     if (!alive || camSerial !== seq) stop()
-    else releaseCamera = stop
+    else {
+      releaseCamera = stop
+      cameraReady.value = true
+    }
   } catch {
     if (seq === camSerial && alive) {
       camProblem.value = true
@@ -534,9 +565,12 @@ onBeforeUnmount(() => {
       >
         <div class="rope-camera-frame">
           <video ref="video" autoplay muted playsinline />
-          <div v-if="opts.players === 2" class="rope-lanes"><span>P1</span><span>P2</span></div>
+          <canvas ref="preview" width="240" aria-hidden="true" />
+          <div v-if="opts.players === 2" class="rope-lanes">
+            <span v-for="slot in participants" :key="slot" :class="{ framed: framing[slot] === 'full' }">P{{ slot + 1 }}</span>
+          </div>
         </div>
-        <strong role="status" data-testid="rope-tracking">{{ word(tracking) }}</strong>
+        <strong role="status" data-testid="rope-tracking">{{ framingHint }}</strong>
       </div>
       <output v-if="heroFeedback" class="rope-feedback" data-testid="rope-hero-gesture">{{
         heroFeedback
