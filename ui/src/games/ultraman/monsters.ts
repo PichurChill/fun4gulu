@@ -6,6 +6,16 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KaijuEncounter, strikeExtension, STRIKE_CONTACT_TIME } from './encounter'
 import type { MonsterSpec, StrikeHeight } from './types'
 
+function opponent(
+  id: string, maxHp: number, targetHeight: number, defaultTheme: MonsterSpec['defaultTheme'],
+  armorMaterial: MonsterSpec['armorMaterial'], accentColor: number, attacks: MonsterSpec['attacks'],
+): MonsterSpec {
+  return {
+    id, modelUrl: `/models/ultraman/${id}.glb`, maxHp, targetHeight, defaultTheme, armorMaterial,
+    accentColor, attacks, baseZ: -1.6, attackDamage: 20, attackInterval: 3.2,
+  }
+}
+
 export const MONSTER_WAVES: MonsterSpec[] = [
   {
     id: 'gomora-mecha',
@@ -78,6 +88,34 @@ export const MONSTER_WAVES: MonsterSpec[] = [
     armorMaterial: 'eldritch',
     facingOffsetY: 0,
   },
+  opponent('gomora2005', 3500, 16.8, 'mountain', 'flesh', 0xf89152, ['melee-low', 'charge', 'melee', 'fireball']),
+  opponent('redKing2', 3500, 16.4, 'mountain', 'flesh', 0xf2bd70, ['melee', 'charge', 'melee-low', 'melee-high']),
+  opponent('melba', 3500, 16.2, 'seaside', 'chitin', 0x72cbec, ['melee-high', 'charge', 'fireball', 'melee']),
+  opponent('keronia', 3500, 16, 'city', 'flesh', 0x6bd264, ['melee-low', 'fireball', 'melee', 'melee-high']),
+  opponent('gudon', 3550, 16.5, 'mountain', 'chitin', 0xc3844f, ['melee', 'melee-high', 'charge', 'melee-low']),
+  opponent('baltan2', 3550, 16, 'seaside', 'chitin', 0x57c6fa, ['illusion', 'melee-high', 'fireball', 'melee']),
+  opponent('pandon', 3550, 16, 'volcano', 'flesh', 0xff6024, ['fireball', 'melee-high', 'melee', 'melee-low']),
+  opponent('earthGaron', 3600, 17, 'city', 'metal', 0x43b3ed, ['charge', 'fireball', 'melee-high', 'dark-beam']),
+  opponent('eleking', 3600, 17, 'seaside', 'flesh', 0xffda64, ['dark-beam', 'melee-low', 'fireball', 'melee-high']),
+  opponent('redKing3', 3600, 17, 'mountain', 'flesh', 0xeba450, ['melee-high', 'charge', 'melee-low', 'melee']),
+  opponent('geronimon', 3600, 17, 'mountain', 'flesh', 0xca5965, ['melee-high', 'fireball', 'charge', 'dark-beam']),
+  opponent('golza', 3650, 17, 'volcano', 'chitin', 0xd05443, ['charge', 'melee-low', 'fireball', 'dark-beam']),
+  opponent('gamedon', 3650, 16, 'seaside', 'chitin', 0x63dfdf, ['melee-low', 'charge', 'melee-high', 'fireball']),
+  opponent('trigaron', 3650, 16, 'mountain', 'flesh', 0xf6d046, ['melee', 'charge', 'melee-low', 'fireball']),
+  opponent('rekiness', 3650, 16, 'city', 'chitin', 0x88afff, ['melee-high', 'fireball', 'charge', 'melee']),
+  opponent('valgeness', 3700, 16, 'volcano', 'metal', 0xf97442, ['dark-beam', 'charge', 'melee-high', 'melee']),
+  opponent('shepardon', 3700, 17, 'mountain', 'chitin', 0x45badd, ['dark-beam', 'melee-high', 'charge', 'melee']),
+  opponent('gomora', 3700, 17, 'city', 'flesh', 0xea814a, ['melee', 'charge', 'melee-low', 'dark-beam']),
+  opponent('lunatyx', 3700, 17, 'seaside', 'flesh', 0xffc069, ['charge', 'melee-high', 'fireball', 'melee-low']),
+  opponent('reibrad', 3750, 15, 'city', 'eldritch', 0x7788ff, ['dark-beam', 'fireball', 'melee-high', 'charge']),
+  opponent('rivalMax', 3750, 14, 'city', 'metal', 0xf56545, ['melee-high', 'charge', 'fireball', 'dark-beam']),
+  opponent('ultramanX', 3750, 14, 'mountain', 'metal', 0x44ccff, ['melee', 'dark-beam', 'melee-high', 'charge']),
+  opponent('ruebe', 3800, 14, 'seaside', 'metal', 0xfbc461, ['melee-low', 'charge', 'melee-high', 'dark-beam']),
+  opponent('rivalSaga', 3800, 14, 'city', 'metal', 0x7cdaff, ['charge', 'dark-beam', 'melee-high', 'fireball']),
+  opponent('fiveKing', 3850, 18, 'volcano', 'chitin', 0xb788ee, ['melee-high', 'fireball', 'dark-beam', 'charge']),
+  opponent('darkZagi', 3900, 15, 'volcano', 'eldritch', 0xf84450, ['melee', 'charge', 'melee-high', 'dark-beam']),
+  opponent('belial', 3950, 15, 'city', 'eldritch', 0xea4f92, ['melee-high', 'dark-beam', 'melee-low', 'charge']),
+  opponent('atrocious', 4000, 16, 'volcano', 'eldritch', 0xbd53f7, ['dark-beam', 'charge', 'melee-high', 'fireball']),
 ]
 
 const normalizeBoneKey = (name: string) => name.replace(/[ ._-]/g, '').toLowerCase()
@@ -106,8 +144,8 @@ interface MonsterRig {
 }
 
 /**
- * 高清 5 大怪兽 3D 骨骼与特摄交互控制器：
- * - 完整兼容 5 套高清源模骨架（Bip001 / MMDCharizard / PMX 日文骨 / GanQ 21 骨）
+ * 高清怪兽 3D 骨骼与特摄交互控制器：
+ * - 高清源模骨架（Bip001 / MMDCharizard / PMX 日文骨 / GanQ 21 骨）
  * - 部位+方向受击反馈（打头仰头甩脸、打胸震颤、打腿踉跄）+ 顿帧期间 48Hz 高频肉体微抖
  * - 巴尔坦三体幻影分身、海帕杰顿波状吸光护盾、加恩Q 紫瞳吸能环专属可视化
  */
@@ -429,7 +467,7 @@ export class KaijuController {
     this.frontExtentZ = this.hurtBoxes.mid.max.z
 
     // 为巴尔坦星人预构建 2 个半透明青色幻影分身网格（仅在 illusion 状态显示）
-    if (spec.id === 'baltan') {
+    if (spec.attacks.includes('illusion')) {
       this.buildIllusionClones(model)
     }
 
@@ -768,7 +806,7 @@ export class KaijuController {
       posY = -0.35 * pressure
       yawY = Math.atan2(heroX - this.currentX, Math.max(4, this.heroAnchorZ - this.currentZ))
     } else {
-      const flank = this.stageTargetX !== null ? 0 : this.spec.id === 'baltan' ? 3.2 : 1.5
+      const flank = this.stageTargetX !== null ? 0 : this.spec.attacks.includes('illusion') ? 3.2 : 1.5
       const illusionX =
         this.state === 'illusion' ? this.encounter.illusionRealSlot * 4.6 : null
       const stalkingX =

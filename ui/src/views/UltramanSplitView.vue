@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
-import { HERO_IDS, type HeroId } from '@/games/ultraman/heroes'
+import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import {
@@ -642,7 +642,7 @@ onBeforeUnmount(() => {
                   <span v-if="hud.switchingTarget === 'hero:0:' + id" class="split-spinner" />
                   <span v-else>{{ id.toUpperCase() }}</span>
                 </div>
-                <small>{{ msg('heroRoles.' + id) }}</small>
+                <small>{{ msg(heroRoleKey(id)) }}</small>
               </div>
             </button>
           </div>
@@ -673,7 +673,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <!-- 双人打怪兽模式：单行紧凑 5 关巨兽快速选择 -->
+          <!-- 双人打怪兽模式：讨伐目标选择 -->
           <div v-if="splitMode === 'coop'" class="arena-bar coop-wave-bar">
             <button
               v-for="(m, idx) in MONSTER_WAVES"
@@ -684,7 +684,7 @@ onBeforeUnmount(() => {
               @click="selectCoopWave(idx)"
             >
               <span v-if="hud.switchingTarget === 'monster:' + m.id" class="split-spinner" />
-              <span>0{{ idx + 1 }} {{ msg('monsters.' + m.id) }}</span>
+              <span>{{ String(idx + 1).padStart(2, '0') }} {{ msg('monsters.' + m.id) }}</span>
             </button>
           </div>
 
@@ -810,7 +810,7 @@ onBeforeUnmount(() => {
                   <span v-if="hud.switchingTarget === 'hero:1:' + id" class="split-spinner" />
                   <span v-else>{{ id.toUpperCase() }}</span>
                 </div>
-                <small>{{ msg('heroRoles.' + id) }}</small>
+                <small>{{ msg(heroRoleKey(id)) }}</small>
               </div>
             </button>
           </div>

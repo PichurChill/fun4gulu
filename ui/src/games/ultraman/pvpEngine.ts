@@ -497,10 +497,8 @@ export class UltramanSplitPvpEngine {
   }
 
   private kickoffIdleAssetPreload() {
-    const heroUrls = Object.values(HERO_PROFILES).map((p) => p.modelUrl)
-    const monsterUrls = MONSTER_WAVES.map((m) => m.modelUrl)
-    const arenaUrls = Object.values(ARENA_HQ_URLS)
-    enqueueIdlePreload([...heroUrls, ...monsterUrls, ...arenaUrls])
+    // 角色与对手按选择加载，避免在菜单下载整套模型。
+    enqueueIdlePreload(Object.values(ARENA_HQ_URLS))
     void this.audio.preload()
   }
 

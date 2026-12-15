@@ -774,6 +774,8 @@
 }
 
 .mocap-switcher-bar {
+  max-height: 18vh;
+  overflow-y: auto;
   pointer-events: auto;
   display: flex;
   align-items: center;

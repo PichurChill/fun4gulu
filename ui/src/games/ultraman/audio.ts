@@ -718,7 +718,7 @@ export class UltraAudio {
   public playRoar(monsterId = this.monsterId) {
     let key: SfxKey = 'roar-kaiju-a'
     if (monsterId === 'gomora-mecha') key = 'roar-gomora'
-    else if (monsterId === 'baltan') key = 'roar-baltan'
+    else if (monsterId === 'baltan' || monsterId === 'baltan2') key = 'roar-baltan'
     else if (monsterId === 'gatanothor') key = 'roar-kaiju-b'
     this.playSample(key, { volume: 0.9, rateJitter: 0.03 })
     this.playSubBassHit(0.7, 0.32)

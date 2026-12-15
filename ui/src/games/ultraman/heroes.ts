@@ -1,4 +1,4 @@
-export type HeroId = 'tiga' | 'zero' | 'dyna' | 'zeta' | 'gaia' | 'blazar' | 'rosso' | 'blu'
+export type HeroId = keyof typeof COLLECTION_HEROES | 'tiga' | 'zero' | 'dyna' | 'zeta' | 'gaia' | 'blazar' | 'rosso' | 'blu'
 
 /** 形态 ID：迪迦三形态（复合/强力/空中）与戴拿三形态（闪亮/强壮/奇迹） */
 export type HeroFormId = 'multi' | 'power' | 'sky' | 'flash' | 'strong' | 'miracle'
@@ -145,6 +145,71 @@ const ultraBones: HeroBoneMap = {
     thumb: ['Thumb1_R', 'Thumb2_R', 'Thumb3_R'],
   },
 }
+
+const COLLECTION_HEROES = {
+  ultraman: 0xef5745,
+  triggerTruth: 0xe2bb50,
+  neos: 0x41c9ee,
+  seven21: 0xfc5942,
+  agul: 0x418dff,
+  max: 0xf45144,
+  triggerDark: 0x924ecb,
+  xenon: 0x51c7ff,
+  decker: 0x439fea,
+  deckerDynamic: 0xf7ac41,
+  zeroBeyond: 0x967bfa,
+  saga: 0x81deff,
+  dinas: 0x66baed,
+  fuma: 0x43c2ff,
+  tregear: 0x8975eb,
+  regulos: 0xf74c32,
+  jeanBot: 0xeb5b4b,
+  jeanNine: 0x65a9ff,
+  hudram: 0x72adff,
+  carmeara: 0xfcc350,
+  darrgon: 0xf34535,
+  great: 0xee5b43,
+  titan: 0xffc559,
+  diavolo: 0xff8a48,
+  tartarus: 0xf7ce5c,
+  arc: 0x61d8f7,
+  omega: 0xf84b30,
+  grigio: 0xf9a752,
+  evilTiga: 0x9574e6,
+  camearra: 0xd9ac52,
+  darramb: 0xe3563f,
+  hudra: 0x8967df,
+  evilTrigger: 0x9269db,
+  guilArc: 0xb157bd,
+}
+
+function collectionHero(id: keyof typeof COLLECTION_HEROES): HeroProfile {
+  const color = COLLECTION_HEROES[id]
+  return {
+    id,
+    modelUrl: `/models/ultraman/${id}.glb`,
+    bones: ultraBones,
+    facingYaw: 0,
+    timerMaterialNames: ['カラータイマー', 'ライフゲージ', 'パワータイマー', 'CT青', 'CT'],
+    eyeMaterialNames: ['目', '目+'],
+    timerIdleIntensity: 1.2,
+    baseDamageMul: 1,
+    baseMoveMul: 1,
+    baseEnergyGainMul: 1,
+    timerTheme: id,
+    bannerKey: 'Ultra',
+    accentColor: color,
+    beamColor: color,
+    beamSuperColor: 0xffffff,
+    discColor: color,
+    burstColor: color,
+    uiHex: '#' + color.toString(16).padStart(6, '0'),
+  }
+}
+
+const collectionProfiles = Object.fromEntries(
+  (Object.keys(COLLECTION_HEROES) as (keyof typeof COLLECTION_HEROES)[]).map(id => [id, collectionHero(id)]),
+) as Record<keyof typeof COLLECTION_HEROES, HeroProfile>
 
 export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
   tiga: {
@@ -403,6 +468,12 @@ export const HERO_PROFILES: Record<HeroId, HeroProfile> = {
     burstColor: 0x7dd3fc,
     uiHex: '#22d3ee',
   },
+  ...collectionProfiles,
 }
 
 export const HERO_IDS: HeroId[] = ['tiga', 'zero', 'dyna', 'zeta', 'gaia', 'blazar', 'rosso', 'blu']
+export const BATTLE_HERO_IDS = Object.keys(HERO_PROFILES) as HeroId[]
+
+export function heroRoleKey(id: HeroId) {
+  return id in COLLECTION_HEROES ? 'heroRoles.ultra' : `heroRoles.${id}`
+}

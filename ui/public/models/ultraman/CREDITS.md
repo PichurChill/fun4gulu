@@ -7,6 +7,10 @@
 - **经典怪兽 (`baltan.glb`, `ganq.glb`, `zetton.glb`, `gomora-mecha.glb`, `gatanothor.glb`)**：源自公开社区非商用粉丝 MMD / Sketchfab 模型转换产物（源自 `adoin/IAmUltraman` 开源仓库）。
 - **城市建筑 (`city/*.glb`, `city/Textures/colormap.png`)**：Kenney City Kit Commercial（CC0 公共领域许可，见 `city/License.txt`）。
 
+## 第三人称格斗扩展角色
+
+本批素材来自本地「奥特曼与怪兽高清大合集」。BowlRoll 的 26 套战士包与 12 套怪兽包提供了 34 名可操作角色和 15 个对手，DeviantArt 的 13 套 FBX 模型用于对手。麦克斯、赛迦各有两套独立模型。具体源文件与游戏 ID 的对应关系见 `art/ultraman/convert_collection.py`。
+
 ## 战场摄影资源
 
 战场使用 Poly Haven 的 CC0 实景全景与地表扫描素材，已转换为随游戏分发的 WebP。

@@ -416,9 +416,8 @@ export class HeroController {
             }
             const matches = (names: string[]) =>
               names.some((n) => m.name.includes(n) || mesh.name.includes(n))
-            const isTimer =
-              profile.timerMaterialNames.length > 0 && matches(profile.timerMaterialNames)
-            const isEye = profile.eyeMaterialNames.length > 0 && matches(profile.eyeMaterialNames)
+            const isTimer = profile.timerMaterialNames.includes(m.name)
+            const isEye = profile.eyeMaterialNames.includes(m.name)
 
             if (profile.formBodyMaterials && matches(profile.formBodyMaterials.silver)) {
               if (!hasOrmMaps) {

@@ -433,7 +433,7 @@ def make_metal_mat(mat_name: str, base_rgba, roughness=0.22, metallic=0.80, coat
 
 # ---------- 统一骨架与网格构建 ----------
 
-def build_armature(pmx_bones: list[dict], arm_name: str, scale: float, min_y: float, cx: float, cz: float):
+def build_armature(pmx_bones: list[dict], arm_name: str, scale: float, min_y: float, cx: float, cz: float, *, thumb_segments=3):
     by_name = {b["name"]: b for b in pmx_bones}
 
     def pick_bone(*candidates: str) -> dict:
@@ -493,11 +493,12 @@ def build_armature(pmx_bones: list[dict], arm_name: str, scale: float, min_y: fl
             ("Pinky", [(f"{jp}小指１",), (f"{jp}小指２",), (f"{jp}小指３",)], (f"{jp}小指先",)),
         ]
         for fname, seg_cands, tip_cands in finger_defs:
-            pts = [pos_of(*c) for c in seg_cands] + [pos_of(*tip_cands)]
-            for i in range(3):
+            first = 3 - thumb_segments if fname == "Thumb" else 0
+            pts = [pos_of(*c) for c in seg_cands[first:]] + [pos_of(*tip_cands)]
+            for i in range(first, 3):
                 bname = f"{fname}{i + 1}_{side}"
-                pname = f"Hand_{side}" if i == 0 else f"{fname}{i}_{side}"
-                hp, tp = pts[i], pts[i + 1]
+                pname = f"Hand_{side}" if i == first else f"{fname}{i}_{side}"
+                hp, tp = pts[i - first], pts[i - first + 1]
                 if (tp - hp).length < 1e-4:
                     tp = hp + Vector((0.02 if side == "L" else -0.02, 0.0, -0.02))
                 bone_specs.append((bname, pname, hp, tp))

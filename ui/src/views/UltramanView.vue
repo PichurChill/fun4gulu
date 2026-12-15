@@ -6,7 +6,7 @@ import { useRouter } from 'vue-router'
 import { UltramanGameEngine } from '@/games/ultraman/engine'
 import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
-import { HERO_IDS, HERO_PROFILES } from '@/games/ultraman/heroes'
+import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import type { TrackedPose } from '@/games/ultraman/poseTracker'
@@ -153,7 +153,7 @@ const hud = reactive<BattleHudState>({
   badges: [],
 })
 
-const HERO_STATS: Record<HeroId, { atk: number; spd: number; eng: number }> = {
+const HERO_STATS = {
   tiga: { atk: 84, spd: 86, eng: 88 },
   zero: { atk: 95, spd: 92, eng: 80 },
   dyna: { atk: 90, spd: 82, eng: 84 },
@@ -162,6 +162,16 @@ const HERO_STATS: Record<HeroId, { atk: number; spd: number; eng: number }> = {
   blazar: { atk: 96, spd: 94, eng: 82 },
   rosso: { atk: 92, spd: 84, eng: 86 },
   blu: { atk: 82, spd: 95, eng: 94 },
+}
+
+function heroStats(id: HeroId) {
+  if (id in HERO_STATS) return HERO_STATS[id as keyof typeof HERO_STATS]
+  const profile = HERO_PROFILES[id]
+  return {
+    atk: profile.baseDamageMul * 80,
+    spd: profile.baseMoveMul * 80,
+    eng: profile.baseEnergyGainMul * 80,
+  }
 }
 
 const practiceMoves = computed(() => {
@@ -675,6 +685,7 @@ function stepHeroSelection(slot: 1 | 2, delta: -1 | 1) {
   const next = HERO_IDS[(idx + delta + HERO_IDS.length) % HERO_IDS.length]!
   if (slot === 1) selectHero(next)
   else selectHero2(next)
+  document.querySelector(`.roster-tile.${next}`)?.scrollIntoView({ block: 'nearest' })
 }
 
 function handlePreviewForm2() {
@@ -1427,11 +1438,11 @@ onUnmounted(() => {
                 {{ t(`message.ultramanView.forms.${hud.heroForm}`) }}
               </span>
             </div>
-            <div class="plate-role">{{ t(`message.ultramanView.heroRoles.${selectedHero}`) }}</div>
+            <div class="plate-role">{{ t(`message.ultramanView.${heroRoleKey(selectedHero)}`) }}</div>
             <div class="plate-stats-row">
-              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: HERO_STATS[selectedHero].atk + '%' }" /></i></div>
-              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: HERO_STATS[selectedHero].spd + '%' }" /></i></div>
-              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: HERO_STATS[selectedHero].eng + '%' }" /></i></div>
+              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: heroStats(selectedHero).atk + '%' }" /></i></div>
+              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: heroStats(selectedHero).spd + '%' }" /></i></div>
+              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: heroStats(selectedHero).eng + '%' }" /></i></div>
             </div>
             <button
               v-if="hud.hasForms"
@@ -1465,11 +1476,11 @@ onUnmounted(() => {
               </span>
               <strong>{{ t(`message.ultramanView.heroNames.${selectedHero2}`) }}</strong>
             </div>
-            <div class="plate-role">{{ t(`message.ultramanView.heroRoles.${selectedHero2}`) }}</div>
+            <div class="plate-role">{{ t(`message.ultramanView.${heroRoleKey(selectedHero2)}`) }}</div>
             <div class="plate-stats-row">
-              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: HERO_STATS[selectedHero2].atk + '%' }" /></i></div>
-              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: HERO_STATS[selectedHero2].spd + '%' }" /></i></div>
-              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: HERO_STATS[selectedHero2].eng + '%' }" /></i></div>
+              <div class="stat-bar-mini"><span>ATK</span><i><b :style="{ width: heroStats(selectedHero2).atk + '%' }" /></i></div>
+              <div class="stat-bar-mini spd"><span>SPD</span><i><b :style="{ width: heroStats(selectedHero2).spd + '%' }" /></i></div>
+              <div class="stat-bar-mini eng"><span>ENG</span><i><b :style="{ width: heroStats(selectedHero2).eng + '%' }" /></i></div>
             </div>
             <button
               v-if="hud.previewHero2HasForms"
@@ -1524,9 +1535,9 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- 共享 4 人核心花名册 + 右侧确认主按钮（单双人统一 4 格，绝不撑破屏幕） -->
+          <!-- 单双人共享选人列表 -->
           <div class="roster-main-row">
-            <div class="roster-strip-4 shared">
+            <div class="roster-strip shared">
               <button
                 v-for="id in HERO_IDS"
                 :key="'shared-' + id"
@@ -1595,7 +1606,7 @@ onUnmounted(() => {
       <!-- ================= STEP 3：战场、怪兽与规则确认（上方 65% 全景 3D 战场预览 · 底部宽幅出击甲板） ================= -->
       <div v-else class="console-stage-screen">
         <div class="console-launch-deck">
-          <!-- 讨伐目标 5 关横向画廊（1P 讨伐 / 1P 靶场 / 2P 双人打怪兽显示；2P 对决自动隐藏） -->
+          <!-- 讨伐目标画廊（1P 讨伐 / 1P 靶场 / 2P 双人打怪兽显示；2P 对决自动隐藏） -->
           <div
             v-if="playerCount === 1 || selectedSplitMode === 'coop'"
             class="deck-section"
@@ -1603,7 +1614,7 @@ onUnmounted(() => {
             <div class="deck-section-head">
               <span>{{ t('message.ultramanView.selectStage') }}</span>
             </div>
-            <div class="kaiju-gallery-5">
+            <div class="kaiju-gallery">
               <button
                 v-for="(m, idx) in MONSTER_WAVES"
                 :key="'kg-' + m.id"
@@ -1613,7 +1624,7 @@ onUnmounted(() => {
                 @click="selectWave(idx)"
               >
                 <div class="kg-top">
-                  <span class="kaiju-idx">0{{ idx + 1 }}</span>
+                  <span class="kaiju-idx">{{ String(idx + 1).padStart(2, '0') }}</span>
                   <span v-if="hud.switchingTarget === 'monster:' + m.id" class="mini-spinner" />
                   <span v-else class="kaiju-hp">{{ m.maxHp }} HP</span>
                 </div>

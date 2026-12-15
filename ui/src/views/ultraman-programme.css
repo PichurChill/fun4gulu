@@ -170,7 +170,13 @@
 .cursor-slot-btn.p2.active, .cursor-pin.p2 { background: var(--blue); color: var(--paper); }
 .cursor-slot-btn em, .roster-key-hint { font-size: 11px; font-style: normal; }
 .roster-main-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 9px; }
-.roster-strip-4 { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+.roster-strip, .kaiju-gallery {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--ink) transparent;
+  scrollbar-width: thin;
+}
+.roster-strip { max-height: calc(clamp(64px, 10.6vh, 102px) * 2 + 6px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
 .roster-tile {
   position: relative;
   isolation: isolate;
@@ -211,7 +217,7 @@
 .console-stage-screen { justify-content: flex-end; }
 .console-launch-deck { overflow: auto; max-height: 100%; padding: clamp(9px, 1.5vw, 20px); }
 .deck-section-head { padding-bottom: 5px; border-bottom: 3px double; margin-bottom: 6px; font: 900 20px var(--display); }
-.kaiju-gallery-5 { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
+.kaiju-gallery { max-height: clamp(64px, 16vh, 132px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
 .kaiju-gallery-card, .opt-pill { background: transparent; border: 1px solid #706249; color: var(--ink); }
 .kaiju-gallery-card { text-align: left; padding: 6px; }
 .kg-top { justify-content: space-between; }
@@ -239,8 +245,8 @@
 }
 @media (max-width: 850px) {
   .console-steps-bar, .roster-key-hint, .tile-code { display: none; }
-  .roster-main-row { grid-template-columns: 1fr; }
-  .kaiju-gallery-5 { grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); }
+  .roster-main-row { grid-template-columns: minmax(0, 1fr); }
+  .kaiju-gallery { grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); }
 }
 @media (max-width: 600px), (max-height: 520px) {
   .console-topbar { padding: 1px 4px; }
@@ -249,6 +255,6 @@
   .showcase-plate { padding: 5px; }
   .hero-versus-crest, .cursor-slot-btn em { display: none; }
   .console-roster-dock { padding: 5px; }
-  .roster-strip-4 { gap: 3px; }
+  .roster-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
   .console-main-screen { align-items: safe flex-end; }
 }
