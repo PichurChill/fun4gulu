@@ -216,6 +216,14 @@ tracker.onPoses = (poses, now, width, height) => {
 
   const canvas = radarCanvasRef.value
   if (canvas) {
+    if (width > 0 && height > 0) {
+      const targetW = width >= height ? 320 : 240
+      const targetH = Math.max(120, Math.round((targetW * height) / width))
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
+    }
     if (!radarCtx) radarCtx = canvas.getContext('2d')
     if (radarCtx) {
       drawTacticalSkeleton(

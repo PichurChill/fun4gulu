@@ -238,9 +238,11 @@
 }
 
 .cam-video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
   transform: scaleX(-1);
   background: #1d1812;
 }
@@ -248,8 +250,11 @@
 .cam-canvas {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
+  object-position: center;
   pointer-events: none;
 }
 
@@ -819,24 +824,25 @@
   to { opacity: 0.45; }
 }
 
-/* 横跨双屏顶部：昭和黑墨白字特摄播报 & 红青拔河对波仪 */
+/* 贴顶边缘轻量特摄播报 & 拔河对波仪（避开画面中央战斗区） */
 .global-cutin {
   position: absolute;
-  top: 62px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 28;
-  padding: 5px 22px;
-  background: var(--ink);
-  border-block: 3px double var(--paper);
-  border-inline: 1.5px solid var(--paper);
-  box-shadow: var(--shadow-md);
+  padding: 3px 14px;
+  background: rgba(24, 21, 17, 0.82);
+  border-block: 2px double var(--paper);
+  border-inline: 1px solid var(--paper);
+  box-shadow: var(--shadow-sm);
   font-family: var(--display);
-  font-size: clamp(15px, 1.8vw, 20px);
+  font-size: clamp(12px, 1.35vw, 15px);
   font-weight: 900;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--paper-bright);
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .pvp-clash-meter {
@@ -975,12 +981,36 @@
 }
 
 .pvp-battle-hud.coop-single-screen .global-cutin {
-  top: 84px;
+  top: 8px;
+}
+
+.pvp-split-cockpit.portrait .pvp-battle-hud.coop-single-screen .global-cutin {
+  top: 58px;
+  left: max(14px, env(safe-area-inset-left));
+  transform: none;
+  font-size: 11px;
+  padding: 2px 8px;
 }
 
 .pvp-battle-hud.coop-single-screen .incoming-ray-alert,
 .pvp-battle-hud.coop-single-screen .vp-skill-banner {
-  top: 80px;
+  top: auto;
+  bottom: 72px;
+  transform: none;
+  font-size: 11px;
+  padding: 2px 10px;
+}
+
+.pvp-battle-hud.coop-single-screen .vp-p1 .incoming-ray-alert,
+.pvp-battle-hud.coop-single-screen .vp-p1 .vp-skill-banner {
+  left: 14px;
+  right: auto;
+}
+
+.pvp-battle-hud.coop-single-screen .vp-p2 .incoming-ray-alert,
+.pvp-battle-hud.coop-single-screen .vp-p2 .vp-skill-banner {
+  left: auto;
+  right: 14px;
 }
 
 .vp-floating-layer.coop-shared {
@@ -1130,20 +1160,21 @@
 
 .vp-skill-banner {
   position: absolute;
-  top: 60px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 21;
-  padding: 3px 14px;
-  background: var(--ink);
+  padding: 2px 10px;
+  background: rgba(24, 21, 17, 0.8);
   border-block: 2px double var(--paper);
   border-inline: 1px solid var(--paper);
   box-shadow: var(--shadow-sm);
   font-family: var(--display);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 900;
   color: var(--paper-bright);
   white-space: nowrap;
+  pointer-events: none;
 }
 
 /* 分屏镜头从右肩取景，近景战士在左侧。合作模式的两块仪表分列两端。 */
@@ -1556,14 +1587,27 @@
   }
 }
 
+@media (max-width: 760px) {
+  .pvp-battle-hud.coop-single-screen .global-cutin {
+    top: 58px;
+    left: max(14px, env(safe-area-inset-left));
+    transform: none;
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+}
+
 @media (max-width: 600px) {
   .pvp-topbar { padding: 0 6px; }
   .bar-right { gap: 4px; }
   .pvp-topbar .tac-btn { padding: 6px; font-size: 11px; }
   .vp-cell { padding-inline: 7px; }
-  .pvp-battle-hud.coop-single-screen .global-cutin {
-    top: 56px;
-    font-size: 13px;
-    padding: 4px 10px;
+  .pvp-battle-hud.coop-single-screen .vp-p1 .incoming-ray-alert,
+  .pvp-battle-hud.coop-single-screen .vp-p1 .vp-skill-banner {
+    left: 7px;
+  }
+  .pvp-battle-hud.coop-single-screen .vp-p2 .incoming-ray-alert,
+  .pvp-battle-hud.coop-single-screen .vp-p2 .vp-skill-banner {
+    right: 7px;
   }
 }
