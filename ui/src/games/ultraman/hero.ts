@@ -38,6 +38,14 @@ const tmpQ3 = new THREE.Quaternion()
 const tmpQ4 = new THREE.Quaternion()
 const tmpQ5 = new THREE.Quaternion()
 const tmpQ6 = new THREE.Quaternion()
+const jointPosition = new THREE.Vector3()
+const jointScale = new THREE.Vector3()
+
+// 子骨已刷新整条父链，直接读取同一次求解中的世界旋转。
+function readWorldRotation(node: THREE.Object3D, out: THREE.Quaternion) {
+  node.matrixWorld.decompose(jointPosition, out, jointScale)
+  return out
+}
 
 function setVec3FromTuple(out: THREE.Vector3, t: Vec3Tuple): THREE.Vector3 {
   return out.set(t[0], t[1], t[2])
@@ -1121,7 +1129,7 @@ export class HeroController {
     if (desiredDir.lengthSq() < 1e-6) return
     desiredDir.normalize()
 
-    const worldQuat = bone.getWorldQuaternion(tmpQ1)
+    const worldQuat = readWorldRotation(bone, tmpQ1)
     const delta = tmpQ2.setFromUnitVectors(currentDir, desiredDir)
     const targetWorldQuat = delta.multiply(worldQuat)
 
@@ -1144,7 +1152,7 @@ export class HeroController {
     }
 
     const parentWorldQuat = bone.parent
-      ? bone.parent.getWorldQuaternion(tmpQ3)
+      ? readWorldRotation(bone.parent, tmpQ3)
       : tmpQ3.identity()
     const targetLocalQuat = parentWorldQuat.invert().multiply(targetWorldQuat)
 
@@ -1316,7 +1324,7 @@ export class HeroController {
 
     const curWorldQ = bone.getWorldQuaternion(tmpQ1)
     const targetWorldQ = tmpQ4.multiply(curWorldQ)
-    const parentInv = bone.parent.getWorldQuaternion(tmpQ2).invert()
+    const parentInv = readWorldRotation(bone.parent, tmpQ2).invert()
     bone.quaternion.copy(parentInv.multiply(targetWorldQ))
   }
 
@@ -1347,7 +1355,6 @@ export class HeroController {
     let targetYaw = 0
     let targetPitch = 0
     if (this.lookTargetWorld && headBone) {
-      headBone.updateWorldMatrix(true, false)
       const headPos = headBone.getWorldPosition(tmpV1)
       const dx = (this.lookTargetWorld.x - headPos.x) * this.sideSign
       const dy = this.lookTargetWorld.y - headPos.y
@@ -1386,7 +1393,7 @@ export class HeroController {
 
   private alignStandingFeetAndGround(extraJumpY = 0, orientFeet = true) {
     if (!this.profile || !this.model) return
-    const rootWorldQ = this.root.getWorldQuaternion(tmpQ4)
+    if (orientFeet) this.root.getWorldQuaternion(tmpQ4)
 
     for (const [side, footName] of [
       ['L', this.profile.bones.footL],
@@ -1395,11 +1402,9 @@ export class HeroController {
       const footBone = this.bones.get(footName)
       const relQ = this.footRestRelQuats.get(side)
       if (!orientFeet || !footBone || !relQ || !footBone.parent) continue
-      footBone.parent.updateWorldMatrix(true, false)
-      tmpQ5.copy(rootWorldQ).multiply(relQ)
+      tmpQ5.copy(tmpQ4).multiply(relQ)
       const parentInv = footBone.parent.getWorldQuaternion(tmpQ1).invert()
       footBone.quaternion.copy(parentInv.multiply(tmpQ5))
-      footBone.updateWorldMatrix(false, true)
     }
 
     if (extraJumpY > 0.05) {
@@ -1407,8 +1412,7 @@ export class HeroController {
       return
     }
 
-    // The pose solver has already updated the final bone matrices. Correct the visible
-    // skin, once, from its current transform (not from the bind-pose ankle height).
+    // 只刷新参与鞋底蒙皮的骨链，校正高度后再同步完整模型。
     if (this.bootContact) this.model.position.y += this.root.position.y - this.bootContact.bottomY()
   }
 
@@ -1482,7 +1486,6 @@ export class HeroController {
   ): THREE.Vector3 {
     const bone = this.logical.get(logicalName)
     if (bone) {
-      bone.updateWorldMatrix(true, false)
       return bone.getWorldPosition(new THREE.Vector3())
     }
     return this.root.position
@@ -1557,7 +1560,6 @@ export class HeroController {
       prevQ.slerp(bone.quaternion, alpha)
       bone.quaternion.copy(prevQ)
     }
-    this.root.updateMatrixWorld(true)
   }
 
   public update(
@@ -1737,8 +1739,8 @@ export class HeroController {
     const preserveAirborneLegs = finalPose.legMode === 'custom' && this.combatVaultY > 0.05
     if (!rotatingAroundWaist && !preserveAirborneLegs) {
       this.alignStandingFeetAndGround(this.combatVaultY, motionWeight === 0)
-      this.root.updateMatrixWorld(true)
     }
+    this.root.updateMatrixWorld(true)
   }
 
   private applyEndingMotion(action: 'victory' | 'defeat', time: number) {
@@ -1747,7 +1749,6 @@ export class HeroController {
     const timeToSettle = action === 'defeat' ? 0.55 : 0.85
     const progress = THREE.MathUtils.clamp(time / timeToSettle, 0, 1)
     this.motionBinding.apply(motion, progress, false, 0.6 * Math.sqrt(progress), false)
-    this.root.updateMatrixWorld(true)
   }
 
   private updateVictoryAscent(dt: number) {
@@ -1764,7 +1765,6 @@ export class HeroController {
       this.sideSign * THREE.MathUtils.lerp(this.baseZ, 12.2, ease),
     )
     this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw + extraYaw, 0)
-    this.root.updateMatrixWorld(true)
 
     this.arenaYawOffset = extraYaw
     this.applyAthleticStanceLegs(0.06, 0, 0)
@@ -1785,7 +1785,6 @@ export class HeroController {
       0.9,
     )
     this.arenaYawOffset = 0
-    this.root.updateMatrixWorld(true)
   }
 
   private updateDefeatKneel() {
@@ -1796,7 +1795,6 @@ export class HeroController {
     this.model.position.y = this.modelBaseY
     this.root.position.set(this.currentX, this.motionBinding ? 0 : -2.5 * ease, this.sideSign * (this.baseZ + 1.4 * ease))
     this.root.rotation.set(0, this.baseYaw + this.profile.facingYaw, 0)
-    this.root.updateMatrixWorld(true)
 
     this.driveSpineChain(0, 0.48 * ease, 0)
     this.aimBoneArena(
@@ -1837,7 +1835,6 @@ export class HeroController {
       new THREE.Vector3(-0.85, 0, 0.5),
       0.45,
     )
-    this.root.updateMatrixWorld(true)
   }
 
   /** 自然垂手站姿双腿（挺拔舒展，左右跟位移动时平滑跨步不滑冰） */

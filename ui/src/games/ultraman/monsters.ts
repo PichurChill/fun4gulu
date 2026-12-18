@@ -690,7 +690,6 @@ export class KaijuController {
   public getAttackEmitOrigin(): THREE.Vector3 {
     const frontSurface = this.getFrontSurfaceZ()
     if (this.rig?.head) {
-      this.rig.head.updateWorldMatrix(true, false)
       const p = this.rig.head.getWorldPosition(new THREE.Vector3())
       p.z = Math.max(p.z + 2.0, frontSurface + 0.4)
       return p
@@ -1007,7 +1006,8 @@ export class KaijuController {
       }
     }
 
-    this.root.updateMatrixWorld(true)
+    // 碰撞仅用根变换，发射点按需读取骨链，整棵骨架由渲染器统一刷新。
+    this.root.updateWorldMatrix(true, false)
   }
 
   private turn(bone: THREE.Bone | null, x: number, y = 0, z = 0) {
@@ -1082,8 +1082,9 @@ export class KaijuController {
   private aimSegment(bone: THREE.Bone, tip: THREE.Bone, direction: THREE.Vector3) {
     const parent = bone.parent
     if (!parent) return
-    bone.getWorldPosition(this.shoulderPoint)
-    tip.getWorldPosition(this.restDirection).sub(this.shoulderPoint)
+    tip.getWorldPosition(this.restDirection)
+    if (tip.parent !== bone) bone.updateWorldMatrix(true, false)
+    this.restDirection.sub(this.shoulderPoint.setFromMatrixPosition(bone.matrixWorld))
     if (this.restDirection.lengthSq() < 1e-8) return
     this.parentInverse.copy(parent.matrixWorld).invert()
     this.restDirection.transformDirection(this.parentInverse)

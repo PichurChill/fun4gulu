@@ -462,6 +462,13 @@ export class ArenaManager {
     this.coolRim.color.setHex(config.coolRim)
     this.coolRim.intensity = config.coolRimPower
 
+    // 非城市场景没有火源，避免在每个着色片元上计算两盏零强度点光。
+    this.fireLightL.visible = this.fireLightR.visible = theme === 'city'
+    for (const prop of this.fixtures.children) {
+      if (this.billboardFXMeshes.includes(prop as THREE.Mesh)) continue
+      prop.updateMatrix()
+      prop.matrixAutoUpdate = false
+    }
     this.contact.visible = theme === 'mountain'
     this.embers.visible = !this.cosmicActive && theme === 'volcano'
     if (this.cosmicActive) {
@@ -472,18 +479,59 @@ export class ArenaManager {
   private prepTemplate(
     assets: Partial<Record<ArenaAssetKey, THREE.Object3D>>,
     key: ArenaAssetKey,
-    castShadow: boolean,
   ): THREE.Object3D | null {
     const tpl = assets[key]
     if (!tpl) return null
-    tpl.traverse((node) => {
-      if ((node as THREE.Mesh).isMesh) {
-        const m = node as THREE.Mesh
-        m.castShadow = castShadow
-        m.receiveShadow = true
-      }
-    })
+    if (this.mobile) return this.mobileScenery(tpl)
     return tpl
+  }
+
+  /** 同一摆件的纯色部件烘入顶点色，保留贴图立面、发光标识和原有轮廓。 */
+  private mobileScenery(template: THREE.Object3D) {
+    const group = new THREE.Group()
+    const solid: THREE.BufferGeometry[] = []
+    const luminous: THREE.BufferGeometry[] = []
+    template.updateMatrixWorld(true)
+    const inverse = template.matrixWorld.clone().invert()
+    template.traverse(node => {
+      if (!(node instanceof THREE.Mesh)) return
+      const source = node.material as THREE.MeshStandardMaterial
+      const local = new THREE.Matrix4().multiplyMatrices(inverse, node.matrixWorld)
+      if (source.map) {
+        const material = new THREE.MeshLambertMaterial({
+          color: source.color, map: source.map, side: source.side,
+          emissive: source.emissive, emissiveMap: source.emissiveMap,
+          emissiveIntensity: source.emissiveIntensity,
+        })
+        this.stageDisposableMats.push(material)
+        const mesh = new THREE.Mesh(node.geometry, material)
+        mesh.applyMatrix4(local)
+        group.add(mesh)
+        return
+      }
+      const geometry = node.geometry.clone().applyMatrix4(local)
+      geometry.deleteAttribute('uv')
+      const lit = source.emissive.getHex() !== 0
+      const color = source.emissive.clone().multiplyScalar(source.emissiveIntensity).add(source.color)
+      const count = geometry.getAttribute('position').count
+      const colors = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) color.toArray(colors, i * 3)
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      if (lit) luminous.push(geometry)
+      else solid.push(geometry)
+    })
+    for (const parts of [solid, luminous]) {
+      if (!parts.length) continue
+      const geometry = mergeGeometries(parts)
+      const options = { vertexColors: true, side: THREE.DoubleSide }
+      const material = parts === solid
+        ? new THREE.MeshLambertMaterial(options)
+        : new THREE.MeshBasicMaterial(options)
+      this.stageDisposableGeos.push(geometry)
+      this.stageDisposableMats.push(material)
+      group.add(new THREE.Mesh(geometry, material))
+    }
+    return group
   }
 
   /**
@@ -729,16 +777,16 @@ export class ArenaManager {
     // 保持原模型包围盒和摆放位置，横移、绕拍时仍有建筑视差。
     const tplGlass = this.mobile
       ? this.facadeTower(skylineTex, 15.4, 53.73, 17.1, 0xacc7dc)
-      : this.prepTemplate(cityAssets, 'towerGlass', false)
+      : this.prepTemplate(cityAssets, 'towerGlass')
     const tplNeon = this.mobile
       ? this.facadeTower(skylineTex, 14.4, 46.44, 15.3, 0xffc39a)
-      : this.prepTemplate(cityAssets, 'towerNeon', false)
-    const tplRuined = this.prepTemplate(cityAssets, 'buildingRuined', false)
-    const tplOverpass = this.prepTemplate(cityAssets, 'overpassBroken', false)
-    const tplRubble = this.mobile ? this.concreteDebris() : this.prepTemplate(cityAssets, 'rubbleCluster', false)
-    const tplProps = this.prepTemplate(cityAssets, 'streetProps', false)
-    const tplVehicle = this.prepTemplate(cityAssets, 'gutsVehicle', false)
-    const tplPylon = this.prepTemplate(cityAssets, 'tokyoPylon', false)
+      : this.prepTemplate(cityAssets, 'towerNeon')
+    const tplRuined = this.prepTemplate(cityAssets, 'buildingRuined')
+    const tplOverpass = this.prepTemplate(cityAssets, 'overpassBroken')
+    const tplRubble = this.mobile ? this.concreteDebris() : this.prepTemplate(cityAssets, 'rubbleCluster')
+    const tplProps = this.prepTemplate(cityAssets, 'streetProps')
+    const tplVehicle = this.prepTemplate(cityAssets, 'gutsVehicle')
+    const tplPylon = this.prepTemplate(cityAssets, 'tokyoPylon')
 
     // 昭和商业杂居大楼（暖砖瓷砖 + 复古看板）
     this.placeAssetBatch(tplNeon, [
@@ -973,9 +1021,9 @@ export class ArenaManager {
     this.stageDisposableGeos.push(post)
     this.stageDisposableMats.push(metal)
 
-    const tplCrane = this.prepTemplate(assets, 'portCrane', false)
-    const tplContainers = this.prepTemplate(assets, 'portContainers', false)
-    const tplVehicle = this.prepTemplate(assets, 'gutsVehicle', false)
+    const tplCrane = this.prepTemplate(assets, 'portCrane')
+    const tplContainers = this.prepTemplate(assets, 'portContainers')
+    const tplVehicle = this.prepTemplate(assets, 'gutsVehicle')
 
     this.placeAssetBatch(tplCrane, [
       { x: -32, y: 0, z: -28, rotY: 0.18, sx: 1.15 },
@@ -996,9 +1044,9 @@ export class ArenaManager {
 
   /** 日本雾峰山谷（接入 TPC 防卫队混凝土雷达掩体 + 山坡红白高压输电铁塔 + 夏洛克巡逻车） */
   private buildMountainStage(assets: Partial<Record<ArenaAssetKey, THREE.Object3D>>) {
-    const tplRadar = this.prepTemplate(assets, 'mountainRadar', false)
-    const tplPylon = this.prepTemplate(assets, 'tokyoPylon', false)
-    const tplVehicle = this.prepTemplate(assets, 'gutsVehicle', false)
+    const tplRadar = this.prepTemplate(assets, 'mountainRadar')
+    const tplPylon = this.prepTemplate(assets, 'tokyoPylon')
+    const tplVehicle = this.prepTemplate(assets, 'gutsVehicle')
 
     this.placeAssetBatch(tplRadar, [
       { x: -30, y: 0, z: -24, rotY: 0.42, sx: 1.25 },
@@ -1079,7 +1127,7 @@ export class ArenaManager {
     this.ground.receiveShadow = true
     this.root.add(this.ground)
 
-    const tplBasalt = this.prepTemplate(assets, 'volcanoBasalt', false)
+    const tplBasalt = this.prepTemplate(assets, 'volcanoBasalt')
     this.placeAssetBatch(tplBasalt, [
       { x: -28, y: 0, z: -22, rotY: 0.35, sx: 1.4, sy: 1.61, sz: 1.4 },
       { x: 30, y: 0, z: -26, rotY: -0.65, sx: 1.5, sy: 1.725, sz: 1.5 },

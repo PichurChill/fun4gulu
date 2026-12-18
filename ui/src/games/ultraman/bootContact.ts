@@ -17,6 +17,8 @@ const directions = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [
 export class BootContact {
   private readonly point = new Vector3()
   private readonly contacts: Contact[]
+  private readonly chain = new Set<Object3D>()
+  private readonly soles = new Set<SkinnedMesh>()
 
   constructor(model: Object3D, leftFoot: Object3D, rightFoot: Object3D) {
     const best = [directions.map(() => Infinity), directions.map(() => Infinity)]
@@ -53,10 +55,26 @@ export class BootContact {
     for (const options of candidates) for (const c of options) {
       if (c && !this.contacts.some(v => v.mesh === c.mesh && v.vertex === c.vertex)) this.contacts.push(c)
     }
+    // 按父到子记录鞋底采样点的真实影响骨，包括跨踝混合权重。
+    const include = (node: Object3D) => {
+      if (this.chain.has(node)) return
+      if (node.parent) include(node.parent)
+      this.chain.add(node)
+    }
+    for (const { mesh, vertex } of this.contacts) {
+      this.soles.add(mesh)
+      if (mesh.parent) include(mesh.parent)
+      const { skinWeight, skinIndex } = mesh.geometry.attributes
+      for (let i = 0; i < 4; i++) {
+        if (skinWeight!.getComponent(vertex, i) > 0) include(mesh.skeleton.bones[skinIndex!.getComponent(vertex, i)]!)
+      }
+    }
   }
 
   /** Final posed geometry, not a bind-pose box; at most 18 vertices, no frame allocations. */
   bottomY() {
+    for (const node of this.chain) node.updateWorldMatrix(false, false)
+    for (const mesh of this.soles) mesh.updateMatrixWorld(true)
     let y = Infinity
     for (const { mesh, vertex } of this.contacts) {
       y = Math.min(y, mesh.getVertexPosition(vertex, this.point).applyMatrix4(mesh.matrixWorld).y)

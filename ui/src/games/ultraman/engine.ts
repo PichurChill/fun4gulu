@@ -15,6 +15,7 @@ import { frameHeroBeam } from './beamCamera'
 import { fitFightSilhouettes, frameGroundFight } from './fightCamera'
 import { BattleEffects, type Projectile } from './effects'
 import { heroFireballContact, shotContact } from './projectileContact'
+import { MobileBloomOutput } from './mobileBloom'
 import { ImpactClock } from './impactClock'
 import type { EncounterEvent, Impact } from './encounter'
 import { ArenaManager } from './environment'
@@ -110,8 +111,8 @@ export class UltramanGameEngine {
   private readonly callbacks: EngineCallbacks
   private readonly renderer: THREE.WebGLRenderer
   private readonly composer: EffectComposer
-  private readonly bloomPass: UnrealBloomPass
-  private readonly outputPass: OutputPass
+  private readonly bloomPass: UnrealBloomPass | MobileBloomOutput
+  private readonly outputPass?: OutputPass
   private readonly renderBudget: BattleRenderBudget
   private viewportSettings = { dpr: 1, bloom: 0.5, shadowMs: 0 }
   private lastShadowRender = -Infinity
@@ -327,23 +328,20 @@ export class UltramanGameEngine {
     // 半分辨率选择性 Bloom 后处理管线（阈值 1.04 保障黄昏混凝土与海港明昼底图零泛雾，仅高能光线与计时器辉光）
     this.composer = new EffectComposer(this.renderer)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
-      0.19,
-      0.22,
-      1.04,
-    )
+    this.bloomPass = mobileRendering
+      ? new MobileBloomOutput()
+      : new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), 0.19, 0.22, 1.04)
     this.composer.addPass(this.bloomPass)
-    this.outputPass = new OutputPass()
-    // OutputPass presents straight to the canvas. Keep a single multisampled
-    // scene buffer instead of alternating two HDR MSAA buffers each frame.
-    this.outputPass.needsSwap = false
+    if (!mobileRendering) {
+      this.outputPass = new OutputPass()
+      this.outputPass.needsSwap = false
+      this.composer.addPass(this.outputPass)
+    }
     // Three's WebGLRenderer requires WebGL 2; its declaration also lists the old context type.
     const gl = this.renderer.getContext() as WebGL2RenderingContext
     const hdrMsaaSamples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)
     this.composer.readBuffer.samples = mobileRendering && hdrMsaaSamples.some(samples => samples >= 2) ? 2 : 0
     this.composer.readBuffer.resolveDepthBuffer = false
-    this.composer.addPass(this.outputPass)
     this.applyRenderSettings(w, h)
 
     this.arena = new ArenaManager(this.scene, this.renderer, mobileRendering)
@@ -3704,7 +3702,7 @@ export class UltramanGameEngine {
     this.hero.dispose()
     this.previewHero2.dispose()
     this.bloomPass.dispose()
-    this.outputPass.dispose()
+    this.outputPass?.dispose()
     this.composer.dispose()
     this.renderer.dispose()
     if (this.renderer.domElement.parentElement === this.container) {
