@@ -258,3 +258,50 @@
   .roster-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
   .console-main-screen { align-items: safe flex-end; }
 }
+
+/* 手机横屏：让名单和操作区并排，纵向滑动留给列表。 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .console-hero-screen, .console-stage-screen { padding: 6px 8px; gap: 6px; }
+  .hero-showcase-plates { flex-shrink: 0; }
+  .console-roster-dock { display: flex; flex-direction: column; min-height: 0; }
+  .roster-main-row { grid-template-columns: minmax(0, 1fr) auto; min-height: 0; gap: 6px; }
+  .roster-strip { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); max-height: 40dvh; }
+  .tile-code, .roster-key-hint { display: none; }
+  .console-next-cta { max-width: 22vw; padding: 6px 10px; }
+  .plate-head-row { display: none; }
+  .plate-stats-row { margin: 2px 0; }
+  .plate-name-line { margin: 0; }
+  .showcase-plate { width: fit-content; max-width: 46%; }
+
+  .console-loading-toast { right: auto; align-self: center; top: 40px; }
+  .console-stage-screen:has(.deck-section) { padding-top: 34px; }
+  .console-launch-deck:has(.deck-section) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 42%;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    column-gap: 10px;
+    height: 100%;
+    padding: 7px;
+  }
+  .deck-section { grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; }
+  .deck-section-head { font-size: 16px; padding-bottom: 3px; }
+  .kaiju-gallery {
+    max-height: none;
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+    align-content: start;
+  }
+  .kaiju-gallery-card { padding: 5px; }
+  .kaiju-hp { font-size: 11px; white-space: nowrap; }
+  .kg-name { font-size: 13px; }
+  .deck-section + .launch-options-bar {
+    margin: 0 0 5px;
+    overflow-y: auto;
+    align-content: start;
+    overscroll-behavior: contain;
+  }
+  .deck-section + .launch-options-bar .opt-cluster { gap: 3px; }
+  .deck-section + .launch-options-bar .opt-lbl { width: 100%; }
+  .deck-section + .launch-options-bar .opt-pill { min-height: 32px; padding: 3px 6px; }
+  .launch-footer-row { padding-top: 5px; }
+  .console-shell .console-launch-cta { padding: 8px; }
+}
