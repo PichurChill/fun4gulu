@@ -1,3 +1,27 @@
+<script lang="ts">
+/** 战斗曲曲目键序列（出击原创曲 + 初代→盖亚主题），供选单渲染与随机默认曲目 */
+export const ULTRA_TRACK_KEYS = [
+  'sortie',
+  'ultraman',
+  'ultraseven',
+  'jack',
+  'ace',
+  'taro',
+  'leo',
+  'eighty',
+  'tiga',
+  'tigaInstrumental',
+  'dyna',
+  'dynaInstrumental',
+  'gaia',
+] as const
+
+/** 随机取一首作为默认战斗曲，选单内仍可手动切换 */
+export function randomUltraTrack(): string {
+  return ULTRA_TRACK_KEYS[Math.floor(Math.random() * ULTRA_TRACK_KEYS.length)]!
+}
+</script>
+
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -12,7 +36,7 @@ const props = withDefaults(
 )
 
 const { t } = useI18n()
-const track = defineModel<string>('track', { default: 'sortie' })
+const track = defineModel<string>('track', { default: randomUltraTrack() })
 const panel = ref(false)
 const player = ref<HTMLAudioElement>()
 const blocked = ref(false)
@@ -22,16 +46,34 @@ let playPromise: Promise<void> | null = null
 const BASE_VOLUME = 0.26
 let duckRestoreTimer: number | null = null
 
-const albums: Record<string, string> = {
-  tiga: 'https://embed.music.apple.com/jp/album/1593599180?i=1593599187',
-  dyna: 'https://embed.music.apple.com/jp/album/534110680?i=534110805',
-  zeta: 'https://embed.music.apple.com/jp/album/1857554631?i=1857554637',
+/** 初代→盖亚主题曲本地曲库（Apple 预览音轨，按奥特曼系列排序） */
+const TRACK_SRCS: Record<string, string> = {
+  sortie: '/audio/ultraman/sortie.m4a',
+  ultraman: '/audio/ultraman/tracks/ultraman.m4a',
+  ultraseven: '/audio/ultraman/tracks/ultraseven.m4a',
+  jack: '/audio/ultraman/tracks/ultraman-jack.m4a',
+  ace: '/audio/ultraman/tracks/ultraman-ace.m4a',
+  taro: '/audio/ultraman/tracks/ultraman-taro.m4a',
+  leo: '/audio/ultraman/tracks/ultraman-leo.m4a',
+  eighty: '/audio/ultraman/tracks/ultraman-80.m4a',
+  tiga: '/audio/ultraman/tracks/take-me-higher.m4a',
+  tigaInstrumental: '/audio/ultraman/tracks/take-me-higher-instrumental.m4a',
+  dyna: '/audio/ultraman/tracks/ultraman-dyna.m4a',
+  dynaInstrumental: '/audio/ultraman/tracks/ultraman-dyna-instrumental.m4a',
+  gaia: '/audio/ultraman/tracks/ultraman-gaia.m4a',
+}
+
+function trackLabel(key: string): string {
+  return key === 'sortie'
+    ? t('message.ultramanView.sortie')
+    : t(`message.ultramanView.battleTracks.${key}`)
 }
 
 async function syncAudioPlayback() {
   const audio = player.value
   if (!audio) return
-  const shouldPlay = props.playing && !props.muted && track.value === 'sortie'
+  const src = TRACK_SRCS[track.value]
+  const shouldPlay = Boolean(props.playing && !props.muted && src)
   if (shouldPlay) {
     audio.volume = BASE_VOLUME
     try {
@@ -89,6 +131,16 @@ watch(
   },
 )
 
+// 切歌后重置播放位置再按当前状态恢复播放（flush: post 保证 src 已写入 DOM）
+watch(
+  () => track.value,
+  () => {
+    player.value?.load()
+    void syncAudioPlayback()
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
   void syncAudioPlayback()
   document.addEventListener('pointerdown', handleOutsideClick)
@@ -127,22 +179,9 @@ onBeforeUnmount(() => {
       @click.stop
     >
       <select v-show="panel" v-model="track" :aria-label="t('message.ultramanView.music')">
-        <option value="sortie">{{ t('message.ultramanView.sortie') }}</option>
-        <option value="tiga">TV · {{ t('message.ultramanView.heroNames.tiga') }} · 光を継ぐもの</option>
-        <option value="dyna">TV · {{ t('message.ultramanView.heroNames.dyna') }}</option>
-        <option value="zeta">TV · {{ t('message.ultramanView.heroNames.zeta') }}</option>
+        <option v-for="key in ULTRA_TRACK_KEYS" :key="key" :value="key">{{ trackLabel(key) }}</option>
         <option value="off">{{ t('message.ultramanView.mute') }}</option>
       </select>
-      <iframe
-        v-if="playing && !muted && albums[track]"
-        :key="track"
-        :src="albums[track]"
-        :title="t('message.ultramanView.music')"
-        allow="autoplay; encrypted-media"
-      />
-      <span v-if="playing && !muted && albums[track]" class="music-hint">
-        {{ t('message.ultramanView.musicExternalHint') }}
-      </span>
       <button v-if="blocked" type="button" class="unlock-btn" @click="syncAudioPlayback">
         <svg class="play-svg" viewBox="0 0 16 16" fill="currentColor">
           <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
@@ -150,7 +189,12 @@ onBeforeUnmount(() => {
         <span>{{ t('message.ultramanView.music') }}</span>
       </button>
     </div>
-    <audio ref="player" src="/audio/ultraman/sortie.m4a" preload="none" loop />
+    <audio
+      ref="player"
+      :src="TRACK_SRCS[track]"
+      preload="none"
+      loop
+    />
   </div>
 </template>
 
@@ -247,16 +291,5 @@ onBeforeUnmount(() => {
 
 .unlock-btn:hover {
   background: #772014;
-}
-
-iframe {
-  border: 0;
-  width: min(290px, 78vw);
-  height: 150px;
-}
-
-.music-hint {
-  font-size: 11px;
-  line-height: 1.4;
 }
 </style>

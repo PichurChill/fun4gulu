@@ -4,7 +4,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { UltramanGameEngine } from '@/games/ultraman/engine'
-import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
+import UltraSoundtrack, { randomUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
@@ -62,7 +62,7 @@ const pendingGameMode = ref<GameMode>('story')
 const SCENE_THEMES: SceneTheme[] = ['auto', 'city', 'seaside', 'mountain', 'volcano']
 const CONCRETE_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volcano']
 const muted = ref(false)
-const soundtrack = ref('sortie')
+const soundtrack = ref(randomUltraTrack())
 const showSkeleton = ref(true)
 const radarExpanded = ref(false)
 const radarMinimized = ref(false)
