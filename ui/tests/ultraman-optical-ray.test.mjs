@@ -157,3 +157,55 @@ test('observed Zeperion/Solgent colors override energy tiers without recoloring 
   assert.equal(tint(),0xdce7f2)
   fx.dispose()
 })
+
+test('projectile trails sample the same path during slow frames, high refresh and hit stops', () => {
+  const start = v(0, 8, -15), target = v(0, 8, 9), eye = v(4, 10, 18)
+  for (const hz of [20, 30, 60, 120]) {
+    const fx = makeEffects()
+    fx.spawnKaijuFireball(start, target, 0xffaa33, 10, 24)
+    const tick = dt => fx.update(dt, 0, [start, start], target, start, target, undefined, eye)
+    for (let frame = 0; frame < hz * 0.2; frame++) {
+      tick(1 / hz)
+      tick(0)
+    }
+    assert.equal(fx.sparkCursor, 16)
+    for (let i = 0; i < 16; i++) {
+      const p = fx.sparkPool[i], birth = (Math.floor(i / 2) + 1) / 42
+      assert.ok(Math.abs(p.z - (start.z + 24 * birth)) < 1e-6)
+      assert.ok(Math.abs(p.life - (0.2 - birth)) < 1e-6)
+    }
+    const p = fx.sparkPool[0], matrix = new Matrix4()
+    fx.sparkInstMesh.getMatrixAt(0, matrix)
+    assert.ok(Math.abs(matrix.elements[13] - (p.y + p.vy * p.life - 0.5 * p.gravity * p.life ** 2)) < 1e-5)
+    assert.equal(fx.sparkInstMesh.material.forceSinglePass, true)
+    fx.dispose()
+  }
+})
+
+test('disc charges and independent throws share three batches until teardown', () => {
+  const fx = makeEffects(), origin = v(1, 7, 3), target = v(-1, 7, -10)
+  fx.updateChargePreview(0, origin, 0.6, origin, 2)
+  const preview = fx.chargeDiscPreview
+  assert.equal(preview.children.length, 3)
+  let releases = 0
+  for (const mesh of preview.children) {
+    mesh.geometry.addEventListener('dispose', () => releases++)
+    mesh.material.addEventListener('dispose', () => releases++)
+  }
+  fx.updateChargePreview(0, origin, 0, origin, 3)
+  for (let i = 0; i < 2; i++) fx.spawnUltraDisc(origin, target, 20)
+  for (const { mesh } of fx.projectiles) {
+    assert.ok(mesh.visible)
+    assert.equal(mesh.scale.x, 1)
+    assert.equal(mesh.rotation.y, 0)
+    assert.notEqual(mesh, preview)
+    mesh.children.forEach((part, i) => {
+      assert.equal(part.geometry, preview.children[i].geometry)
+      assert.equal(part.material, preview.children[i].material)
+    })
+  }
+  fx.clearAllDynamic()
+  assert.equal(releases, 0)
+  fx.dispose()
+  assert.equal(releases, 6)
+})

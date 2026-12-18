@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { OpticalRay, RAY_TRAVEL } from './opticalRay'
 import type { HeroController } from './hero'
 import type { HeroProfile } from './heroes'
@@ -344,7 +345,9 @@ export class BattleEffects {
   private readonly group = new THREE.Group()
   private readonly sparkInstMesh: THREE.InstancedMesh
   private readonly sparkPool: PooledSpark[] = []
-  private readonly sparkDummy = new THREE.Object3D()
+  private readonly sparkPosition = new THREE.Vector3()
+  private readonly sparkScale = new THREE.Vector3()
+  private readonly emissionPoint = new THREE.Vector3()
   private readonly sparkBasis = new THREE.Matrix4()
   private readonly sparkSight = new THREE.Vector3()
   private readonly sparkSide = new THREE.Vector3()
@@ -489,11 +492,9 @@ export class BattleEffects {
     this.sparkInstMesh.frustumCulled = false
     this.sparkInstMesh.count = 0
     this.sparkInstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    this.sparkDummy.scale.setScalar(0)
-    this.sparkDummy.updateMatrix()
+    sparkMat.forceSinglePass = true
     this.sparkColorTmp.setHex(0xffffff)
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
-      this.sparkInstMesh.setMatrixAt(i, this.sparkDummy.matrix)
       this.sparkInstMesh.setColorAt(i, this.sparkColorTmp)
       this.sparkPool.push({
         active: false,
@@ -922,7 +923,7 @@ export class BattleEffects {
     this.chargeSprite.visible = false
     this.group.add(this.chargeSprite)
 
-    this.chargeDiscPreview = this.createSawDiscMesh(1.7)
+    this.chargeDiscPreview = this.createSawDiscMesh()
     this.chargeDiscPreview.visible = false
     this.group.add(this.chargeDiscPreview)
 
@@ -1188,7 +1189,8 @@ export class BattleEffects {
     attr.needsUpdate = true
   }
 
-  private createSawDiscMesh(radius: number): THREE.Group {
+  private createSawDiscMesh(): THREE.Group {
+    const radius = 2.2
     const g = new THREE.Group()
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(radius * 0.42, radius, 32),
@@ -1225,13 +1227,18 @@ export class BattleEffects {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
-    for (let i = 0; i < 12; i++) {
+    // 锯齿仅在初始化时变换一次，蓄力和飞行共用三组几何与材质。
+    const teeth = Array.from({ length: 12 }, (_, i) => {
       const a = (i / 12) * Math.PI * 2
-      const tooth = new THREE.Mesh(toothGeo, toothMat)
-      tooth.position.set(Math.cos(a) * radius * 1.04, 0, Math.sin(a) * radius * 1.04)
-      tooth.rotation.z = -Math.PI / 2
-      tooth.rotation.y = -a + 0.35
-      g.add(tooth)
+      return toothGeo.clone().rotateZ(-Math.PI / 2).rotateY(-a + 0.35)
+        .translate(Math.cos(a) * radius * 1.04, 0, Math.sin(a) * radius * 1.04)
+    })
+    const rim = new THREE.Mesh(mergeGeometries(teeth), toothMat)
+    g.add(rim)
+    ring.material.forceSinglePass = core.material.forceSinglePass = true
+    for (const mesh of [ring, core, rim]) {
+      mesh.geometry.userData.shared = true
+      mesh.material.userData.shared = true
     }
     return g
   }
@@ -1512,7 +1519,10 @@ export class BattleEffects {
   }
 
   public spawnUltraDisc(origin: THREE.Vector3, target: THREE.Vector3, damage: number) {
-    const disc = this.createSawDiscMesh(2.2)
+    const disc = this.chargeDiscPreview.clone()
+    disc.visible = true
+    disc.scale.setScalar(1)
+    disc.rotation.set(0, 0, 0)
     disc.position.copy(origin)
     this.group.add(disc)
 
@@ -1593,6 +1603,7 @@ export class BattleEffects {
     count = 16,
     speed = 22,
     scale = 1.0,
+    delay = 0,
   ) {
     for (let i = 0; i < count; i++) {
       const p = this.sparkPool[this.sparkCursor]!
@@ -1612,7 +1623,7 @@ export class BattleEffects {
       p.vx = Math.cos(theta) * Math.cos(phi) * spd
       p.vy = Math.sin(phi) * spd + speed * 0.24
       p.vz = Math.sin(theta) * Math.cos(phi) * spd
-      p.life = 0
+      p.life = -delay
       p.maxLife = 0.24 + Math.random() * 0.28
       p.gravity = 28
       p.baseWidth = (0.24 + Math.random() * 0.24) * scale
@@ -1693,8 +1704,8 @@ export class BattleEffects {
     if (discCharge > 0.08) {
       this.chargeDiscPreview.visible = true
       this.chargeDiscPreview.position.copy(discPos)
-      this.chargeDiscPreview.scale.setScalar(0.35 + discCharge * 0.85)
-      this.chargeDiscPreview.rotation.y += 0.32
+      this.chargeDiscPreview.scale.setScalar((1.7 / 2.2) * (0.35 + discCharge * 0.85))
+      this.chargeDiscPreview.rotation.y = elapsed * 19.2
     } else {
       this.chargeDiscPreview.visible = false
     }
@@ -1890,6 +1901,7 @@ export class BattleEffects {
     // 3. 抛射物更新
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i]!
+      const startAge = proj.age
       proj.age += dt
       proj.pos.addScaledVector(proj.vel, dt)
       proj.mesh.position.copy(proj.pos)
@@ -1899,16 +1911,21 @@ export class BattleEffects {
       } else if (proj.kind === 'punch-wave' || proj.kind === 'kick-wave') {
         proj.mesh.scale.addScalar(dt * 3.4)
         if (proj.kind === 'kick-wave') proj.mesh.rotation.z += dt * 18
-      } else if (proj.kind === 'palm-bolt') {
-        if (Math.random() < 0.55) {
-          this.spawnBurst(proj.pos, this.themeBeamColor, 1, 9, 0.48)
+      } else if (proj.kind === 'palm-bolt' || proj.kind === 'kaiju-fireball') {
+        const fire = proj.kind === 'kaiju-fireball'
+        if (fire) {
+          proj.mesh.rotation.x += dt * 5.5
+          proj.mesh.rotation.y += dt * 4.2
+          if (proj.lavaMat) proj.lavaMat.uniforms.uTime!.value = elapsed
         }
-      } else if (proj.kind === 'kaiju-fireball') {
-        proj.mesh.rotation.x += dt * 5.5
-        proj.mesh.rotation.y += dt * 4.2
-        if (proj.lavaMat) proj.lavaMat.uniforms.uTime!.value = elapsed
-        if (Math.random() < 0.7) {
-          this.spawnBurst(proj.pos, 0xff5a1f, 2, 11, 0.7)
+        // 保持原来 60 Hz 下的平均喷发密度，按弹道时间插值，顿帧期间不重复发射。
+        const rate = fire ? 42 : 33
+        const last = Math.floor(Math.min(proj.age, proj.maxAge) * rate)
+        for (let n = Math.floor(startAge * rate) + 1; n <= last; n++) {
+          const at = n / rate
+          this.emissionPoint.copy(proj.pos).addScaledVector(proj.vel, at - proj.age)
+          if (fire) this.spawnBurst(this.emissionPoint, 0xff5a1f, 2, 11, 0.7, at - startAge)
+          else this.spawnBurst(this.emissionPoint, this.themeBeamColor, 1, 9, 0.48, at - startAge)
         }
       }
 
@@ -1927,18 +1944,19 @@ export class BattleEffects {
         p.active = false
         continue
       }
-      p.vy -= p.gravity * dt
-      p.x += p.vx * dt
-      p.y = Math.max(0.08, p.y + p.vy * dt)
-      p.z += p.vz * dt
-
-      const speed = Math.hypot(p.vx, p.vy, p.vz)
+      // 由出生位置和初速度直接求解弹道，低帧率下仍有相同的飞溅高度。
+      const vy = p.vy - p.gravity * p.life
+      const speed = Math.sqrt(p.vx * p.vx + vy * vy + p.vz * p.vz)
       const ratio = 1 - p.life / p.maxLife
-      this.sparkDummy.position.set(p.x, p.y, p.z)
+      this.sparkPosition.set(
+        p.x + p.vx * p.life,
+        Math.max(0.08, p.y + (p.vy - 0.5 * p.gravity * p.life) * p.life),
+        p.z + p.vz * p.life,
+      )
       // World-space velocity stays on the streak's long axis, but its face
       // rolls toward the camera instead of vanishing edge-on mid-hit.
-      this.sparkSight.subVectors(this.tmpCam, this.sparkDummy.position).normalize()
-      if (speed > 0.05) this.tmpDir.set(p.vx / speed, p.vy / speed, p.vz / speed)
+      this.sparkSight.subVectors(this.tmpCam, this.sparkPosition).normalize()
+      if (speed > 0.05) this.tmpDir.set(p.vx / speed, vy / speed, p.vz / speed)
       else this.tmpDir.copy(this.upAxis)
       this.sparkSide.crossVectors(this.tmpDir, this.sparkSight)
       const axial = this.sparkSide.lengthSq() < 1e-6
@@ -1953,18 +1971,16 @@ export class BattleEffects {
 
       this.sparkSide.normalize()
       this.sparkNormal.crossVectors(this.sparkSide, this.tmpDir)
-      this.sparkDummy.quaternion.setFromRotationMatrix(
-        this.sparkBasis.makeBasis(this.sparkSide, this.tmpDir, this.sparkNormal),
-      )
+      this.sparkBasis.makeBasis(this.sparkSide, this.tmpDir, this.sparkNormal)
       const len = Math.max(
         p.baseWidth,
         p.baseWidth * p.lengthFactor * (0.4 + speed * 0.045) * ratio,
       )
-      this.sparkDummy.scale.set(
+      this.sparkScale.set(
         p.baseWidth * ratio, axial ? p.baseWidth * ratio : len, p.baseWidth * ratio,
       )
-      this.sparkDummy.updateMatrix()
-      this.sparkInstMesh.setMatrixAt(sparkCount, this.sparkDummy.matrix)
+      this.sparkBasis.scale(this.sparkScale).setPosition(this.sparkPosition)
+      this.sparkInstMesh.setMatrixAt(sparkCount, this.sparkBasis)
       const fade = Math.min(1, ratio * 1.35)
       this.sparkColorTmp.setRGB(p.r * fade, p.g * fade, p.b * fade)
       this.sparkInstMesh.setColorAt(sparkCount++, this.sparkColorTmp)
@@ -2166,6 +2182,11 @@ export class BattleEffects {
       this.group.remove(f.mesh)
       f.mesh.material.dispose()
     }
+    for (const mesh of this.chargeDiscPreview.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]) {
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+    this.debrisMesh.dispose()
     this.debrisMesh.geometry.dispose()
     ;(this.debrisMesh.material as THREE.Material).dispose()
     for (const tr of this.limbTrails.values()) {

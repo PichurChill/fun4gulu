@@ -245,3 +245,17 @@ test('monster strikes drive weighted leg chains, articulated appendages and mirr
     }
   }
 })
+
+test('changing kaiju releases the shared bone texture exactly once', async () => {
+  const k = new KaijuController(new Scene(), true)
+  await k.spawn(loader, await model(MONSTER_WAVES.find(w => w.id === 'golza')))
+  const meshes = k.meshes.filter(m => m.isSkinnedMesh)
+  assert.ok(meshes.length > 1)
+  const skeleton = meshes[0].skeleton
+  skeleton.computeBoneTexture()
+  let released = 0
+  skeleton.boneTexture.addEventListener('dispose', () => released++)
+  k.clearCurrentModel()
+  assert.equal(released, 1)
+  assert.equal(skeleton.boneTexture, null)
+})

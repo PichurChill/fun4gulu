@@ -3069,9 +3069,11 @@ export class UltramanGameEngine {
         this.audio.playGrapplePush()
         this.grappleSfxCooldown = 0.22
       }
-      if (Math.random() < 0.72) {
+      const burstRate = 43
+      const lastBurst = Math.floor(this.stageTimer * burstRate)
+      for (let i = Math.floor((this.stageTimer - rawDt) * burstRate) + 1; i <= lastBurst; i++) {
         this.effects.spawnBurst(
-          new THREE.Vector3(0, 9.3, this.hero.root.position.z - 2.6),
+          this.tmpHeroCenter.set(0, 9.3, this.hero.root.position.z - 2.6),
           Math.random() > 0.5 ? 0x38e8ff : 0xff6b2b,
           2,
           18,

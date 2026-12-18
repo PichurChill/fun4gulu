@@ -83,3 +83,54 @@ test('mobile preload skips replaced props and facade towers keep one textured ba
   arena.mobile = false
   assert.equal(arena.preloadUrls().length, 12)
 })
+
+test('mobile props pack vertex colors in template space and keep lit signs separate', () => {
+  const { MeshStandardMaterial } = load('three')
+  const arena = Object.assign(Object.create(ArenaManager.prototype), {
+    stageDisposableGeos: [], stageDisposableMats: [],
+  })
+  const source = new Group()
+  source.position.x = 24
+  const map = new Texture()
+  const parts = [{ color: 0xff0000 }, { color: 0x00ff00 }, { emissive: 0xff7700 }, { map }]
+  parts.forEach((params, i) => {
+    const mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial(params))
+    mesh.position.x = i * 2
+    source.add(mesh)
+  })
+  const group = arena.mobileScenery(source)
+  assert.equal(group.children.length, 3)
+  const solid = group.children.find(o => o.material.vertexColors && o.material.isMeshLambertMaterial)
+  assert.equal(solid.geometry.index.count, 72)
+  assert.equal(solid.geometry.attributes.color.getX(0), 1)
+  assert.equal(solid.geometry.attributes.color.getY(24), 1)
+  assert.ok(group.children.some(o => o.material.map === map))
+  assert.ok(group.children.some(o => o.material.isMeshBasicMaterial))
+  assert.deepEqual(new Box3().setFromObject(group).max.toArray(), [6.5, 0.5, 0.5])
+  assert.equal(source.children[0].geometry.attributes.color, undefined)
+})
+
+test('mobile glow renders six passes with one full-size output and no HDR scene writeback', () => {
+  const { MobileBloomOutput } = load('../src/games/ultraman/mobileBloom.ts')
+  const pass = new MobileBloomOutput()
+  const read = { texture: new Texture() }, targets = []
+  const renderer = {
+    setRenderTarget(target) { targets.push(target) },
+    render(mesh) {
+      const target = targets.at(-1)
+      if (target) {
+        for (const u of Object.values(mesh.material.uniforms)) assert.notEqual(u.value, target.texture)
+      } else assert.equal(mesh.material.uniforms.image.value, read.texture)
+    },
+  }
+  for (const width of [253, 1, 360]) {
+    targets.length = 0
+    pass.setSize(width, 110)
+    pass.render(renderer, {}, read)
+    assert.equal(targets.length, 6)
+    assert.equal(targets[0].width, width)
+    assert.equal(targets.at(-1), null)
+    assert.ok(targets.slice(0, -1).every(t => t !== read && t.width > 0 && !t.depthBuffer))
+  }
+  pass.dispose()
+})
