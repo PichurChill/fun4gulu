@@ -1,5 +1,5 @@
 <script lang="ts">
-/** 战斗曲曲目键序列（出击原创曲 + 初代→盖亚主题），供选单渲染与随机默认曲目 */
+/** 战斗曲曲目键序列（原创曲 + 初代→盖亚主题曲/战斗配乐），供选单渲染与随机默认曲目 */
 export const ULTRA_TRACK_KEYS = [
   'sortie',
   'ultraman',
@@ -14,6 +14,12 @@ export const ULTRA_TRACK_KEYS = [
   'dyna',
   'dynaInstrumental',
   'gaia',
+  'bgm-ultraman',
+  'bgm-ultraman-kaiju',
+  'bgm-seven',
+  'bgm-seven-appear',
+  'bgm-jack',
+  'bgm-tiga-dyna',
 ] as const
 
 /** 随机取一首作为默认战斗曲，选单内仍可手动切换 */
@@ -61,6 +67,12 @@ const TRACK_SRCS: Record<string, string> = {
   dyna: '/audio/ultraman/tracks/ultraman-dyna.m4a',
   dynaInstrumental: '/audio/ultraman/tracks/ultraman-dyna-instrumental.m4a',
   gaia: '/audio/ultraman/tracks/ultraman-gaia.m4a',
+  'bgm-ultraman': '/audio/ultraman/tracks/bgm-ultraman.m4a',
+  'bgm-ultraman-kaiju': '/audio/ultraman/tracks/bgm-ultraman-kaiju.m4a',
+  'bgm-seven': '/audio/ultraman/tracks/bgm-seven.m4a',
+  'bgm-seven-appear': '/audio/ultraman/tracks/bgm-seven-appear.m4a',
+  'bgm-jack': '/audio/ultraman/tracks/bgm-jack.m4a',
+  'bgm-tiga-dyna': '/audio/ultraman/tracks/bgm-tiga-dyna.m4a',
 }
 
 function trackLabel(key: string): string {
