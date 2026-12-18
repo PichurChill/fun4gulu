@@ -36,7 +36,11 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
     kaiju.setStageAnchor(z, 7.6, 0)
     kaiju.encounter.enter('idle')
     for (const instant of [false, true]) {
-      for (const action of ['punch-left', 'punch-heavy', 'uppercut-left']) {
+      for (const [action, height, cross] of [
+        ['punch-left', 'mid'], ['punch-heavy', 'mid'], ['uppercut-left', 'high'],
+        ['punch-left', 'low'], ['punch-right', 'high'], ['punch-right', 'mid', true],
+        ['hook-left', 'low'], ['hook-right', 'high'],
+      ]) {
         hero.setSideConfig(1, 0, 7.6)
         hero.resetPose()
         let time = 0
@@ -48,7 +52,7 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
           hero.update(1 / 60, time, false, time * 1000, 1 / 60)
         }
         for (let i = 0; i < 30; i++) step()
-        hero.triggerStrike(action, instant)
+        hero.triggerBattlePunch(action, instant, height, cross)
         const side = action.endsWith('left') ? 'left' : 'right'
         engine.pendingMeleeStrike = {
           action, isKick: false, previousProgress: 0,
@@ -60,7 +64,7 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
           step()
           engine.resolveMeleeContact()
         }
-        assert.equal(contacts, 1, `${wave.id}/${action}/${instant}`)
+        assert.equal(contacts, 1, `${wave.id}/${action}/${height}/${instant}`)
       }
     }
   }
@@ -104,4 +108,140 @@ test('actual roster: grounded poses plant a visible sole, explicit jump clears i
     assert.ok(Math.abs(lowestMeshPoint(hero.model)) < 0.085, 'lands back on soles')
     hero.dispose()
   })
+})
+
+test('high, body and cross punches move the actual knuckle on both sides', async () => {
+  const hero = new HeroController(new Scene(), { motionLibrary })
+  await hero.load(loader, await model(HERO_PROFILES.gaia))
+  for (const side of ['left', 'right']) {
+    const strike = (height, cross = false) => {
+      hero.resetPose()
+      let time = 0
+      const step = () => hero.update(1 / 60, time += 1 / 60, false, time * 1000)
+      for (let i = 0; i < 30; i++) step()
+      hero.triggerBattlePunch('punch-' + side, true, height, cross)
+      for (let i = 0; i < 6; i++) step()
+      return hero.getKnucklePosition(side)
+    }
+    const mid = strike('mid')
+    assert.ok(strike('high').y > mid.y + 0.5)
+    assert.ok(strike('low').y < mid.y - 0.5)
+    assert.ok((strike('mid', true).x - mid.x) * (side === 'left' ? 1 : -1) > 0.3)
+  }
+  hero.dispose()
+})
+
+test('alternating camera jabs at five per second release once each at 30 and 60 Hz', async () => {
+  const hero = new HeroController(new Scene(), { motionLibrary })
+  await hero.load(loader, await model(HERO_PROFILES.gaia))
+  for (const hz of [30, 60]) {
+    hero.resetPose()
+    const swings = []
+    const engine = Object.assign(Object.create(UltramanGameEngine.prototype), {
+      hero, heroProfile: HERO_PROFILES.gaia, phase: 'fighting', gameMode: 'mocap-test',
+      manualPunchCycle: 0, effects: { isHeroBeamActive: () => false },
+      audio: { playSwing: side => swings.push(side) }, recordPlayerMove() {}, emitHud() {},
+    })
+    const sides = ['left', 'right', 'left', 'right', 'left', 'right']
+    for (let frame = 0; frame < hz * 2; frame++) {
+      engine.elapsedTime = frame / hz
+      const side = sides[frame * 5 / hz]
+      if (side) engine.dispatchCameraStrike({ punch: side, punchStyle: 'jab', punchHeight: 'mid', punchPower: 0.8 }, null)
+      engine.flushCombatInput(true)
+      hero.update(1 / hz, engine.elapsedTime, false, engine.elapsedTime * 1000)
+      engine.resolveSwing()
+    }
+    assert.deepEqual(swings, sides)
+    assert.equal(hero.getAction(), 'idle')
+  }
+  hero.dispose()
+})
+
+test('successive triples preserve alternating input through impact stops and recovery', async () => {
+  const { ImpactClock } = load('../src/games/ultraman/impactClock.ts')
+  const { ConfirmedPunchChain } = load('../src/games/ultraman/punchChain.ts')
+  const hero = new HeroController(new Scene(), { motionLibrary })
+  await hero.load(loader, await model(HERO_PROFILES.gaia))
+  for (const hz of [20, 30, 60, 120]) {
+    hero.resetPose()
+    const hits = []
+    const engine = Object.assign(Object.create(UltramanGameEngine.prototype), {
+      hero, heroProfile: HERO_PROFILES.gaia, phase: 'fighting', battleStage: 'melee', gameMode: 'practice',
+      impacts: new ImpactClock(), punchChain: new ConfirmedPunchChain(), manualPunchCycle: 0,
+      effects: { isHeroBeamActive: () => false, spawnMeleeSlash() {} },
+      kaiju: { root: new Scene(), getFrontSurfaceZ: () => 0, traceStrike: () => ({ point: new Vector3() }) },
+      audio: { playSwing() {} }, recordPlayerMove() {}, emitHud() {}, deflectNearbyFireballs: () => false,
+      applyDamageToMonster(_damage, _color, _critical, _impact, { strike, side }) {
+        hits.push([side, strike.punchLink])
+        hero.confirmStrikeContact(strike.isFinisher)
+        this.punchChain.confirm(strike.punchLink, side, this.elapsedTime, strike.isFinisher)
+        this.addHitStop(strike.isFinisher ? 0.068 : 0.014, side)
+      },
+    })
+    const expected = Array.from({length: 12}, (_, i) => [i % 2 ? 'right' : 'left', i % 3 + 1])
+    for (let frame = 0; frame < hz * 3; frame++) {
+      engine.elapsedTime = frame / hz
+      const input = expected[frame * 5 / hz]
+      if (input) engine.dispatchCameraStrike({ punch: input[0], punchStyle: 'jab', punchHeight: 'mid', punchPower: 1 }, null)
+      engine.flushCombatInput(true)
+      hero.update(engine.impacts.advance(1 / hz), engine.elapsedTime, false, engine.elapsedTime * 1000, 1 / hz)
+      engine.resolveSwing()
+      engine.resolveMeleeContact()
+    }
+    assert.deepEqual(hits, expected, hz + ' Hz, hits ' + JSON.stringify(hits))
+  }
+  hero.dispose()
+})
+
+test('monster strikes drive weighted leg chains, articulated appendages and mirrored shoulders', async () => {
+  const k = new KaijuController(new Scene(), true)
+  const { STRIKE_CONTACT_TIME } = load('../src/games/ultraman/encounter.ts')
+  for (const wave of MONSTER_WAVES) {
+    await k.spawn(loader, await model(wave))
+    const r = k.rig
+    const weighted = new Set()
+    for (const mesh of k.meshes) {
+      if (!mesh.isSkinnedMesh) continue
+      const { skinIndex, skinWeight } = mesh.geometry.attributes
+      for (let i = 0; i < skinIndex.count; i++) {
+        for (let j = 0; j < 4; j++) {
+          if (skinWeight.getComponent(i, j) > 0) weighted.add(mesh.skeleton.bones[skinIndex.getComponent(i, j)])
+        }
+      }
+    }
+    assert.ok(weighted.size, wave.id)
+    const moving = []
+    if ([...weighted].some(b => b.name === '左足D')) {
+      moving.push(r.thighL, r.thighR, r.shinL, r.shinR)
+    }
+    if (['gamedon', 'trigaron'].includes(wave.id)) moving.push(r.frontL, r.frontR, r.frontKneeL, r.frontKneeR)
+    if (wave.id === 'gudon') {
+      assert.equal(r.whipL.length + r.whipR.length, 16)
+      moving.push(r.foreL, r.foreR, ...r.whipL, ...r.whipR)
+    }
+    if (wave.id === 'ganq') {
+      assert.equal(r.tentacles.length, 8)
+      moving.push(...r.tentacles)
+    }
+    if (wave.id === 'golza') moving.push(r.tail[6])
+    if (wave.id === 'melba' || wave.id === 'doragory') moving.push(r.wingsL[0], r.wingsR[0])
+    const fire = ['verokron', 'doragory'].includes(wave.id)
+    if (fire) moving.push(r.jaw)
+    for (const b of moving) assert.ok(weighted.has(b), wave.id + ' ' + b?.name)
+    k.snapToPosition(0, -6)
+    k.encounter.forceAttack(fire ? 'fireball' : 'melee-high', 0)
+    k.encounter.time = k.encounter.windupDuration
+    k.update(0.25, 1, 0)
+    const before = moving.map(b => b.quaternion.clone())
+    k.encounter.enter('attack')
+    k.encounter.time = STRIKE_CONTACT_TIME
+    k.update(STRIKE_CONTACT_TIME, 1 + STRIKE_CONTACT_TIME, 0)
+    moving.forEach((b, i) => assert.ok(before[i].angleTo(b.quaternion) > 0.001, wave.id + ' ' + b.name))
+    if (['ganq', 'zetton'].includes(wave.id)) {
+      k.encounter.enter('idle')
+      k.update(0.4, 2, 0)
+      const x = bone => k.root.worldToLocal(bone.getWorldPosition(new Vector3())).x
+      assert.ok(x(r.foreL) < x(r.armL) && x(r.foreR) > x(r.armR), wave.id)
+    }
+  }
 })

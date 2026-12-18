@@ -245,3 +245,121 @@ test('a continuous ray reflected by Zetton queues a single retaliatory fireball'
   assert.equal(calls.filter(c => c[0] === 'spawnKaijuFireball').length, 1)
   assert.equal(calls.filter(c => c[0] === 'stopHeroBeam').length, 2) // visual and audible streams both stop
 })
+
+test('camera punches retain only the latest intent and never fire after expiry or a stage change', () => {
+  const fired = []
+  let recovering = true
+  const engine = Object.assign(Object.create(UltramanGameEngine.prototype), {
+    elapsedTime: 0, manualPunchCycle: 0, gameMode: 'practice',
+    hero: { isStrikeRecovering: () => recovering, isRecoveringFromCameraStrike: () => recovering },
+    effects: { isHeroBeamActive: () => false },
+    executePunch: (...args) => fired.push(args),
+  })
+  const jab = { punch: 'left', punchStyle: 'jab', punchHeight: 'high', punchPower: 0.85 }
+  engine.dispatchCameraStrike(jab, null)
+  engine.elapsedTime = 0.05
+  engine.dispatchCameraStrike({ ...jab, punch: 'right', punchStyle: 'hook', punchHeight: 'low' }, null)
+  engine.flushCombatInput(true)
+  assert.deepEqual(fired, [])
+  recovering = false
+  engine.elapsedTime = 0.14
+  engine.flushCombatInput(true)
+  engine.flushCombatInput(true)
+  assert.deepEqual(fired, [['right', 'hook', 0.85, 'low', true]])
+  assert.equal(engine.manualPunchCycle, 0)
+  for (const freeCombat of [true, false]) {
+    recovering = true
+    engine.dispatchCameraStrike(jab, null)
+    if (freeCombat) engine.elapsedTime += 0.16
+    recovering = false
+    engine.flushCombatInput(freeCombat)
+    engine.flushCombatInput(true)
+    assert.equal(fired.length, 1)
+  }
+})
+
+test('solo jab preserves the full contact sweep and accepts a fast follow-up even on a miss', () => {
+  const hero = new HeroController(new Group())
+  for (const instant of [true, false]) {
+    hero.triggerBattlePunch('punch-left', instant, 'mid')
+    hero.actionTime = hero.getStrikeWindow()[1] * hero.actionDuration
+    assert.equal(hero.isStrikeRecovering(), true)
+    hero.actionTime = instant ? 0.19 : 0.26
+    hero.cameraStrikeRecovery = 0
+    assert.equal(hero.isStrikeRecovering(), false)
+    hero.triggerBattlePunch('punch-heavy', instant, 'high')
+    hero.actionTime = instant ? 0.19 : 0.26
+    assert.equal(hero.isStrikeRecovering(), true)
+  }
+})
+
+test('kick buffer follows the last input, and defensive actions cancel it', () => {
+  const kicks = []
+  let locked = true
+  const e = Object.assign(Object.create(UltramanGameEngine.prototype), {
+    phase: 'fighting', battleStage: 'melee', elapsedTime: 0,
+    effects: { isHeroBeamActive: () => false },
+    hero: { isRecoveringFromCameraStrike: () => locked, triggerAction() {} },
+    executeKick: (...args) => kicks.push(args),
+  })
+  const punch = { punch: 'left', punchStyle: 'jab', punchPower: 1, punchHeight: 'high' }
+  for (const cancel of [() => e.setManualGuard(true), () => e.setManualLean(-1), () => {}]) {
+    locked = true
+    e.dispatchCameraStrike(punch, null)
+    e.dispatchCameraStrike(punch, 'right')
+    cancel()
+    locked = false
+    e.flushCombatInput(true)
+    e.flushCombatInput(true)
+    e.setManualGuard(false)
+  }
+  assert.deepEqual(kicks, [['right', true]])
+})
+
+test('lateral recoil follows the striking hand, respects the strongest hit and returns to center', () => {
+  const clock = new ImpactClock()
+  clock.hit(0.068, 'left')
+  clock.hit(0.014, 'right')
+  clock.advance(0.05)
+  const left = clock.lateralRecoil
+  assert.ok(left < 0)
+  clock.advance(0.2)
+  assert.ok(clock.lateralRecoil === 0)
+  clock.hit(0.068, 'right')
+  clock.advance(0.05)
+  assert.equal(clock.lateralRecoil, -left)
+  clock.reset()
+  assert.equal(clock.lateralRecoil, 0)
+})
+
+test('knuckle trail duration follows time at different refresh rates and resets on same-hand chains', () => {
+  const { BattleEffects } = load('../src/games/ultraman/effects.ts')
+  for (const hz of [20, 30, 60, 120]) {
+    let t = 0
+    const hero = {
+      getStrikeContactInfo: () => ({ limb: 'handL', progress: t }),
+      getKnucklePosition: () => new Vector3(t, 0, 0),
+    }
+    const trail = {
+      active: false, fade: 0, history: Array.from({ length: 10 }, () => new Vector3()),
+      mesh: { material: { uniforms: { uColor: { value: { setHex() {} } }, uFade: {} } } },
+    }
+    const effects = Object.assign(Object.create(BattleEffects.prototype), {
+      limbTrails: new Map(['handL','handR','footL','footR'].map(key => [key, key === 'handL' ? trail : { fade: 0 }])),
+      writeRibbonGeometry() {},
+    })
+    for (let frame = 0; frame <= hz / 5; frame++) {
+      t = frame / hz
+      effects.updateLimbTrails(hero, 0, 1 / hz)
+    }
+    // 八段完整采样间隔加上从最近一次采样到当前帧的余量。
+    assert.ok(trail.sampleAge >= 0 && trail.sampleAge < 1 / 80)
+    for (let i = 1; i < trail.history.length; i++) {
+      const age = t - trail.history[i].x
+      assert.ok(Math.abs(age - (i - 1) / 80 - trail.sampleAge) < 1e-6)
+    }
+    t = 0.01
+    effects.updateLimbTrails(hero, 0, 1 / hz)
+    assert.ok(trail.history.every(p => p.x === 0.01))
+  }
+})

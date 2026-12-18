@@ -13,7 +13,7 @@ import {
 } from './poseLibrary'
 import type { ArmPose, HeroPoseFrame, Vec3Tuple } from './poseLibrary'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, STRIKE_TIMING, type TimedStrike } from './strikeTiming'
-import type { HeroAction, HeroStance, LiveBodyPose } from './types'
+import type { HeroAction, HeroStance, LiveBodyPose, StrikeHeight } from './types'
 
 const CAMERA_STRIKE_PAUSE = 0.14
 const tmpV1 = new THREE.Vector3()
@@ -194,6 +194,8 @@ export class HeroController {
   private actionInstant = false
   private cameraStrikeRecovery = 0
   private strikeChainTime = 0
+  private punchHeight: StrikeHeight = 'mid'
+  private crossPunch = false
   private beamChargeVisual = 0
   private discChargeVisual = 0
   private discChargeSide: 'left' | 'right' = 'right'
@@ -989,6 +991,27 @@ export class HeroController {
     this.strikeChainTime = duration * timing.chain
   }
 
+  /** 单人战斗的快拳在接触窗结束后留出回弹，重击保留更长的重心恢复。 */
+  public triggerBattlePunch(action: TimedStrike, instant: boolean, height: StrikeHeight, cross = false) {
+    const timing = STRIKE_TIMING[action]
+    const heavy = action.startsWith('punch-heavy') || action.startsWith('uppercut-')
+    const duration = instant ? timing.camera * 0.66 : timing.keyboard * 0.68
+    this.triggerAction(action, duration, instant)
+    const phase = instant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    this.strikeChainTime = duration * (phase.end + (heavy ? 0.3 : 0.16))
+    this.punchHeight = height
+    this.crossPunch = cross
+  }
+
+  /** 踢击保留支撑腿回收阶段，命中后仍可提前接拳。 */
+  public triggerBattleKick(action: TimedStrike, instant: boolean) {
+    const timing = STRIKE_TIMING[action]
+    const duration = (instant ? timing.camera : timing.keyboard) * 0.8
+    this.triggerAction(action, duration, instant)
+    const phase = instant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+    this.strikeChainTime = duration * (phase.end + (action.startsWith('roundhouse') ? 0.38 : 0.32))
+  }
+
   public isStrikeRecovering(): boolean {
     return this.actionTime < this.strikeChainTime
   }
@@ -997,13 +1020,18 @@ export class HeroController {
    * the original recovery. Keep enough recoil on a kick or finisher to read it. */
   public confirmStrikeContact(heavy: boolean) {
     const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
-    const retractAt = phase.end + (heavy ? 0.20 : 0.08)
+    // 轻拳的命中停顿已提供触感，打击窗结束即可换手。重拳和腿法需多留回收时间。
+    const { limb } = this.getStrikeContactInfo()
+    const kick = limb === 'footL' || limb === 'footR'
+    const retractAt = phase.end + (kick ? 0.20 : heavy ? 0.10 : 0)
     this.strikeChainTime = Math.min(this.strikeChainTime, this.actionDuration * retractAt)
     this.cameraStrikeRecovery = Math.min(this.cameraStrikeRecovery, Math.max(0, this.strikeChainTime - this.actionTime))
   }
 
   public triggerAction(action: HeroAction, duration: number, instant = false) {
     this.strikeChainTime = 0
+    this.punchHeight = 'mid'
+    this.crossPunch = false
     const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)
     this.beginPoseBlend(blendDur)
     this.action = action
@@ -1082,10 +1110,10 @@ export class HeroController {
     if (!bone) return
     const tipLocal = this.boneTips.get(bone)
     if (!tipLocal) return
+    // 只更新当前骨链。下一关节求解时会读取最新父变换，平滑后再统一更新整棵骨架。
     bone.updateWorldMatrix(true, false)
-    const origin = bone.getWorldPosition(tmpV1)
-    const tipWorld = bone.localToWorld(tmpV2.copy(tipLocal))
-    const currentDir = tipWorld.sub(origin)
+    const currentDir = tmpV2.copy(tipLocal).applyMatrix4(bone.matrixWorld)
+      .sub(tmpV1.setFromMatrixPosition(bone.matrixWorld))
     if (currentDir.lengthSq() < 1e-6) return
     currentDir.normalize()
 
@@ -1125,7 +1153,6 @@ export class HeroController {
     } else {
       bone.quaternion.slerp(targetLocalQuat, THREE.MathUtils.clamp(weight, 0, 1))
     }
-    bone.updateWorldMatrix(false, true)
   }
 
   private aimBoneArena(
@@ -1275,8 +1302,6 @@ export class HeroController {
     if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4 && Math.abs(roll) < 1e-4) return
     const bone = this.bones.get(boneName)
     if (!bone || !bone.parent) return
-    bone.updateWorldMatrix(true, false)
-
     const s = this.sideSign
     tmpV2.set(s, 0, 0)
     tmpV3.set(0, 0, s)
@@ -1293,7 +1318,6 @@ export class HeroController {
     const targetWorldQ = tmpQ4.multiply(curWorldQ)
     const parentInv = bone.parent.getWorldQuaternion(tmpQ2).invert()
     bone.quaternion.copy(parentInv.multiply(targetWorldQ))
-    bone.updateWorldMatrix(false, true)
   }
 
   /** 分级驱动脊柱链（腰→腹→胸），让扭转与前俯呈现人类弹性弧线 */
@@ -1931,19 +1955,26 @@ export class HeroController {
     )
   }
 
-  /** 重定向后直拳的发力轴应与肩同高。只修正前伸时的俯仰，保留原动作的收肘和横向轨迹。 */
-  private alignStraightPunch(progress: number) {
+  /** 只在伸展期调整击打方向，收肘和回架沿用原动作曲线。 */
+  private aimPunch(progress: number, straight: boolean) {
     const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
     const weight = THREE.MathUtils.smoothstep(progress, phase.start, phase.peak) *
       (1 - THREE.MathUtils.smoothstep(progress, phase.end, phase.end + 0.2))
     if (weight === 0) return
     const left = this.action.endsWith('-left')
     const arm = this.logical.get(left ? 'upperArmL' : 'upperArmR')!
+    // 高位斜上、低位打腹，交替命中后的第二拳向中线交叉。
+    const elevation = this.punchHeight === 'high' ? 0.23 : this.punchHeight === 'low' ? -0.32 : 0
+    const yaw = this.crossPunch && straight ? (left ? -0.17 : 0.17) : 0
+    if (!straight || !this.motionBinding) {
+      this.applyArenaEulerDelta(arm.name, yaw * weight, -elevation * weight, 0)
+      return
+    }
     const hand = this.logical.get(left ? 'handL' : 'handR')!
     const fist = hand.localToWorld(tmpV1.copy(this.boneTips.get(hand)!))
     const axis = fist.sub(arm.getWorldPosition(tmpV2))
     const forward = -axis.z * this.sideSign
-    if (forward > 0) this.applyArenaEulerDelta(arm.name, 0, Math.atan2(axis.y, forward) * weight, 0)
+    if (forward > 0) this.applyArenaEulerDelta(arm.name, yaw * weight, (Math.atan2(axis.y, forward) - elevation) * weight, 0)
   }
 
   /** 应用已融合的预设全身语义姿态帧（含解剖极向量防拧 + 强制双脚贴地） */
@@ -1980,7 +2011,6 @@ export class HeroController {
       this.baseYaw + this.profile.facingYaw + pose.rootYaw,
       0,
     )
-    this.root.updateMatrixWorld(true)
 
     // 同步整体转身偏移至局部驱动系，确保变身转身 180° / 360° 旋风踢全程锁骨、大臂、脊柱、双腿顺向旋转零反拧
     this.arenaYawOffset = pose.rootYaw
@@ -2027,7 +2057,6 @@ export class HeroController {
       if (pose.lockHead) {
         this.driveHeadLookLock(pose.hipYaw + pose.spineYaw, pose.spinePitch, pose.spineRoll, 0.85)
       }
-      this.root.updateMatrixWorld(true)
 
       // 出招手参与动作融合，护架在最终躯干朝向下独立求解。
       const authoredL = usesAuthoredArm(motion, 'L')
@@ -2043,11 +2072,12 @@ export class HeroController {
       }
       if (authoredL) this.drivePoseArm('L', pose.armL)
       if (authoredR) this.drivePoseArm('R', pose.armR)
-      if (motion && this.action.startsWith('punch-')) this.alignStraightPunch(progress)
+      const straight = this.action.startsWith('punch-')
+      if (straight || (this.action.startsWith('hook-') && this.punchHeight !== 'mid')) {
+        this.aimPunch(progress, straight)
+      }
     } finally {
       this.arenaYawOffset = 0
     }
-
-    this.root.updateMatrixWorld(true)
   }
 }

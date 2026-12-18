@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GroundedSkybox } from 'three/examples/jsm/objects/GroundedSkybox.js'
 import { loadGltfCached } from './assetCache'
@@ -36,6 +37,14 @@ const THEME_ASSET_KEYS: Record<ConcreteSceneTheme, ArenaAssetKey[]> = {
   ],
   seaside: ['portCrane', 'portContainers', 'gutsVehicle'],
   mountain: ['mountainRadar', 'tokyoPylon', 'gutsVehicle'],
+  volcano: ['volcanoBasalt'],
+}
+
+// 手机保留近景战损、街道和各场地地标。楼体改用贴图立面，省去远处铁塔和装饰车辆。
+const MOBILE_ASSET_KEYS: Record<ConcreteSceneTheme, ArenaAssetKey[]> = {
+  city: ['buildingRuined', 'overpassBroken', 'streetProps'],
+  seaside: ['portCrane', 'portContainers'],
+  mountain: ['mountainRadar'],
   volcano: ['volcanoBasalt'],
 }
 
@@ -172,6 +181,7 @@ export class ArenaManager {
 
   private sky: GroundedSkybox | null = null
   private nightDome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null = null
+  private bakedSky: THREE.WebGLCubeRenderTarget | null = null
   private envRenderTarget: THREE.WebGLRenderTarget | null = null
   private readonly pmrem: THREE.PMREMGenerator
   private readonly fixtures = new THREE.Group()
@@ -198,7 +208,7 @@ export class ArenaManager {
   private readonly cosmicRingMat: THREE.ShaderMaterial
   private readonly cosmicStarsMat: THREE.ShaderMaterial
 
-  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> | null = null
+  private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial | THREE.MeshLambertMaterial> | null = null
   private readonly dust = makeImpactDust()
   private readonly embers = makeVolcanoEmbers()
   private impactTime = -Infinity
@@ -208,8 +218,8 @@ export class ArenaManager {
 
   constructor(
     private readonly scene: THREE.Scene,
-    renderer: THREE.WebGLRenderer,
-    shadowSize = 1024,
+    private readonly renderer: THREE.WebGLRenderer,
+    private readonly mobile = false,
   ) {
     this.pmrem = new THREE.PMREMGenerator(renderer)
     this.pmrem.compileEquirectangularShader()
@@ -240,7 +250,7 @@ export class ArenaManager {
     this.kaijuContactAO = makeAO(13.5, 0.62)
 
     this.sun.castShadow = true
-    // 1024 阴影贴图配合略扩的战斗核心视锥，完整承接低角度夕阳斜长巨影并保持轻量 Pass 耗时
+    const shadowSize = mobile ? 768 : 1024
     this.sun.shadow.mapSize.set(shadowSize, shadowSize)
     Object.assign(this.sun.shadow.camera, {
       left: -26,
@@ -284,6 +294,15 @@ export class ArenaManager {
       this.cosmicGroup,
     )
     this.scene.add(this.root)
+  }
+
+  private get assetsByTheme() {
+    return this.mobile ? MOBILE_ASSET_KEYS : THEME_ASSET_KEYS
+  }
+
+  public preloadUrls() {
+    const keys = new Set(Object.values(this.assetsByTheme).flat())
+    return Array.from(keys, key => ARENA_HQ_URLS[key])
   }
 
   public getTheme() {
@@ -338,12 +357,16 @@ export class ArenaManager {
   private async load(theme: ConcreteSceneTheme, revision: number) {
     const surface =
       theme === 'volcano' ? 'basalt' : theme === 'seaside' || theme === 'city' ? 'pavement' : null
-    const names = surface ? [theme, surface, surface + '-normal'] : [theme]
+    const names: string[] = theme === 'city' ? [] : [theme]
+    if (surface) {
+      names.push(surface)
+      if (!this.mobile) names.push(surface + '-normal')
+    }
 
     const texPromise = Promise.allSettled(
       names.map((name) => this.loader.loadAsync(`${ASSETS}/${name}.webp`)),
     )
-    const assetKeys = THEME_ASSET_KEYS[theme]
+    const assetKeys = this.assetsByTheme[theme]
     const glbPromise = Promise.allSettled(
       assetKeys.map(async (key) => {
         const cached = this.glbTemplateCache.get(key)
@@ -371,11 +394,6 @@ export class ArenaManager {
     this.releaseStage()
     this.theme = theme
     const config = STAGES[theme]
-    const texture = maps[0]!
-    texture.colorSpace = THREE.SRGBColorSpace
-    texture.mapping = THREE.EquirectangularReflectionMapping
-    texture.anisotropy = 4
-
     const loadedAssets: Partial<Record<ArenaAssetKey, THREE.Object3D>> = {}
     for (const r of glbResults) {
       if (r.status === 'fulfilled') {
@@ -392,12 +410,12 @@ export class ArenaManager {
 
     if (theme === 'city') {
       const duskDome = createShowaDuskSkyDome(config.sun)
+      if (this.mobile) this.bakedSky = bakeDuskSky(this.renderer, duskDome)
       this.nightDome = duskDome
       this.root.add(duskDome)
       this.scene.fog = new THREE.FogExp2(config.fog, config.fogDensity)
 
       // 生成与昭和赤霞黄昏天穹色温完全一致的程序化 IBL 环境反射球，让奥特曼皮套/金属怪兽/写字楼玻璃自然反射落日暖霞与钴蓝高空
-      texture.dispose()
       const duskEnvTex = createShowaDuskEnvTexture()
       this.envRenderTarget = this.pmrem.fromEquirectangular(duskEnvTex)
       duskEnvTex.dispose()
@@ -405,13 +423,18 @@ export class ArenaManager {
       this.scene.environmentRotation.y = 0
       this.scene.environmentIntensity = 0.78
 
-      this.buildShowaDuskCity(maps[1]!, maps[2]!, loadedAssets)
+      this.buildShowaDuskCity(maps[0]!, maps[1], loadedAssets)
     } else {
       this.scene.fog = new THREE.FogExp2(config.fog, config.fogDensity)
-      const sky = new GroundedSkybox(texture, 14.2, 240, 64)
+      const texture = maps[0]!
+      texture.colorSpace = THREE.SRGBColorSpace
+      texture.mapping = THREE.EquirectangularReflectionMapping
+      texture.anisotropy = 4
+      const sky = new GroundedSkybox(texture, 14.2, 240, this.mobile ? 40 : 64)
       sky.position.set(3.5, 14.16, 29.5)
       sky.rotation.y = yaw
-      sky.renderOrder = -10
+      // 不写深度的全景最后绘制，让已被不透明物体遮住的像素跳过采样。
+      sky.renderOrder = this.mobile ? 1 : -10
       sky.material.toneMapped = false
       this.sky = sky
       this.root.add(sky)
@@ -421,8 +444,8 @@ export class ArenaManager {
       this.scene.environmentRotation.y = yaw
       this.scene.environmentIntensity = theme === 'volcano' ? 0.68 : 0.82
 
-      if (theme === 'volcano') this.buildCrater(maps[1]!, maps[2]!, loadedAssets)
-      else if (theme === 'seaside') this.buildQuay(maps[1]!, maps[2]!, loadedAssets)
+      if (theme === 'volcano') this.buildCrater(maps[1]!, maps[2], loadedAssets)
+      else if (theme === 'seaside') this.buildQuay(maps[1]!, maps[2], loadedAssets)
       else if (theme === 'mountain') this.buildMountainStage(loadedAssets)
     }
 
@@ -560,30 +583,57 @@ export class ArenaManager {
     }
   }
 
+  /** 把断墙和碎石合为一个可实例化的网格，保留近景轮廓和火焰落点。 */
+  private concreteDebris() {
+    const slabs = [
+      new THREE.BoxGeometry(4.8, 0.8, 2.6).rotateY(0.24).translate(0, 0.38, 0),
+      new THREE.BoxGeometry(3.6, 0.52, 1.9).rotateZ(-0.4).translate(0.3, 1.1, 0),
+      new THREE.BoxGeometry(0.64, 3.2, 2.1).rotateZ(0.31).translate(-1.7, 1.45, -0.5),
+      new THREE.BoxGeometry(1.75, 0.67, 1.2).rotateY(-0.52).translate(1.85, 0.32, 1.28),
+      new THREE.BoxGeometry(1.32, 0.48, 0.85).rotateY(0.45).translate(-1.25, 0.23, 1.82),
+    ]
+    const geometry = mergeGeometries(slabs)
+    const material = new THREE.MeshLambertMaterial({ color: 0x706762 })
+    this.stageDisposableGeos.push(geometry)
+    this.stageDisposableMats.push(material)
+    return new THREE.Mesh(geometry, material)
+  }
+
+  private facadeTower(map: THREE.Texture, width: number, height: number, depth: number, color: number) {
+    const geometry = new THREE.BoxGeometry(width, height, depth).translate(0, height / 2, 0)
+    geometry.clearGroups()
+    const material = new THREE.MeshLambertMaterial({ map, color })
+    this.stageDisposableGeos.push(geometry)
+    this.stageDisposableMats.push(material)
+    return new THREE.Mesh(geometry, material)
+  }
+
   /** 构建昭和奥特曼 / 迪迦・戴拿赤霞黄昏东京微缩特摄都市战场（8 套高精旧化资产 + 高压输电铁塔 + 干爽东京柏油大道 + 微缩棚爆破浓烟） */
   private buildShowaDuskCity(
     map: THREE.Texture,
-    normal: THREE.Texture,
+    normal: THREE.Texture | undefined,
     cityAssets: Partial<Record<ArenaAssetKey, THREE.Object3D>>,
   ) {
     const width = 360
     const length = 360
-    for (const tex of [map, normal]) {
+    for (const tex of normal ? [map, normal] : [map]) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
       tex.repeat.set(width / 6.5, length / 6.5)
-      tex.anisotropy = 8
+      tex.anisotropy = this.mobile ? 2 : 8
     }
     map.colorSpace = THREE.SRGBColorSpace
 
     // 干爽略带薄尘与颗粒感的 90 年代东京浅炭灰柏油大道（告别油腻暗夜水洼）
-    const surface = new THREE.MeshStandardMaterial({
-      map,
-      normalMap: normal,
-      normalScale: new THREE.Vector2(0.72, 0.72),
-      roughness: 0.88,
-      metalness: 0.05,
-      color: 0x676460,
-    })
+    const surface = normal
+      ? new THREE.MeshStandardMaterial({
+          map,
+          normalMap: normal,
+          normalScale: new THREE.Vector2(0.72, 0.72),
+          roughness: 0.88,
+          metalness: 0.05,
+          color: 0x676460,
+        })
+      : new THREE.MeshLambertMaterial({ map, color: 0x676460 })
     const geometry = new THREE.PlaneGeometry(width, length)
     geometry.rotateX(-Math.PI / 2)
     this.ground = new THREE.Mesh(geometry, surface)
@@ -671,13 +721,21 @@ export class ArenaManager {
     }
     zebraMesh.instanceMatrix.needsUpdate = true
     this.fixtures.add(zebraMesh)
+    this.stageInstancedMeshes.push(dashMesh, zebraMesh)
 
     // 静态场景建筑/废墟不参与动态 ShadowMap 重绘（保留地面接收阴影与奥特曼/怪兽斜长夕阳投影），兼顾画质与高帧率
-    const tplGlass = this.prepTemplate(cityAssets, 'towerGlass', false)
-    const tplNeon = this.prepTemplate(cityAssets, 'towerNeon', false)
+    const skylineTex = makeShowaSkylineFacadeTexture()
+    this.stageDisposableTextures.push(skylineTex)
+    // 保持原模型包围盒和摆放位置，横移、绕拍时仍有建筑视差。
+    const tplGlass = this.mobile
+      ? this.facadeTower(skylineTex, 15.4, 53.73, 17.1, 0xacc7dc)
+      : this.prepTemplate(cityAssets, 'towerGlass', false)
+    const tplNeon = this.mobile
+      ? this.facadeTower(skylineTex, 14.4, 46.44, 15.3, 0xffc39a)
+      : this.prepTemplate(cityAssets, 'towerNeon', false)
     const tplRuined = this.prepTemplate(cityAssets, 'buildingRuined', false)
     const tplOverpass = this.prepTemplate(cityAssets, 'overpassBroken', false)
-    const tplRubble = this.prepTemplate(cityAssets, 'rubbleCluster', false)
+    const tplRubble = this.mobile ? this.concreteDebris() : this.prepTemplate(cityAssets, 'rubbleCluster', false)
     const tplProps = this.prepTemplate(cityAssets, 'streetProps', false)
     const tplVehicle = this.prepTemplate(cityAssets, 'gutsVehicle', false)
     const tplPylon = this.prepTemplate(cityAssets, 'tokyoPylon', false)
@@ -757,8 +815,6 @@ export class ArenaManager {
     ])
 
     // 远景东京天际线浅灰混凝土高层剪影群（融入赤霞暮雾产生 50 米级尺度纵深，告别暗黑像素黄格箱）
-    const skylineTex = makeShowaSkylineFacadeTexture()
-    this.stageDisposableTextures.push(skylineTex)
     const towerSpecs: [number, number, number, number, number][] = [
       [-74, -36, 17, 64, 16],
       [-52, -82, 20, 78, 17],
@@ -824,6 +880,7 @@ export class ArenaManager {
     penthouses.instanceMatrix.needsUpdate = true
     beacons.instanceMatrix.needsUpdate = true
     this.fixtures.add(towers, penthouses, beacons)
+    this.stageInstancedMeshes.push(towers, penthouses, beacons)
 
     // 圆谷特摄微缩棚标志性爆破残烟（升腾灰黑带暖霞边的立体烟柱 + 废墟根部克制煤油余火）
     const fireSpots: [number, number, number][] = [
@@ -832,6 +889,7 @@ export class ArenaManager {
       [-18.6, -14.6, 6.2],
       [18.8, -19.8, 5.8],
     ]
+    if (this.mobile) fireSpots.splice(0, 2)
     const flameGeo = new THREE.PlaneGeometry(1, 1)
     const smokeGeo = new THREE.PlaneGeometry(1, 1)
     this.stageDisposableGeos.push(flameGeo, smokeGeo)
@@ -860,25 +918,27 @@ export class ArenaManager {
   /** 海港码头（接入红白龙门吊 + 波纹肋板集装箱簇 + 战损防卫队巡逻车） */
   private buildQuay(
     map: THREE.Texture,
-    normal: THREE.Texture,
+    normal: THREE.Texture | undefined,
     assets: Partial<Record<ArenaAssetKey, THREE.Object3D>>,
   ) {
     const width = 156
     const length = 112
-    for (const tex of [map, normal]) {
+    for (const tex of normal ? [map, normal] : [map]) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
       tex.repeat.set(width / 4, length / 4)
-      tex.anisotropy = 8
+      tex.anisotropy = this.mobile ? 2 : 8
     }
     map.colorSpace = THREE.SRGBColorSpace
-    const surface = new THREE.MeshStandardMaterial({
-      map,
-      normalMap: normal,
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      roughness: 0.78,
-      metalness: 0.12,
-      color: 0xc8c1b6,
-    })
+    const surface = normal
+      ? new THREE.MeshStandardMaterial({
+          map,
+          normalMap: normal,
+          normalScale: new THREE.Vector2(0.7, 0.7),
+          roughness: 0.78,
+          metalness: 0.12,
+          color: 0xc8c1b6,
+        })
+      : new THREE.MeshLambertMaterial({ map, color: 0xc8c1b6 })
     const geometry = new THREE.PlaneGeometry(width, length)
     geometry.rotateX(-Math.PI / 2)
     this.ground = new THREE.Mesh(geometry, surface)
@@ -901,14 +961,15 @@ export class ArenaManager {
         new THREE.Vector2(0.46, 0.87),
         new THREE.Vector2(0, 0.91),
       ],
-      16,
+      this.mobile ? 8 : 16,
     )
     const bollards = new THREE.InstancedMesh(post, metal, 13)
     for (let i = 0; i < 13; i++) {
       bollards.setMatrixAt(i, new THREE.Matrix4().makeTranslation((i - 6) * 11, 0, -40))
     }
-    bollards.castShadow = true
+    bollards.castShadow = !this.mobile
     this.fixtures.add(bollards)
+    this.stageInstancedMeshes.push(bollards)
     this.stageDisposableGeos.push(post)
     this.stageDisposableMats.push(metal)
 
@@ -959,10 +1020,10 @@ export class ArenaManager {
   /** 实体火山口 + 6 组六棱柱状玄武岩巨岩簇 */
   private buildCrater(
     map: THREE.Texture,
-    normal: THREE.Texture,
+    normal: THREE.Texture | undefined,
     assets: Partial<Record<ArenaAssetKey, THREE.Object3D>>,
   ) {
-    const ground = new THREE.PlaneGeometry(260, 240, 160, 144)
+    const ground = new THREE.PlaneGeometry(260, 240, this.mobile ? 80 : 160, this.mobile ? 72 : 144)
     ground.rotateX(-Math.PI / 2)
     const pos = ground.getAttribute('position')
     for (let i = 0; i < pos.count; i++) {
@@ -978,13 +1039,15 @@ export class ArenaManager {
       pos.setY(i, edge * (wall + 1.6 * noise) - 0.015)
     }
     ground.computeVertexNormals()
-    for (const tex of [map, normal]) {
+    for (const tex of normal ? [map, normal] : [map]) {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
       tex.repeat.set(24, 22)
       tex.anisotropy = 4
     }
     map.colorSpace = THREE.SRGBColorSpace
-    const material = new THREE.MeshStandardMaterial({ map, normalMap: normal, roughness: 0.89 })
+    const material = normal
+      ? new THREE.MeshStandardMaterial({ map, normalMap: normal, roughness: 0.89 })
+      : new THREE.MeshLambertMaterial({ map })
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uHeat = this.heat
       shader.vertexShader =
@@ -1126,7 +1189,7 @@ export class ArenaManager {
       this.cosmicRingMat.uniforms.uTime!.value = elapsed
       this.cosmicStarsMat.uniforms.uTime!.value = elapsed
     } else if (this.theme === 'city') {
-      if (this.nightDome) {
+      if (this.nightDome && !this.bakedSky) {
         this.nightDome.material.uniforms.uTime!.value = elapsed
       }
       for (const m of this.cityFlameMats) {
@@ -1192,6 +1255,8 @@ export class ArenaManager {
       this.sky.material.dispose()
       this.sky = null
     }
+    this.bakedSky?.dispose()
+    this.bakedSky = null
     if (this.nightDome) {
       this.root.remove(this.nightDome)
       this.nightDome.geometry.dispose()
@@ -1410,6 +1475,32 @@ function createShowaDuskSkyDome(sunDirArr: readonly [number, number, number]) {
   const mesh = new THREE.Mesh(geo, mat)
   mesh.renderOrder = -12
   return mesh
+}
+
+/** 进场时只绘制一次六面天空。角色反射继续使用独立的原始环境光贴图。 */
+function bakeDuskSky(renderer: THREE.WebGLRenderer, dome: ReturnType<typeof createShowaDuskSkyDome>) {
+  const target = new THREE.WebGLCubeRenderTarget(512, { depthBuffer: false })
+  const scene = new THREE.Scene()
+  scene.add(dome)
+  new THREE.CubeCamera(1, 300, target).update(renderer, scene)
+  scene.remove(dome)
+  dome.renderOrder = 1
+  const source = dome.material
+  dome.material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: { sky: { value: target.texture } },
+    vertexShader: source.vertexShader,
+    fragmentShader: `
+      uniform samplerCube sky;
+      varying vec3 vWorldDir;
+      void main() {
+        gl_FragColor = textureCube(sky, vWorldDir);
+      }
+    `,
+  })
+  source.dispose()
+  return target
 }
 
 /** 远景东京天际线浅灰混凝土高层立面纹理（写实楼层腰线 + 蓝灰窗格 + 极零星暮灯） */

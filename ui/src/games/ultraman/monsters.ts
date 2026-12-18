@@ -105,6 +105,8 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   opponent('rekiness', 2738, 16, 'city', 'chitin', 0x88afff, ['melee-high', 'fireball', 'charge', 'melee']),
   opponent('valgeness', 2775, 16, 'volcano', 'metal', 0xf97442, ['dark-beam', 'charge', 'melee-high', 'melee']),
   opponent('shepardon', 2775, 17, 'mountain', 'chitin', 0x45badd, ['dark-beam', 'melee-high', 'charge', 'melee']),
+  opponent('verokron', 2775, 17, 'city', 'chitin', 0xff603c, ['fireball', 'melee-high', 'charge', 'fireball']),
+  opponent('doragory', 2775, 17, 'mountain', 'chitin', 0xa7cb59, ['melee', 'melee-low', 'charge', 'fireball']),
   opponent('gomora', 2775, 17, 'city', 'flesh', 0xea814a, ['melee', 'charge', 'melee-low', 'dark-beam']),
   opponent('lunatyx', 2775, 17, 'seaside', 'flesh', 0xffc069, ['charge', 'melee-high', 'fireball', 'melee-low']),
   opponent('reibrad', 2813, 15, 'city', 'eldritch', 0x7788ff, ['dark-beam', 'fireball', 'melee-high', 'charge']),
@@ -118,7 +120,7 @@ export const MONSTER_WAVES: MonsterSpec[] = [
   opponent('atrocious', 3000, 16, 'volcano', 'eldritch', 0xbd53f7, ['dark-beam', 'charge', 'melee-high', 'fireball']),
 ]
 
-const normalizeBoneKey = (name: string) => name.replace(/[ ._-]/g, '').toLowerCase()
+const normalizeBoneKey = (name: string) => name.normalize('NFKC').replace(/[ ._-]/g, '').toLowerCase()
 
 interface MonsterRig {
   hips: THREE.Bone | null
@@ -137,6 +139,12 @@ interface MonsterRig {
   thighR: THREE.Bone | null
   shinL: THREE.Bone | null
   shinR: THREE.Bone | null
+  frontL: THREE.Bone | null
+  frontR: THREE.Bone | null
+  frontKneeL: THREE.Bone | null
+  frontKneeR: THREE.Bone | null
+  whipL: THREE.Bone[]
+  whipR: THREE.Bone[]
   tail: THREE.Bone[]
   tentacles: THREE.Bone[]
   wingsL: THREE.Bone[]
@@ -155,8 +163,15 @@ export class KaijuController {
   private loadGeneration = 0
   private spec: MonsterSpec | null = null
   private rig: MonsterRig | null = null
-  private restQuats = new Map<THREE.Bone, THREE.Quaternion>()
-  private smoothQuats = new Map<THREE.Bone, THREE.Quaternion>()
+  private joints = new Map<THREE.Bone, {
+    rest: THREE.Quaternion
+    previous: THREE.Quaternion
+    parentInverse: THREE.Quaternion
+    bind: THREE.Quaternion
+  }>()
+  private leftSign = 1
+  private jointAngles = new THREE.Euler()
+  private jointDelta = new THREE.Quaternion()
   private meshes: THREE.Mesh[] = []
 
   // 共享着色器 Uniform（轮廓能量气场与受击闪光）
@@ -326,6 +341,8 @@ export class KaijuController {
     this.modelHeight = Math.max(8, scaledBox.max.y - scaledBox.min.y)
 
     const nodeMap = new Map<string, THREE.Bone>()
+    const whipL: THREE.Bone[] = []
+    const whipR: THREE.Bone[] = []
     const tailBones: THREE.Bone[] = []
     const tentacleBones: THREE.Bone[] = []
     const wingsL: THREE.Bone[] = []
@@ -334,21 +351,19 @@ export class KaijuController {
     model.traverse((node) => {
       if ((node as THREE.Bone).isBone) {
         const bone = node as THREE.Bone
-        nodeMap.set(normalizeBoneKey(bone.name), bone)
-        this.restQuats.set(bone, bone.quaternion.clone())
-        this.smoothQuats.set(bone, bone.quaternion.clone())
-
-        if (/^(tail|尻尾|しっぽ)\d*$/i.test(bone.name)) {
-          tailBones.push(bone)
-        }
+        const key = normalizeBoneKey(bone.name)
+        nodeMap.set(key, bone)
+        if (/^(tail|尻尾|しっぽ)\d*$/.test(key)) tailBones.push(bone)
         if (
-          /^(tentacle|L tentacle|R tentacle)/i.test(bone.name) ||
+          /^[lr]?tentacle\d*$/.test(key) ||
           (spec.id === 'gatanothor' && /^Bone0(18|19|20|22|26|28|30|32|33|34|35|37)/i.test(bone.name))
         ) {
           tentacleBones.push(bone)
         }
-        if (/^左wing/i.test(bone.name)) wingsL.push(bone)
-        if (/^右wing/i.test(bone.name)) wingsR.push(bone)
+        if (/^whip\d*l$/.test(key)) whipL.push(bone)
+        if (/^whip\d*r$/.test(key)) whipR.push(bone)
+        if (/^(左wing\d*|wing\d*l|羽[01]左|左腰羽)$/.test(key)) wingsL.push(bone)
+        if (/^(右wing\d*|wing\d*r|羽[01]右|右腰羽)$/.test(key)) wingsR.push(bone)
       }
       if ((node as THREE.Mesh).isMesh) {
         const mesh = node as THREE.Mesh
@@ -383,19 +398,39 @@ export class KaijuController {
       armR: pick('R_ZYOUWAN', '腕.R', '右腕', 'Bip001 R UpperArm', 'arm.R', 'R upper arm'),
       foreL: pick('L_UDE', 'ひじ.L', '左ひじ', 'Bip001 L Forearm', 'elbow.L', 'L forearm'),
       foreR: pick('R_UDE', 'ひじ.R', '右ひじ', 'Bip001 R Forearm', 'elbow.R', 'R forearm'),
-      jaw: pick('jaw', 'lowerjaw'),
-      handL: pick('L_TE', '手首.L', '左手首', 'Bip001 L Hand', 'wrist.L', 'L tentacle 01'),
-      handR: pick('R_TE', '手首.R', '右手首', 'Bip001 R Hand', 'wrist.R', 'R tentacle 01'),
+      jaw: pick('jaw', 'lowerjaw', '顎', 'あご'),
+      handL: pick('L_TE', '手首.L', '左手首', 'Bip001 L Hand', 'wrist.L', 'L tentacle 01', 'whipL'),
+      handR: pick('R_TE', '手首.R', '右手首', 'Bip001 R Hand', 'wrist.R', 'R tentacle 01', 'whipR'),
       clawL: pick('L_TUME', 'pincer.L', 'Bip001 L Finger0', 'Bip001 L Finger1'),
       clawR: pick('R_TUME', 'pincer.R', 'Bip001 R Finger0', 'Bip001 R Finger1'),
-      thighL: pick('L_MOMO', 'L_Thigh', '足.L', '左足', 'Bip001 L Thigh', 'leg.L', 'L thight'),
-      thighR: pick('R_MOMO', 'R_Thigh', '足.R', '右足', 'Bip001 R Thigh', 'leg.R', 'R thight'),
-      shinL: pick('L_SUNE', 'L_Leg', 'ひざ.L', '左ひざ', 'Bip001 L Calf', 'knee.L', 'L calf'),
-      shinR: pick('R_SUNE', 'R_Leg', 'ひざ.R', '右ひざ', 'Bip001 R Calf', 'knee.R', 'R calf'),
+      thighL: pick('L_MOMO', 'L_Thigh', '足.L', '左足D', '左足', 'Bip001 L Thigh', 'leg.L', 'L thight'),
+      thighR: pick('R_MOMO', 'R_Thigh', '足.R', '右足D', '右足', 'Bip001 R Thigh', 'leg.R', 'R thight'),
+      shinL: pick('L_SUNE', 'L_Leg', 'ひざ.L', '左ひざD', '左ひざ', 'Bip001 L Calf', 'knee.L', 'L calf'),
+      shinR: pick('R_SUNE', 'R_Leg', 'ひざ.R', '右ひざD', '右ひざ', 'Bip001 R Calf', 'knee.R', 'R calf'),
+      frontL: pick('左前足D'),
+      frontR: pick('右前足D'),
+      frontKneeL: pick('左前ひざD'),
+      frontKneeR: pick('右前ひざD'),
+      whipL,
+      whipR,
       tail: tailBones,
       tentacles: tentacleBones,
       wingsL,
       wingsR,
+    }
+
+    // 模型正面已对齐 +Z。保存绑定姿态，将统一的身体转角换算到每根骨的父空间。
+    const { armL, armR } = this.rig
+    this.leftSign = armL && armR && armL.matrixWorld.elements[12] < armR.matrixWorld.elements[12] ? -1 : 1
+    for (const bone of Object.values(this.rig).flat()) {
+      if (!bone || this.joints.has(bone)) continue
+      const bind = bone.getWorldQuaternion(new THREE.Quaternion())
+      this.joints.set(bone, {
+        rest: bone.quaternion.clone(),
+        previous: bone.quaternion.clone(),
+        parentInverse: bone.quaternion.clone().multiply(bind.clone().invert()),
+        bind,
+      })
     }
 
     // 按真实躯干骨骼水平归中，避免长尾（哥莫拉）或大壳（加坦杰厄）把本体推偏
@@ -553,8 +588,7 @@ export class KaijuController {
       releaseModel(this.model)
       this.model = null
     }
-    this.restQuats.clear()
-    this.smoothQuats.clear()
+    this.joints.clear()
     this.meshes = []
     this.rig = null
     this.beamAnchorFrame = this.root
@@ -673,8 +707,8 @@ export class KaijuController {
 
     this.patrolPhase += dt
 
-    for (const [bone, quat] of this.restQuats) {
-      bone.quaternion.copy(quat)
+    for (const [bone, { rest }] of this.joints) {
+      bone.quaternion.copy(rest)
     }
 
     this.impactAge += dt
@@ -893,17 +927,13 @@ export class KaijuController {
       const bodyMotion = this.useActingMotion ? kaijuBodyMotion(this.state, this.stateTime, this.currentAttack) : 0
       const sweep = this.currentAttack === 'melee-high' ? 0.25 : this.currentAttack === 'melee-low' ? -0.2 : 0
       const breath = Math.sin(elapsedTime * 2.4)
-      if (this.rig.chest) {
-        this.rig.chest.rotation.x += breath * 0.045 + (this.recoilHeight === 'mid' ? -bodyHit * 0.26 : 0) + brace * 0.13
-        this.rig.chest.rotation.y += sweep * bodyMotion
-        this.rig.chest.rotation.z -= this.recoilSide * bodyHit * 0.09
-      }
-      if (this.rig.head) {
-        const headHitSnap = this.recoilHeight === 'high' ? bodyHit * 0.55 : bodyHit * 0.16
-        this.rig.head.rotation.y += Math.sin(elapsedTime * 1.4) * 0.09 + this.recoilSide * headHitSnap
-        this.rig.head.rotation.x -= headHitSnap * 0.65 + bodyMotion * 0.12
-        this.rig.head.rotation.y -= sweep * bodyMotion * 0.52
-      }
+      const rig = this.rig
+      this.turn(rig.chest,
+        breath * 0.045 + (this.recoilHeight === 'mid' ? -bodyHit * 0.26 : 0) + brace * 0.13,
+        sweep * bodyMotion, -this.recoilSide * bodyHit * 0.09)
+      const snap = this.recoilHeight === 'high' ? bodyHit * 0.55 : bodyHit * 0.16
+      this.turn(rig.head, -snap * 0.65 - bodyMotion * 0.12,
+        Math.sin(elapsedTime * 1.4) * 0.09 + this.recoilSide * snap - sweep * bodyMotion * 0.52)
 
       const step = Math.sin(this.stepPhase) * stride + chargeStep
       const crouch =
@@ -916,10 +946,23 @@ export class KaijuController {
       const leftBuckle = buckle * (this.recoilSide < 0 ? 0.3 : 1)
       const rightBuckle = buckle * (this.recoilSide > 0 ? 0.3 : 1)
       const weightTransfer = bodyMotion * (this.currentAttack === 'charge' ? 0.24 : 0.12)
-      if (this.rig.thighL) this.rig.thighL.rotation.x += crouch + leftBuckle + step * 0.28 + weightTransfer
-      if (this.rig.thighR) this.rig.thighR.rotation.x += crouch + rightBuckle - step * 0.28 - weightTransfer
-      if (this.rig.shinL) this.rig.shinL.rotation.x -= crouch + leftBuckle + Math.max(0, step) * 0.42 + weightTransfer
-      if (this.rig.shinR) this.rig.shinR.rotation.x -= crouch + rightBuckle + Math.max(0, -step) * 0.42 - weightTransfer
+      this.turn(rig.thighL, -crouch - leftBuckle - step * 0.28 - weightTransfer)
+      this.turn(rig.thighR, -crouch - rightBuckle + step * 0.28 + weightTransfer)
+      this.turn(rig.shinL, crouch + leftBuckle + Math.max(0, step) * 0.42 + weightTransfer)
+      this.turn(rig.shinR, crouch + rightBuckle + Math.max(0, -step) * 0.42 - weightTransfer)
+
+      if (rig.frontL && rig.frontR) {
+        // 四足对角交替着地，蓄力时屈肘，扑击时伸爪。
+        const reach = Math.max(0, bodyMotion) * 0.52
+        const fold = crouch + Math.max(0, -bodyMotion) * 0.23
+        this.turn(rig.frontL, fold + leftBuckle + step * 0.32 - reach)
+        this.turn(rig.frontR, fold + rightBuckle - step * 0.32 - reach)
+        this.turn(rig.frontKneeL, -fold - leftBuckle - Math.max(0, -step) * 0.38)
+        this.turn(rig.frontKneeR, -fold - rightBuckle - Math.max(0, step) * 0.38)
+      } else {
+        this.poseArm(rig.armL, rig.foreL, rig.handL, this.leftSign, breath, brace)
+        this.poseArm(rig.armR, rig.foreR, rig.handR, -this.leftSign, breath, brace)
+      }
 
       const open =
         this.state === 'roaring'
@@ -927,44 +970,51 @@ export class KaijuController {
           : this.state === 'grapple' || this.state === 'finisher-hit' || this.state === 'absorbing'
             ? 0.72 + 0.25 * Math.sin(elapsedTime * 18)
             : 0
-      if (this.rig.jaw) this.rig.jaw.rotation.x += open * 0.55 + Math.max(0, bodyMotion) * 0.23
-      const pincers = this.state === 'windup' ? Math.min(1, this.stateTime / this.encounter.windupDuration) : open
-      if (this.rig.clawL) this.rig.clawL.rotation.z += pincers * 0.55
-      if (this.rig.clawR) this.rig.clawR.rotation.z -= pincers * 0.55
+      const charging = this.state === 'windup' ? Math.min(1, this.stateTime / this.encounter.windupDuration) : 0
+      const fire = this.currentAttack === 'fireball' || this.currentAttack === 'dark-beam'
+      this.turn(rig.jaw, Math.max(open, fire ? charging : 0) * 0.55 + Math.max(0, bodyMotion) * 0.23)
+      const pincers = this.state === 'windup' ? charging : open
+      this.turn(rig.clawL, 0, 0, pincers * 0.55)
+      this.turn(rig.clawR, 0, 0, -pincers * 0.55)
 
-      this.poseArm(this.rig.armL, this.rig.foreL, this.rig.handL, 1, breath, brace)
-      this.poseArm(this.rig.armR, this.rig.foreR, this.rig.handR, -1, breath, brace)
-
-      // 机械哥莫拉/海帕杰顿长尾自然摆动
-      this.rig.tail.forEach((b, idx) => {
-        b.rotation.y += Math.sin(elapsedTime * 2.4 - idx * 0.42) * (0.045 + idx * 0.01)
-        b.rotation.y -= bodyMotion * Math.cos(idx * 0.42) * (0.06 + Math.abs(sweep) * 0.3)
+      rig.tail.forEach((b, idx) => {
+        const sway = Math.sin(elapsedTime * 2.4 - idx * 0.42) * (0.045 + idx * 0.01)
+        this.turn(b, 0, sway - bodyMotion * Math.cos(idx * 0.42) * (0.06 + Math.abs(sweep) * 0.3))
       })
-      // 加恩Q 触手 & 加坦杰厄触手波动
       const tentacleAmp = this.state === 'attack' || this.state === 'windup' ? 0.22 : 0.1
-      this.rig.tentacles.forEach((b, idx) => {
-        b.rotation.z += Math.sin(elapsedTime * 3.4 + idx * 0.55) * tentacleAmp
-        b.rotation.x += Math.cos(elapsedTime * 2.8 + idx * 0.4) * tentacleAmp * 0.85
-        b.rotation.x += bodyMotion * (this.currentAttack === 'melee-low' ? 0.28 : -0.24)
-        b.rotation.z += sweep * bodyMotion * Math.cos(idx * 0.55)
+      rig.tentacles.forEach((b, idx) => {
+        this.turn(b, Math.cos(elapsedTime * 2.8 + idx * 0.4) * tentacleAmp * 0.85 +
+          bodyMotion * (this.currentAttack === 'melee-low' ? 0.28 : -0.24), 0,
+          Math.sin(elapsedTime * 3.4 + idx * 0.55) * tentacleAmp + sweep * bodyMotion * Math.cos(idx * 0.55))
       })
-      // 海帕杰顿光翼振翅律动
-      const wingFlap = this.state === 'windup' || this.state === 'roaring' ? 0.16 : 0.06
-      this.rig.wingsL.forEach((b, idx) => {
-        b.rotation.y += Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap + bodyMotion * 0.12
-      })
-      this.rig.wingsR.forEach((b, idx) => {
-        b.rotation.y -= Math.sin(elapsedTime * 4.2 - idx * 0.3) * wingFlap + bodyMotion * 0.12
-      })
+      for (const side of [1, -1]) {
+        const whip = side > 0 ? rig.whipL : rig.whipR
+        whip.forEach((b, idx) => {
+          const wave = Math.sin(elapsedTime * 4 - idx * 0.62)
+          this.turn(b, wave * 0.06 - bodyMotion * 0.14 * Math.cos(idx * 0.48), side * sweep * bodyMotion * 0.36)
+        })
+        const wings = side > 0 ? rig.wingsL : rig.wingsR
+        const flap = this.state === 'windup' || this.state === 'roaring' ? 0.16 : 0.06
+        wings.forEach((b, idx) => {
+          this.turn(b, 0, side * (Math.sin(elapsedTime * 4.2 - idx * 0.3) * flap + bodyMotion * 0.12))
+        })
+      }
 
       const blend = 1 - Math.exp(-dt * 18)
-      for (const [bone, prevQ] of this.smoothQuats) {
-        prevQ.slerp(bone.quaternion, blend)
-        bone.quaternion.copy(prevQ)
+      for (const [bone, { previous }] of this.joints) {
+        previous.slerp(bone.quaternion, blend)
+        bone.quaternion.copy(previous)
       }
     }
 
     this.root.updateMatrixWorld(true)
+  }
+
+  private turn(bone: THREE.Bone | null, x: number, y = 0, z = 0) {
+    if (!bone) return
+    const joint = this.joints.get(bone)!
+    this.jointDelta.setFromEuler(this.jointAngles.set(x, y, z))
+    bone.quaternion.copy(joint.parentInverse).multiply(this.jointDelta).multiply(joint.bind)
   }
 
   private poseArm(

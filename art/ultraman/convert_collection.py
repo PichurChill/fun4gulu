@@ -10,6 +10,19 @@ import convert_hd_monsters as monster
 
 ROOT = Path(hero.REPO_ROOT) / "资源/奥特曼与怪兽高清大合集"
 HEROES = {
+    "zoffy": "ゾフィー",
+    "ultraseven": "ウルトラセブン",
+    "jack": "ウルトラマンジャック",
+    "ace": "ウルトラマンエース",
+    "taro": "ウルトラマンタロウ",
+    "fatherUltra": "ウルトラの父",
+    "motherUltra": "ウルトラの母",
+    "leo": "ウルトラマンレオ",
+    "astra": "アストラ",
+    "king": "ウルトラマンキング（マントなし）",
+    "ultra80": "ウルトラマン80",
+    "yullian": "ユリアン",
+    "joneus": "ウルトラマンジョーニアス",
     "ultraman": "ウルトラマン-Ctype",
     "triggerTruth": "トリガートゥルース",
     "neos": "ウルトラマンネオス",
@@ -46,6 +59,8 @@ HEROES = {
     "guilArc": "闇戦士　ギルアーク",
 }
 MONSTERS = {
+    "verokron": "ミサイル超獣ベロクロン",
+    "doragory": "蛾超獣ドラゴリー",
     "gomora2005": "古代怪獣ゴモラ（2005）",
     "reibrad": "究極生命体 レイブラッド星人",
     "redKing2": "どくろ怪獣　レッドキング二代目（爆弾なし）",
@@ -132,6 +147,9 @@ def convert_pmx(key, path):
     for m in data["materials"]:
         if m["texture"]:
             directory = path.parent
+            if key == "leo" and m["name"] == "顔":
+                # 同包双人模型共用脸部与腹部的银色材质，雷欧仍引用旧文件名。
+                m["texture"] = r"テクスチャ\顔・腹部.jpg"
             if key == "deckerDynamic" and m["name"] == "背びれ":
                 # 动态型背鳍引用同系列闪亮型的原贴图。
                 flash, = ROOT.rglob(HEROES["decker"] + ".pmx")
@@ -158,7 +176,8 @@ def convert_pmx(key, path):
     for weights in data["weights"]:
         for j, (index, weight) in enumerate(weights):
             while bones[index]["name"] not in hero.PMX_TO_STD_BONE:
-                if bones[index]["name"] == "移動" and key == "regulos":
+                # 标准骨架以 hip 承接源模型的骨盆和中心节点。
+                if (key, bones[index]["name"]) in {("king", "腰"), ("yullian", "センター"), ("regulos", "移動")}:
                     index = next(b["idx"] for b in bones if b["name"] == "下半身")
                     break
                 index = bones[index]["parent"]

@@ -78,6 +78,8 @@ interface HitFlare {
 interface LimbMotionTrail {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
   history: THREE.Vector3[]
+  sampleAge: number
+  progress: number
   active: boolean
   fade: number
 }
@@ -107,6 +109,7 @@ const SLASH_POOL_SIZE = 8
 const FLARE_POOL_SIZE = 12
 const TRAIL_SLOTS = ['handL', 'handR', 'footL', 'footR'] as const
 const TRAIL_POINTS = 10
+const TRAIL_SAMPLE_INTERVAL = 1 / 80
 
 function makeStarFlareTexture(): THREE.CanvasTexture {
   const size = 128
@@ -722,6 +725,8 @@ export class BattleEffects {
       this.limbTrails.set(slot, {
         mesh,
         history: Array.from({ length: TRAIL_POINTS }, () => new THREE.Vector3()),
+        sampleAge: 0,
+        progress: 0,
         active: false,
         fade: 0,
       })
@@ -1108,19 +1113,30 @@ export class BattleEffects {
     for (const slot of TRAIL_SLOTS) {
       const tr = this.limbTrails.get(slot)!
       const hand = slot === 'handL' || slot === 'handR'
-      const active = limb === slot && progress >= 0.12 && progress <= (hand ? 0.56 : 0.62)
+      const active = limb === slot && progress <= (hand ? 0.46 : 0.56)
       if (!active && tr.fade === 0) continue
       if (active) {
         const side = slot === 'handL' || slot === 'footL' ? 'left' : 'right'
-        const worldPos = hand ? hero.getFistOrigin(side) : hero.getFootOrigin(side)
-        if (!tr.active) {
+        const worldPos = hand ? hero.getKnucklePosition(side) : hero.getFootOrigin(side)
+        // 首点紧跟拳峰，其余点按固定时间采样，低帧时也不会把上一拳连成一条长线。
+        if (!tr.active || progress < tr.progress) {
           for (const p of tr.history) p.copy(worldPos)
-        } else {
-          for (let i = tr.history.length - 1; i > 0; i--) {
-            tr.history[i]!.copy(tr.history[i - 1]!)
+          tr.sampleAge = 0
+          tr.fade = 0
+        } else if (dt > 0) {
+          const elapsed = tr.sampleAge + dt
+          const count = Math.floor(elapsed / TRAIL_SAMPLE_INTERVAL)
+          tr.sampleAge = elapsed - count * TRAIL_SAMPLE_INTERVAL
+          for (let i = tr.history.length - 1; i > 0 && count > 0; i--) {
+            if (i > count) tr.history[i]!.copy(tr.history[i - count]!)
+            else {
+              const age = tr.sampleAge + (i - 1) * TRAIL_SAMPLE_INTERVAL
+              tr.history[i]!.lerpVectors(worldPos, tr.history[0]!, age / dt)
+            }
           }
           tr.history[0]!.copy(worldPos)
         }
+        tr.progress = progress
         tr.active = true
         tr.fade = Math.min(1, tr.fade + dt * 16)
         tr.mesh.material.uniforms.uColor!.value.setHex(hand ? handColor : 0xf97316)
@@ -1226,12 +1242,13 @@ export class BattleEffects {
     euler: [number, number, number],
     scale = 1.15,
     spinDir = 1,
+    duration = 0.24,
   ) {
     const slot = this.slashes[this.slashCursor]!
     this.slashCursor = (this.slashCursor + 1) % SLASH_POOL_SIZE
     slot.active = true
     slot.life = 0
-    slot.maxLife = 0.24
+    slot.maxLife = duration
     slot.spinZ = spinDir * 4.2
     slot.mesh.position.copy(center)
     slot.mesh.rotation.set(euler[0], euler[1], euler[2])

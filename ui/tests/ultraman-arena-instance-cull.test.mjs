@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createJiti } from 'jiti'
-import { Box3, BoxGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three'
+import { Box3, BoxGeometry, Frustum, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Texture, Vector3 } from 'three'
 
 const load = createJiti(import.meta.url)
 const { ArenaManager } = load('../src/games/ultraman/environment.ts')
@@ -60,4 +60,26 @@ test('foreground props clear the actor sightline and return when behind the acto
   assert.ok(arena.stageInstancedMeshes.every(mesh => mesh.count === 0))
   arena.cullStaticInstances(camera, [new Vector3(0, 0, -4)])
   assert.ok(arena.stageInstancedMeshes.every(mesh => mesh.count === 1))
+})
+
+test('mobile preload skips replaced props and facade towers keep one textured batch', () => {
+  const arena = Object.assign(Object.create(ArenaManager.prototype), {
+    mobile: true, stageDisposableGeos: [], stageDisposableMats: [],
+    fixtures: new Group(), stageInstancedMeshes: [], staticInstanceBatches: [],
+  })
+  const mobile = arena.preloadUrls()
+  assert.equal(mobile.length, 7)
+  assert.ok(mobile.some(url => url.endsWith('building_ruined_hq.glb')))
+  assert.ok(!mobile.some(url => /tower_|pylon|vehicle|rubble/.test(url)))
+  const debris = arena.concreteDebris()
+  assert.equal(debris.geometry.index.count / 3, 60)
+  const map = new Texture()
+  const tower = arena.facadeTower(map, 15.4, 53.73, 17.1, 0xacc7dc)
+  arena.placeAssetBatch(tower, [{ x: 0, y: 0, z: -50, rotY: 0 }, { x: 40, y: 0, z: -20, rotY: 1 }])
+  assert.equal(arena.stageInstancedMeshes.length, 1)
+  assert.equal(tower.material.map, map)
+  assert.equal(tower.geometry.index.count, 36)
+  assert.ok(Math.abs(arena.staticInstanceBatches[0].bounds[0].min.y) < 1e-5)
+  arena.mobile = false
+  assert.equal(arena.preloadUrls().length, 12)
 })

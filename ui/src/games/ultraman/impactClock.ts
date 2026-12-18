@@ -3,18 +3,20 @@ export class ImpactClock {
   private stopLeft = 0
   private recoilAge = Infinity
   private strength = 0
+  private direction = 0
 
   reset() {
     this.stopLeft = 0
     this.recoilAge = Infinity
   }
 
-  hit(seconds: number) {
+  hit(seconds: number, side?: 'left' | 'right') {
     const duration = Math.min(seconds, 0.085)
     // 同帧多处接触只取最强一次，避免连击叠加停顿。
     if (duration <= this.stopLeft) return
     this.stopLeft = duration
     this.strength = duration / 0.085
+    this.direction = side === 'left' ? -1 : side === 'right' ? 1 : 0
     this.recoilAge = 0
   }
 
@@ -23,6 +25,10 @@ export class ImpactClock {
     this.stopLeft -= stopped
     this.recoilAge += seconds
     return seconds - stopped * 0.84
+  }
+
+  get lateralRecoil() {
+    return this.direction * this.recoil * 0.22
   }
 
   /** 沿镜头轴短促回弹，每帧从原始镜位计算，结束时速度与位移都归零。 */

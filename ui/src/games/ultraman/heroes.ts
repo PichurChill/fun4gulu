@@ -181,6 +181,19 @@ const COLLECTION_HEROES = {
   hudra: 0x8967df,
   evilTrigger: 0x9269db,
   guilArc: 0xb157bd,
+  zoffy: 0x7bd8ff,
+  ultraseven: 0x65eca6,
+  jack: 0x72caff,
+  ace: 0xfcb957,
+  taro: 0xf54b37,
+  fatherUltra: 0x64d4eb,
+  motherUltra: 0xf7adb7,
+  leo: 0xf94732,
+  astra: 0xffc259,
+  king: 0xb295ff,
+  ultra80: 0x58c5ff,
+  yullian: 0xf991a3,
+  joneus: 0x78d7ff,
 }
 
 function collectionHero(id: keyof typeof COLLECTION_HEROES): HeroProfile {
