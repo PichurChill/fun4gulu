@@ -37,3 +37,7 @@ __screenshots__/
 
 # Vite
 *.timestamp-*-*.mjs
+
+# Python 缓存与本地大体量原始素材（799MB 高清合集只留本地）
+__pycache__/
+资源/奥特曼与怪兽高清大合集/
