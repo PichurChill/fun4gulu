@@ -1,27 +1,47 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PointerStrum, BandGestures } from '../src/games/air-piano/band-gesture.ts'
+import { Motion } from '../src/games/air-piano/gesture.ts'
+import { BandGestures } from '../src/games/air-piano/band-gesture.ts'
 import { handFixture } from './air-hand-fixture.ts'
 
-function sweep(ys: number[]) {
-  const guitar = new PointerStrum()
-  return ys.flatMap((y, i) => {
-    const hit = guitar.update({ x: 0.5, y, time: i * 50 })
-    return hit ? [hit] : []
-  })
-}
 const curl = [0, 0.33, 0, 0, 0]
 
-test('保留触屏、鼠标向上和向下扫弦备用玩法', () => {
-  const hits = sweep([
-    0.25, 0.25, 0.35, 0.5, 0.66, 0.74, 0.85, 0.85, 0.85, 0.7, 0.55, 0.4, 0.3, 0.25, 0.25,
-  ])
+test('自由滑动以转向计拍，长划不倍速，速度决定力度', () => {
+  const move = new Motion()
+  const y = (y: number, time: number) => move.update({ x: 0, y, time }, 100)
+  assert.equal(y(0, 0), undefined)
+  assert.equal(y(4, 30), undefined)
+  const first = y(60, 160)!
+  assert.equal(first.contour, -1)
+  assert.equal(first.pulse, true)
+  assert.equal(y(125, 200)!.pulse, false)
+  const up = y(60, 240)!
+  assert.equal(up.contour, 1)
+  assert.ok(up.pulse && up.velocity > first.velocity)
+  assert.equal(y(150, 800), undefined)
+})
+
+test('不做特定指法也能同时挥手，静止、抖动、重入不触发', () => {
+  const game = new BandGestures()
+  const frame = (t: number, d: number) =>
+    game.update(
+      [handFixture('Right', undefined, 0.25 + d), handFixture('Right', undefined, 0.75 - d)],
+      t,
+      ['piano', 'kalimba'],
+      true,
+    ).moves
+  assert.deepEqual(frame(0, 0), [])
+  for (let i = 1; i < 21; i++) assert.deepEqual(frame(i * 40, Math.sin(i) * 0.003), [])
+  assert.deepEqual(frame(840, 0.04), [])
+  assert.deepEqual(frame(880, 0.08), [])
   assert.deepEqual(
-    hits.map((hit) => hit.direction),
-    [1, -1],
+    frame(920, 0.02).map((m) => [m.player, m.contour]),
+    [
+      [0, -1],
+      [1, 1],
+    ],
   )
-  assert.ok(hits.every((hit) => hit.key === 2 && hit.velocity >= 0.25 && hit.velocity <= 1))
-  assert.equal(sweep([0.5, 0.53, 0.6, 0.62, 0.65, 0.66]).length, 0)
+  assert.deepEqual(frame(1200, 0), [])
 })
 
 test('同一只手在任意位置做相同动作，声部与音高不变', () => {
@@ -182,4 +202,61 @@ test('双人快速吉他和鼓互不节流，30 FPS 逐帧保留快速下拍', (
   }
   assert.equal(guitar, 24)
   assert.equal(drums, 14)
+})
+
+test('单向调整姿势、慢速漂移和单帧跳点都不会启动演奏，乐器检测不能绕过确认', () => {
+  for (const id of ['piano', 'guitar', 'drums', 'guzheng', 'erhu', 'violin', 'kalimba'] as const) {
+    const game = new BandGestures()
+    const frame = (t: number, d: number) =>
+      game.update([handFixture('Right', undefined, 0.35 + d, 0.4 + d)], t, [id], false).moves
+    for (let i = 0; i < 50; i++) assert.deepEqual(frame(i * 45, Math.min(i, 8) * 0.02), [], id)
+    for (let i = 50; i < 120; i++) assert.deepEqual(frame(i * 45, 0.16 - (i - 50) * 0.0004), [], id)
+    game.reset()
+    for (const [i, d] of [0, 0, 0.08, 0, 0, 0].entries()) assert.deepEqual(frame(i * 45, d), [], id)
+  }
+})
+
+test('任意乐器可通过来回挥手、画圈起奏，一只手每帧最多一条演奏输入', () => {
+  for (const id of ['piano', 'guitar', 'drums', 'guzheng', 'erhu', 'violin', 'kalimba'] as const) {
+    const game = new BandGestures()
+    for (const circle of [false, true]) {
+      game.reset()
+      let pulses = 0
+      for (let i = 0; i < 60; i++) {
+        const angle = (i * Math.PI) / 10
+        const hand = handFixture(
+          'Right',
+          undefined,
+          0.5 + 0.09 * Math.sin(angle),
+          circle ? 0.5 + 0.09 * Math.cos(angle) : 0.5,
+        )
+        const { moves } = game.update([hand], i * 45, [id], false)
+        assert.ok(moves.length <= 1)
+        if (moves[0]?.pulse) pulses++
+      }
+      assert.ok(pulses >= 3, id + ' ' + circle + ' ' + pulses)
+    }
+  }
+})
+
+test('弹指直接起奏，手指保持原姿势不续奏，识别丢失后不会继承上次挥手', () => {
+  const game = new BandGestures()
+  const moves = [false, false, true, true, true, true, true, true].flatMap(
+    (pressed, i) =>
+      game.update([handFixture('Right', pressed ? curl : undefined)], i * 45, ['piano'], false)
+        .moves,
+  )
+  assert.equal(moves.length, 1)
+  assert.equal(moves[0]!.pulse, true)
+  game.reset()
+  const wave = (t: number, x: number) =>
+    game.update([handFixture('Right', undefined, x)], t, ['piano'], false).moves
+  wave(0, 0.45)
+  wave(45, 0.49)
+  wave(90, 0.55)
+  assert.equal(wave(135, 0.45).length, 1)
+  game.update([], 180, ['piano'], false)
+  assert.deepEqual(wave(225, 0.4), [])
+  assert.deepEqual(wave(270, 0.47), [])
+  assert.deepEqual(wave(315, 0.53), [])
 })

@@ -1,2057 +1,796 @@
 .cloud-piano {
-  --ink: #315b62;
+  --ink: #243e55;
+  --mint: #68d8bd;
   --paper: #fffdf4;
   position: fixed;
-  z-index: 2000;
   inset: 0;
+  z-index: 2000;
   overflow: auto;
-  color: var(--ink);
-  background: #e1f2ee;
-  font-family:
-    'Avenir Next Rounded', 'Hiragino Maru Gothic ProN', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  padding: 24px clamp(14px, 4vw, 64px) 22px;
   isolation: isolate;
+  background: linear-gradient(#96dcfa, #cef2ff 53%, #e6f8fc);
+  font:
+    700 16px/1.35 'Avenir Next Rounded',
+    'Hiragino Maru Gothic ProN',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--ink);
+  cursor: auto;
   -webkit-tap-highlight-color: transparent;
 }
-.cloud-piano *,
-.cloud-piano *::before,
-.cloud-piano *::after {
-  box-sizing: border-box;
-}
-.cloud-piano button,
-.cloud-piano a {
-  font: inherit;
+.cloud-piano :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  margin: 0;
+  padding: 0;
+  text-decoration: none;
   user-select: none;
+  touch-action: manipulation;
 }
-.cloud-piano button:focus-visible,
-.cloud-piano a:focus-visible {
-  outline: 4px solid #315b62;
-  outline-offset: 5px;
+.cloud-piano :is(button, a):focus-visible {
+  outline: 4px solid #1b65aa;
+  outline-offset: 3px;
 }
-.sky-doodles {
+.cloud-piano :is(button, a):active {
+  transform: translateY(2px);
+}
+@media (min-width: 1600px) and (min-height: 1050px) {
+  .cloud-piano .band-layout {
+    width: min(86%, 1450px);
+  }
+  .cloud-piano .stage-area {
+    max-height: 490px;
+  }
+  .cloud-piano .desks {
+    width: min(95%, 1100px);
+  }
+  .cloud-piano .band-controls {
+    width: 990px;
+    margin-block: 23px 32px;
+  }
+  .cloud-piano .desk {
+    padding: 22px 30px 32px;
+  }
+  .cloud-piano .instruments button {
+    min-height: 70px;
+  }
+}
+.band-sky {
   position: fixed;
   inset: 0;
-  z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse at 20% 5%, #fff8db9c, transparent 46%),
-    linear-gradient(165deg, #d7ecec 5%, #edf7e7 80%);
+  z-index: -1;
 }
-.sky-doodles::after {
-  content: '';
+.band-sky i {
   position: absolute;
-  width: 110%;
-  height: 25%;
-  bottom: -16%;
-  left: -5%;
-  border-radius: 50% 50% 0 0;
-  background: #bfddd0;
-  transform: rotate(-4deg);
-}
-.sky-sun {
-  position: absolute;
-  font-size: 150px;
-  right: 5%;
-  top: 9%;
-  color: #edbd58;
-  transform: rotate(-12deg);
-  opacity: 0.65;
-}
-.doodle {
-  position: absolute;
-  font-size: 48px;
-  color: #96b9b6;
-  transform: rotate(-18deg);
-}
-.d1 {
-  left: 7%;
+  width: 21vw;
+  height: 6vw;
+  left: -7%;
   top: 30%;
+  background: #fff;
+  border-radius: 9vw;
+  opacity: 0.5;
 }
-.d2 {
-  right: 7%;
-  bottom: 19%;
-  transform: rotate(17deg);
-}
-.d3 {
-  left: 12%;
-  top: 65%;
-  color: #c2b979;
-}
-.puff {
-  position: absolute;
-  width: 170px;
-  height: 44px;
-  background: #ffffff80;
-  border-radius: 80px;
-  transform: rotate(-5deg);
-}
-.puff::before,
-.puff::after {
-  content: '';
-  background: inherit;
-  border-radius: 50%;
-  position: absolute;
-  bottom: 10px;
-  width: 70px;
-  height: 70px;
-  left: 24px;
-}
-.puff::after {
-  width: 90px;
-  height: 90px;
-  left: 65px;
-}
-.p1 {
-  top: 12%;
-  left: -40px;
-}
-.p2 {
-  top: 42%;
-  right: -70px;
-  transform: scale(0.8);
-}
-.piano-nav {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  max-width: 1200px;
-  margin: auto;
-}
-.piano-tools {
-  display: flex;
-  gap: 10px;
-}
-.piano-pill {
-  border: 1.5px solid #97b3aa;
-  background: #fffdf4d9;
-  border-radius: 30px;
-  padding: 10px 18px;
-  color: var(--ink);
-  text-decoration: none;
-  font-weight: 700;
-  box-shadow: 0 3px 0 #a5c5bb50;
-  min-height: 44px;
-}
-.help-button {
-  width: 44px;
-  padding: 0;
-  font-weight: 900;
-}
-.piano-title {
-  position: relative;
-  text-align: center;
-  margin: 10px auto 23px;
-  width: fit-content;
-}
-.eyebrow {
-  color: #668c83;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 3px;
-}
-.piano-title h1 {
-  font-size: clamp(32px, 4vw, 48px);
-  font-weight: 900;
-  letter-spacing: 2px;
-  margin: 8px 0 7px;
-  line-height: 1.2;
-}
-.piano-title h1 span {
-  color: #cf785e;
-}
-.piano-title h1 i {
-  font-size: 36px;
-  position: absolute;
-  right: -32px;
-  top: 16px;
-  color: #e3ad46;
-  transform: rotate(15deg);
-}
-.piano-title p {
-  font-size: 14px;
-  margin: 0;
-  letter-spacing: 1px;
-  color: #5a7c74;
-}
-.piano-shell {
-  max-width: 1000px;
-  margin: 0 auto;
-  background: var(--paper);
-  border-radius: 32px;
-  padding: 18px 22px 0;
-  border: 2px solid #fff;
-  box-shadow:
-    0 12px 0 #a8c8bd,
-    0 20px 35px #4e797522;
-  position: relative;
-}
-.orchestra {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  justify-content: space-between;
-  min-height: 69px;
-  padding: 0 6px 10px;
-  border-bottom: 1px dashed #d8ded0;
-}
-.band-card {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-}
-.band-card strong {
-  font-size: 15px;
-}
-.band-card p {
-  font-size: 12px;
-  color: #799087;
-  margin: 4px 0 0;
-}
-.band-cloud {
-  width: 63px;
-  height: 43px;
-  background: #e3efeb;
-  border-radius: 25px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  transform: rotate(-6deg);
-  margin-top: 5px;
-  flex-shrink: 0;
-}
-.band-cloud::before,
-.band-cloud::after {
-  content: '';
-  background: inherit;
-  position: absolute;
-  border-radius: 100%;
-  width: 34px;
-  height: 34px;
-  top: -10px;
-  left: 7px;
-  z-index: -1;
-}
-.band-cloud::after {
-  width: 29px;
-  height: 29px;
-  left: 30px;
-  top: -5px;
-}
-.cloud-eyes {
-  font-size: 21px;
-  letter-spacing: 5px;
-  line-height: 15px;
-  padding-left: 5px;
-}
-.cloud-mouth {
-  line-height: 10px;
-  font-size: 23px;
-}
-.band-cloud i {
-  position: absolute;
-  right: -9px;
-  top: -10px;
-  color: #ddad46;
-  font-size: 26px;
-}
-.band-cloud.dancing {
-  animation: cloud-bob 0.55s ease-in-out 2;
-}
-.beat-block {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-.beat-block span {
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 50%;
-  background: #edf1e6;
-  color: #90a399;
-  font-size: 23px;
-  line-height: 1;
-}
-.beat-block span.filled {
-  background: #edbc57;
-  color: #775f30;
-}
-.beat-block small {
-  font-size: 11px;
-  color: #799087;
-  margin-left: 5px;
-  white-space: nowrap;
-}
-.band-toggle {
-  border: 1.5px solid #c5d6c6;
-  background: transparent;
-  border-radius: 20px;
-  padding: 9px 12px;
-  color: var(--ink);
-  font-size: 12px !important;
-  font-weight: 700 !important;
-  white-space: nowrap;
-  min-height: 40px;
-}
-.band-toggle[aria-pressed='true'] {
-  background: #edf5e5;
-}
-.piano-stage {
-  height: clamp(190px, 24vh, 260px);
-  position: relative;
-  overflow: hidden;
-}
-.stage-message {
-  position: absolute;
-  top: 15px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 14px;
-  z-index: 3;
-  color: #66887b;
-  font-weight: 650;
-  pointer-events: none;
-}
-.little-star {
-  color: #d4ad54;
-  margin-right: 9px;
-}
-.key-lanes {
-  position: absolute;
-  inset: 47px 0 0;
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 9px;
-  pointer-events: none;
-}
-.key-lanes > div {
-  border-radius: 28px 28px 0 0;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--key-color) 8%, transparent));
-  position: relative;
-  border-left: 1px dashed #e5e8dc;
-}
-.key-lanes > div:first-child {
-  border-left: 0;
-}
-.key-lanes > div.lit {
-  background: linear-gradient(transparent, color-mix(in srgb, var(--key-color) 25%, transparent));
-}
-.key-lanes span {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: var(--key-color);
-  font-size: 26px;
-  opacity: 0.35;
-}
-.demo-finger {
-  position: absolute;
-  top: 29%;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  opacity: 0.8;
-  pointer-events: none;
-}
-.demo-finger span {
-  font-family: sans-serif;
-  font-size: 44px;
-  color: #b68959;
-  animation: air-tap 2.8s ease-in-out infinite;
-}
-.demo-finger i {
-  font-style: normal;
-  font-size: 23px;
-  color: #96b6aa;
-}
-.piano-keybed {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  padding: 10px 10px 20px;
-  background: #e9e5d9;
-  border-radius: 21px 21px 16px 16px;
-  border: 1px solid #e4decf;
-}
-.piano-key {
-  height: 155px;
-  border: 0;
-  border-radius: 14px 14px 20px 20px;
-  background: linear-gradient(#fffdf8 64%, #f6f0e2);
-  color: var(--ink);
-  box-shadow:
-    0 9px 0 color-mix(in srgb, var(--key-color) 85%, #927769),
-    0 10px 3px #68776740;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  touch-action: none;
-  transition:
-    transform 0.1s,
-    box-shadow 0.1s;
-}
-.piano-key:active,
-.piano-key.pressed {
-  transform: translateY(6px);
-  box-shadow: 0 3px 0 var(--key-color);
-  background: color-mix(in srgb, var(--key-color) 20%, #fffdf8);
-}
-.key-character {
-  width: 66px;
-  height: 58px;
-  border-radius: 27px 27px 22px 22px;
-  background: color-mix(in srgb, var(--key-color) 75%, #fff);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  margin: 0 0 10px;
-}
-.key-character::before,
-.key-character::after {
+.band-sky i:before,
+.band-sky i:after {
   content: '';
   position: absolute;
-  top: 15px;
-  width: 15px;
-  height: 15px;
-  background: inherit;
-  border-radius: 50%;
-  left: -6px;
-}
-.key-character::after {
-  left: auto;
-  right: -6px;
-}
-.key-character i {
-  font-style: normal;
-  position: absolute;
-  top: -14px;
-  color: var(--key-color);
-  font-size: 22px;
-  text-shadow: 1px 1px 0 #fff;
-}
-.key-character b {
-  font-size: 20px;
-  letter-spacing: 9px;
-  line-height: 16px;
-  padding-left: 9px;
-  font-weight: 700;
-}
-.key-character em {
-  font-style: normal;
-  font-size: 25px;
-  line-height: 15px;
-}
-.piano-key strong {
-  font-size: 23px;
-  font-weight: 850;
-  letter-spacing: 0.5px;
-}
-.piano-key kbd {
-  font-family: inherit;
-  font-size: 10px;
-  position: absolute;
-  right: 10px;
-  bottom: 9px;
-  color: #86988b;
-  border: 1px solid #d7ddd0;
-  border-radius: 4px;
-  width: 18px;
-  height: 18px;
-  line-height: 17px;
-}
-.flying-note {
-  position: absolute;
-  bottom: 0;
-  font-size: 35px;
-  z-index: 6;
-  pointer-events: none;
-  animation: note-rise 1.4s ease-out both;
-}
-.flying-note i {
-  font-size: 23px;
-  margin-left: 7px;
-}
-.piano-base {
-  display: flex;
-  justify-content: space-between;
-  padding: 17px 12px 15px;
-  font-size: 11px;
-  color: #829184;
-  letter-spacing: 0.5px;
-}
-.piano-base span:first-child {
-  color: #769d8c;
-  font-weight: 650;
-}
-.piano-bottom {
-  max-width: 990px;
-  margin: 31px auto 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-.how-to {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-.step-number {
-  height: 29px;
-  width: 29px;
-  display: grid;
-  place-items: center;
-  border: 1.5px dashed #97b3a7;
-  border-radius: 50%;
-  color: #6e9283;
-  flex-shrink: 0;
-  font-size: 13px;
-  font-weight: 800;
-}
-.how-to p {
-  margin: 0 16px 0 0;
-}
-.how-to strong {
-  font-size: 14px;
-}
-.how-to small {
-  display: block;
-  font-size: 11px;
-  color: #79978b;
-  margin-top: 4px;
-}
-.camera-box {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  margin: 9px auto 0;
-}
-.camera-preview {
-  height: 44px;
-  width: 60px;
-  overflow: hidden;
-  border: 3px solid #fffdf4;
-  border-radius: 14px;
-  background: #c6dfd5;
-  position: relative;
-  flex-shrink: 0;
-}
-.camera-preview video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  transform: scaleX(-1);
-  opacity: 0;
-}
-.camera-preview.live video {
-  opacity: 1;
-}
-.camera-preview > span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 28px;
-  color: #799b8a;
-}
-.camera-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-start;
-}
-.camera-button {
-  border: 0;
-  color: white;
-  background: #487c70;
-  padding: 11px 17px;
-  border-radius: 14px;
-  box-shadow: 0 4px 0 #356456;
-  font-size: 13px !important;
-  font-weight: 750 !important;
-  min-height: 42px;
-}
-.camera-button.stop {
-  background: #e5eee4;
-  color: #406d60;
-  box-shadow: 0 3px 0 #aac7b7;
-}
-.camera-controls small {
-  font-size: 11px;
-  color: #496e62;
-  text-align: left;
-}
-.privacy-note {
-  font-size: 10px;
-  max-width: 1000px;
-  text-align: center;
-  line-height: 1.7;
-  color: #708f81;
-  margin: 20px auto 0;
-}
-.piano-notice {
-  max-width: 1000px;
-  background: #fff0ce;
-  border-radius: 14px;
-  padding: 13px 18px;
-  margin: 20px auto 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #755735;
-}
-.piano-help {
-  position: relative;
-  max-width: 1000px;
-  margin: 15px auto;
-  padding: 20px 25px;
-  border-radius: 22px;
-  background: #fffdf4;
-  border: 1.5px solid #b5cbbf;
-}
-.piano-help > .piano-pill {
-  float: right;
-}
-.piano-help h2 {
-  font-size: 20px;
-}
-.piano-help p {
-  line-height: 1.8;
-  font-size: 14px;
-  margin: 10px 0;
-}
-@keyframes note-rise {
-  0% {
-    transform: translate(-50%, 0) rotate(-15deg);
-    opacity: 1;
-  }
-  100% {
-    transform: translate(-30%, -170px) rotate(15deg);
-    opacity: 0;
-  }
-}
-@keyframes air-tap {
-  0%,
-  30%,
-  100% {
-    transform: translateY(-7px) rotate(-12deg);
-  }
-  55%,
-  67% {
-    transform: translateY(38px) rotate(9deg);
-  }
-}
-@keyframes cloud-bob {
-  50% {
-    transform: rotate(6deg) translateY(-4px);
-  }
-}
-@media (min-width: 1500px) and (min-height: 900px) {
-  .piano-title {
-    margin-top: 20px;
-    margin-bottom: 28px;
-  }
-  .piano-stage {
-    height: 270px;
-  }
-  .piano-key {
-    height: 175px;
-  }
-  .piano-bottom {
-    margin-top: 40px;
-  }
-}
-@media (max-width: 760px) {
-  .cloud-piano {
-    padding: 15px 16px 20px;
-  }
-  .piano-title {
-    margin: 19px auto 22px;
-  }
-  .piano-title h1 {
-    font-size: 34px;
-  }
-  .piano-title p {
-    font-size: 12px;
-  }
-  .piano-pill {
-    padding: 8px 13px;
-    font-size: 12px !important;
-    min-height: 40px;
-  }
-  .help-button {
-    width: 40px;
-  }
-  .piano-shell {
-    padding: 14px 12px 0;
-    border-radius: 25px;
-  }
-  .band-card {
-    gap: 10px;
-  }
-  .band-card strong {
-    font-size: 12px;
-  }
-  .band-card p {
-    font-size: 10px;
-  }
-  .band-cloud {
-    width: 47px;
-    height: 35px;
-    transform: scale(0.85);
-    margin-left: -4px;
-  }
-  .orchestra {
-    gap: 8px;
-    padding: 0 0 10px;
-    min-height: 59px;
-  }
-  .beat-block {
-    gap: 3px;
-  }
-  .beat-block span {
-    width: 17px;
-    height: 17px;
-    font-size: 17px;
-  }
-  .beat-block small {
-    display: none;
-  }
-  .band-toggle {
-    font-size: 10px !important;
-    padding: 7px 8px;
-    min-height: 34px;
-  }
-  .piano-stage {
-    height: 205px;
-  }
-  .stage-message {
-    font-size: 12px;
-    top: 15px;
-  }
-  .piano-keybed {
-    gap: 7px;
-    padding: 8px 7px 17px;
-    border-radius: 16px;
-  }
-  .piano-key {
-    height: 132px;
-    border-radius: 10px 10px 15px 15px;
-  }
-  .key-character {
-    width: 43px;
-    height: 43px;
-    border-radius: 18px;
-    margin-bottom: 9px;
-  }
-  .key-character::before,
-  .key-character::after {
-    width: 9px;
-    height: 9px;
-    left: -3px;
-    top: 12px;
-  }
-  .key-character::after {
-    left: auto;
-    right: -3px;
-  }
-  .key-character i {
-    font-size: 17px;
-    top: -13px;
-  }
-  .key-character b {
-    font-size: 15px;
-    letter-spacing: 5px;
-    padding-left: 5px;
-  }
-  .key-character em {
-    font-size: 20px;
-  }
-  .piano-key strong {
-    font-size: 19px;
-  }
-  .piano-key kbd {
-    bottom: 6px;
-    right: 7px;
-    font-size: 8px;
-    width: 15px;
-    height: 14px;
-    line-height: 12px;
-  }
-  .piano-base {
-    padding: 15px 3px 12px;
-    font-size: 9px;
-  }
-  .piano-base span:last-child {
-    display: none;
-  }
-  .piano-bottom {
-    margin-top: 26px;
-    gap: 16px;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .how-to {
-    justify-content: center;
-    gap: 7px;
-  }
-  .how-to p {
-    margin-right: 7px;
-  }
-  .how-to strong {
-    font-size: 12px;
-  }
-  .how-to small {
-    font-size: 9px;
-  }
-  .step-number {
-    height: 24px;
-    width: 24px;
-    font-size: 11px;
-  }
-  .camera-preview {
-    width: 68px;
-    height: 52px;
-  }
-  .camera-button {
-    padding: 10px 18px;
-    min-height: 40px;
-  }
-  .privacy-note {
-    font-size: 9px;
-    margin-top: 16px;
-    padding: 0 8px;
-  }
-  .sky-sun {
-    font-size: 100px;
-    right: -20px;
-    top: 12%;
-  }
-  .puff {
-    opacity: 0.5;
-  }
-}
-@media (max-width: 400px) {
-  .cloud-piano {
-    padding: 12px 10px 16px;
-  }
-  .piano-title {
-    margin: 13px auto 20px;
-  }
-  .piano-title h1 {
-    font-size: 31px;
-  }
-  .piano-shell {
-    padding: 12px 9px 0;
-  }
-  .piano-stage {
-    height: 185px;
-  }
-  .piano-key {
-    height: 124px;
-  }
-  .key-character {
-    width: 38px;
-    height: 40px;
-  }
-  .piano-keybed {
-    gap: 6px;
-  }
-  .piano-title .eyebrow {
-    font-size: 8px;
-    letter-spacing: 2px;
-  }
-  .orchestra {
-    gap: 5px;
-  }
-  .band-card {
-    gap: 5px;
-  }
-  .band-card strong {
-    font-size: 11px;
-  }
-  .band-card p {
-    font-size: 9px;
-  }
-  .beat-block span {
-    width: 15px;
-    height: 15px;
-  }
-  .band-toggle {
-    padding: 7px 6px;
-  }
-  .piano-title h1 i {
-    right: -25px;
-    font-size: 27px;
-  }
-  .piano-bottom {
-    gap: 14px;
-  }
-  .privacy-note {
-    max-width: 340px;
-  }
-}
-@media (max-height: 600px) and (min-width: 650px) {
-  .cloud-piano {
-    padding: 10px 22px 18px;
-  }
-  .piano-nav {
-    position: relative;
-    z-index: 2;
-  }
-  .piano-title {
-    margin: -34px auto 15px;
-  }
-  .piano-title h1 {
-    font-size: 30px;
-    margin: 0;
-  }
-  .piano-title .eyebrow,
-  .piano-title p {
-    display: none;
-  }
-  .piano-shell {
-    max-width: 900px;
-    padding: 9px 16px 0;
-  }
-  .orchestra {
-    min-height: 47px;
-    padding-bottom: 7px;
-  }
-  .band-cloud {
-    transform: scale(0.75);
-  }
-  .piano-stage {
-    height: 135px;
-  }
-  .stage-message {
-    font-size: 11px;
-    top: 8px;
-  }
-  .piano-key {
-    height: 105px;
-  }
-  .key-character {
-    height: 36px;
-    width: 45px;
-    margin-bottom: 4px;
-  }
-  .key-character i {
-    font-size: 17px;
-    top: -12px;
-  }
-  .key-character b {
-    font-size: 15px;
-  }
-  .key-character em {
-    font-size: 18px;
-  }
-  .piano-key strong {
-    font-size: 17px;
-  }
-  .piano-keybed {
-    padding-bottom: 15px;
-  }
-  .piano-base {
-    padding: 10px;
-    font-size: 9px;
-  }
-  .piano-bottom {
-    margin-top: 23px;
-  }
-  .privacy-note {
-    margin-top: 12px;
-  }
-  .demo-finger span {
-    font-size: 30px;
-  }
-  .demo-finger {
-    top: 20%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cloud-piano *,
-  .cloud-piano *::before,
-  .cloud-piano *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-  .flying-note {
-    display: none;
-  }
-}
-@media (max-height: 850px) and (min-width: 761px) and (min-height: 601px) {
-  .piano-title {
-    margin: 0 auto 15px;
-  }
-  .piano-title h1 {
-    font-size: 36px;
-  }
-  .piano-stage {
-    height: 170px;
-  }
-  .piano-key {
-    height: 138px;
-  }
-  .piano-shell {
-    padding-top: 12px;
-  }
-  .piano-bottom {
-    margin-top: 27px;
-  }
-  .privacy-note {
-    margin-top: 13px;
-  }
-}
-/* The same little stage grows into a cooperative band, not separate minigames. */
-.player-toggle {
-  display: flex;
-  gap: 5px;
-  justify-content: center;
-  background: #cfe2d6;
-  padding: 4px;
-  border-radius: 22px;
-  width: fit-content;
-  margin: 12px auto 0;
-}
-.player-toggle button {
-  border: 0;
-  background: transparent;
-  color: #527a6a;
-  border-radius: 18px;
-  padding: 8px 18px;
-  font-size: 12px;
-  font-weight: 750;
-  min-height: 34px;
-}
-.player-toggle button[aria-pressed='true'] {
-  background: #fffdf4;
-  box-shadow: 0 2px 3px #5d827622;
-  color: #315b62;
-}
-.players-grid.duet {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-}
-.player-panel {
-  min-width: 0;
-}
-.players-grid.duet .player-panel {
-  padding: 0 11px 8px;
-  border-radius: 18px;
-  background: #fcf8ed;
-  border: 1px solid #ede4cc;
-  margin-top: 12px;
-}
-.players-grid.duet .player-1 {
-  background: #f1f5f7;
-  border-color: #d6e1e7;
-}
-.player-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 4px;
-}
-.player-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 750;
-  color: #937d4f;
-}
-.player-name b {
-  font-size: 22px;
-  color: #dcae4d;
-  line-height: 1;
-}
-.player-1 .player-name {
-  color: #5d7d97;
-}
-.player-1 .player-name b {
-  color: #80a5c3;
-}
-.instrument-picks {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  background: #efeee3;
-  border-radius: 16px;
-}
-.instrument-picks button {
-  min-height: 35px;
-  border: 0;
-  border-radius: 12px;
-  padding: 6px 12px;
-  color: #789084;
-  font-size: 12px;
-  font-weight: 750;
-  background: transparent;
-  white-space: nowrap;
-}
-.instrument-picks button span {
-  margin-right: 4px;
-}
-.instrument-picks button[aria-pressed='true'] {
-  background: #fffdf4;
-  color: #3d6c5c;
-  box-shadow: 0 2px 3px #5b785325;
-}
-.players-grid.duet .player-head {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.players-grid.duet .instrument-picks {
-  margin-left: auto;
-}
-.player-footer {
-  font-size: 10px;
-  color: #849485;
-  display: flex;
-  justify-content: space-between;
-  padding: 13px 6px 2px;
-}
-.players-grid.duet .piano-stage {
-  height: 165px;
-}
-.players-grid.duet .piano-key {
-  height: 120px;
-}
-.players-grid.duet .key-character {
-  height: 43px;
-  width: 44px;
-  margin-bottom: 8px;
-}
-.players-grid.duet .key-character b {
-  font-size: 15px;
-  letter-spacing: 5px;
-  padding-left: 5px;
-}
-.players-grid.duet .piano-key strong {
-  font-size: 16px;
-}
-.duet-mode .piano-shell {
-  max-width: 1220px;
-}
-.strum-stage {
-  touch-action: none;
-  cursor: ns-resize;
-}
-.guitar-body {
-  position: absolute;
-  inset: 46px 7% 9px;
-  border-radius: 48% 34% 48% 34%;
-  background: linear-gradient(130deg, #e6bd7e80, #f1d6aa85);
-  border: 1px solid #c89f6070;
-  pointer-events: none;
-  overflow: hidden;
-}
-.guitar-hole {
-  height: 75%;
+  width: 46%;
   aspect-ratio: 1;
-  position: absolute;
-  left: 50%;
-  top: 12%;
-  transform: translateX(-50%);
-  border-radius: 50%;
-  background: #8e715080;
-  border: 4px double #edd19c;
-  box-shadow: 0 0 0 3px #b78d5660;
+  left: 14%;
+  bottom: 10%;
+  border-radius: 100%;
+  background: inherit;
 }
-.guitar-strings {
+.band-sky i:after {
+  left: 50%;
+  width: 35%;
+}
+.band-sky i:nth-child(2) {
+  left: 84%;
+  top: 24%;
+  transform: scale(0.82);
+}
+.band-sky i:nth-child(3) {
+  left: 2%;
+  top: 65%;
+  transform: scale(1.7);
+  opacity: 0.62;
+}
+.band-sky i:nth-child(4) {
+  left: 81%;
+  top: 71%;
+  transform: scale(2);
+  opacity: 0.62;
+}
+.band-sky i:nth-child(5) {
+  left: 39%;
+  top: 102%;
+  transform: scale(4);
+  opacity: 0.62;
+}
+.sunshine {
   position: absolute;
-  inset: 12% 0;
+  top: 14%;
+  left: 10%;
+  width: clamp(65px, 8vw, 140px);
+  transform: rotate(-13deg);
+}
+.band-layout {
+  width: min(94%, 1120px);
+  margin: auto;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(14px, 2.6vh, 32px) 0 28px;
 }
-.guitar-strings i {
-  height: 1px;
-  background: #fff9db;
-  box-shadow: 0 1px 1px #77552b80;
+.cloud-piano nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  width: 100%;
 }
-.guitar-strings i:nth-child(n + 4) {
-  height: 2px;
+.cloud-piano h1 {
+  font: inherit;
+  font-weight: 1000;
+  font-size: clamp(34px, 5.3vh, 62px);
+  letter-spacing: 0.025em;
+  line-height: 1.3;
+  transform: rotate(-3deg);
+  -webkit-text-stroke: 9px #fff;
+  paint-order: stroke fill;
+  text-shadow:
+    0 6px #fff,
+    0 9px #75b9d8;
+  color: #24435e;
 }
-.guitar-body > span {
+.cloud-piano h1 span {
+  color: #eb684d;
+}
+.cloud-piano .round-tool {
+  border: 2px solid var(--ink);
+  border-radius: 40px;
+  min-width: 43px;
+  height: 43px;
+  background: var(--paper);
+  box-shadow: 0 3px var(--ink);
+  font-size: 24px;
+  font-weight: 900;
+}
+.cloud-piano .home-link {
+  justify-self: start;
+  font-size: 15px;
+  gap: 6px;
+  padding: 0 16px 0 10px;
+}
+.cloud-piano .tools {
+  display: flex;
+  justify-self: end;
+  gap: 12px;
+}
+.cloud-piano :is(.round-tool, .camera-switch) svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.45;
+}
+.cloud-piano .round-tool:hover {
+  background: #fff1ab;
+}
+.band-caption {
+  font-size: clamp(15px, 2vh, 21px);
+  letter-spacing: 0.07em;
+  margin: 16px 0 4px;
+  text-align: center;
+}
+.stage-area {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 180px;
+  height: clamp(180px, 33vh, 390px);
+  max-height: 400px;
+  align-items: center;
+}
+.cloud-stage {
+  display: block;
   position: absolute;
-  right: 8px;
-  bottom: 2px;
-  font-size: 9px;
-  color: #8d6c42;
-  background: #f7e4c3c9;
-  border-radius: 5px;
-  padding: 1px 4px;
+  height: 100%;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
 }
-.guitar-strings i.ringing {
-  animation: string-ring 0.1s linear 4;
+.cloud-stage :deep(g) {
+  transition: transform 0.12s ease-out;
 }
-.guitar .key-character {
-  border-radius: 50% 50% 44% 44%;
-  background: color-mix(in srgb, var(--key-color) 36%, #f7e2ba);
+.playing :deep(.sky-music) {
+  animation: band-bop var(--pulse) infinite alternate ease-in-out;
 }
-.guitar .key-character::before,
-.guitar .key-character::after {
-  display: none;
+@keyframes band-bop {
+  to {
+    transform: translateY(-13px);
+  }
 }
-.guitar .piano-key {
-  background: #fff4e0;
+.stage-touch {
+  flex: 1;
+  height: 100%;
+  z-index: 1;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
 }
-.drums .piano-keybed {
-  background: #dce8e4;
-  border-color: #c6d9d0;
+.stage-touch:active {
+  cursor: grabbing;
 }
-.drums .piano-key {
-  height: 140px;
-  border-radius: 50% 50% 35% 35%;
-  background: radial-gradient(
-    ellipse at 40% 35%,
-    #fffdf7 20%,
-    color-mix(in srgb, var(--key-color) 26%, #fffdf7) 80%
-  );
-  border: 4px solid color-mix(in srgb, var(--key-color) 65%, #fff);
-  box-shadow:
-    0 7px 0 var(--key-color),
-    0 9px 0 #9aa99a;
+.cam-window {
+  position: absolute;
+  max-width: 100%;
+  height: 96%;
+  overflow: hidden;
+  border: 4px solid var(--paper);
+  border-radius: 25px;
+  box-shadow: 0 4px 0 var(--ink);
 }
-.drums .key-character {
-  height: 44px;
-  width: 52px;
-  background: transparent;
-  margin-bottom: 2px;
+.cam-window video {
+  display: block;
+  transform: scaleX(-1);
+  height: 100%;
+  width: auto;
+  max-width: 100%;
 }
-.drums .key-character::before,
-.drums .key-character::after {
-  display: none;
-}
-.drums .piano-key.pressed {
-  box-shadow: 0 2px 0 var(--key-color);
-  background: color-mix(in srgb, var(--key-color) 44%, #fff);
-}
-.preview-divider {
+.cam-window i {
   position: absolute;
   left: 50%;
   top: 0;
-  bottom: 0;
-  width: 8%;
-  transform: translateX(-50%);
-  background: #fff7b85c;
-  border-left: 1px dashed #fff;
-  border-right: 1px dashed #fff;
+  height: 100%;
+  border-left: 3px dashed #fff;
 }
-.piano-title {
-  margin-bottom: 18px;
-}
-@keyframes string-ring {
-  50% {
-    transform: translateY(2px);
-  }
-}
-@media (min-width: 761px) {
-  .piano-title h1 {
-    font-size: 36px;
-  }
-  .piano-stage {
-    height: 165px;
-  }
-  .piano-key {
-    height: 132px;
-  }
-  .piano-shell {
-    padding-top: 12px;
-  }
-  .piano-bottom {
-    margin-top: 25px;
-  }
-  .key-character {
-    height: 49px;
-    width: 56px;
-    margin-bottom: 8px;
-  }
-  .key-character b {
-    font-size: 17px;
-  }
-  .drums .piano-key {
-    height: 132px;
-  }
-  .duet-mode .piano-title {
-    margin-bottom: 12px;
-  }
-  .duet-mode .piano-title h1 {
-    font-size: 32px;
-  }
-  .players-grid.duet .player-name {
-    font-size: 11px;
-  }
-  .players-grid.duet .instrument-picks button {
-    padding: 6px 9px;
-    font-size: 11px;
-  }
-}
-@media (max-width: 760px) {
-  .piano-title {
-    margin: 12px auto 17px;
-  }
-  .piano-title p {
-    font-size: 11px;
-  }
-  .player-toggle {
-    margin-top: 9px;
-  }
-  .player-toggle button {
-    padding: 6px 15px;
-    min-height: 31px;
-    font-size: 11px;
-  }
-  .player-head {
-    flex-direction: column;
-    gap: 7px;
-    padding: 10px 2px;
-  }
-  .player-name {
-    font-size: 11px;
-  }
-  .player-name b {
-    font-size: 19px;
-  }
-  .instrument-picks {
-    width: 100%;
-    justify-content: center;
-  }
-  .instrument-picks button {
-    flex: 1;
-    min-height: 34px;
-    padding: 5px;
-    font-size: 12px;
-  }
-  .piano-stage {
-    height: 150px;
-  }
-  .drums .piano-key {
-    height: 120px;
-    border-width: 3px;
-  }
-  .drums .key-character {
-    height: 38px;
-    width: 38px;
-  }
-  .piano-title h1 {
-    font-size: 31px;
-  }
-  .piano-title .eyebrow {
-    font-size: 8px;
-    letter-spacing: 2px;
-  }
-  .players-grid.duet {
-    grid-template-columns: 1fr;
-    gap: 9px;
-  }
-  .duet-mode .piano-title {
-    margin: 7px auto 10px;
-  }
-  .duet-mode .piano-title h1 {
-    font-size: 28px;
-    margin: 4px 0;
-  }
-  .duet-mode .piano-title .eyebrow {
-    display: none;
-  }
-  .duet-mode .piano-title p {
-    font-size: 10px;
-  }
-  .duet-mode .piano-shell {
-    padding: 9px 8px 0;
-  }
-  .duet-mode .orchestra {
-    min-height: 44px;
-    padding-bottom: 7px;
-  }
-  .players-grid.duet .player-panel {
-    padding: 0 7px 4px;
-    margin-top: 0;
-  }
-  .players-grid.duet .player-panel:first-child {
-    margin-top: 8px;
-  }
-  .players-grid.duet .player-head {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 6px;
-    padding: 6px 0;
-  }
-  .players-grid.duet .player-name {
-    font-size: 9px;
-    gap: 4px;
-    white-space: normal;
-    max-width: 85px;
-    line-height: 1.3;
-  }
-  .players-grid.duet .player-name b {
-    font-size: 18px;
-    flex-shrink: 0;
-  }
-  .players-grid.duet .instrument-picks {
-    width: auto;
-    margin-left: auto;
-    padding: 2px;
-  }
-  .players-grid.duet .instrument-picks button {
-    font-size: 10px;
-    padding: 5px 8px;
-    min-height: 32px;
-  }
-  .players-grid.duet .instrument-picks button span {
-    display: none;
-  }
-  .players-grid.duet .piano-stage {
-    height: 90px;
-  }
-  .players-grid.duet .stage-message {
-    font-size: 9px;
-    top: 3px;
-  }
-  .players-grid.duet .key-lanes {
-    inset: 20px 0 0;
-  }
-  .players-grid.duet .key-lanes span {
-    font-size: 17px;
-    bottom: 3px;
-  }
-  .players-grid.duet .demo-finger {
-    top: 20%;
-  }
-  .players-grid.duet .demo-finger span {
-    font-size: 24px;
-    animation: none;
-  }
-  .players-grid.duet .piano-keybed {
-    padding: 6px 5px 13px;
-    gap: 6px;
-  }
-  .players-grid.duet .piano-key {
-    height: 76px;
-    border-radius: 10px 10px 14px 14px;
-  }
-  .players-grid.duet .key-character {
-    width: 28px;
-    height: 28px;
-    margin: 0 0 3px;
-  }
-  .players-grid.duet .key-character i {
-    font-size: 12px;
-    top: -9px;
-  }
-  .players-grid.duet .key-character b {
-    font-size: 11px;
-    line-height: 11px;
-    letter-spacing: 3px;
-    padding-left: 3px;
-  }
-  .players-grid.duet .key-character em {
-    font-size: 14px;
-    line-height: 8px;
-  }
-  .players-grid.duet .piano-key strong {
-    font-size: 12px;
-  }
-  .players-grid.duet .piano-key kbd {
-    bottom: 4px;
-    right: 4px;
-    font-size: 7px;
-    height: 11px;
-    width: 11px;
-    line-height: 10px;
-  }
-  .players-grid.duet .player-footer {
-    font-size: 8px;
-    padding: 7px 4px 1px;
-  }
-  .players-grid.duet .drums .piano-key {
-    border-radius: 45%;
-    border-width: 2px;
-  }
-  .players-grid.duet .guitar-body {
-    inset: 22px 7% 5px;
-  }
-  .players-grid.duet .guitar-body > span {
-    font-size: 7px;
-  }
-  .duet-mode .piano-base {
-    padding: 10px 4px 11px;
-    font-size: 9px;
-  }
-  .duet-mode .piano-bottom {
-    margin-top: 22px;
-    gap: 12px;
-  }
-  .duet-mode .how-to strong {
-    font-size: 10px;
-  }
-  .duet-mode .how-to small {
-    font-size: 8px;
-  }
-  .duet-mode .step-number {
-    display: none;
-  }
-  .duet-mode .privacy-note {
-    font-size: 8px;
-  }
-  .duet-mode .piano-title h1 i {
-    font-size: 22px;
-    right: -22px;
-  }
-  .duet-mode .camera-preview {
-    height: 40px;
-    width: 54px;
-  }
-  .duet-mode .camera-button {
-    min-height: 36px;
-    padding: 7px 14px;
-    font-size: 11px !important;
-  }
-}
-@media (max-height: 600px) and (min-width: 650px) {
-  .piano-title {
-    margin: -38px auto 8px;
-  }
-  .piano-title h1,
-  .duet-mode .piano-title h1 {
-    font-size: 25px;
-  }
-  .piano-title p,
-  .piano-title .eyebrow {
-    display: none;
-  }
-  .player-toggle {
-    margin-top: 6px;
-    padding: 3px;
-  }
-  .player-toggle button {
-    min-height: 27px;
-    padding: 4px 15px;
-    font-size: 10px;
-  }
-  .piano-shell {
-    max-width: 1100px;
-    padding: 7px 12px 0;
-  }
-  .orchestra {
-    min-height: 36px;
-    padding-bottom: 5px;
-  }
-  .band-cloud {
-    height: 30px;
-    transform: scale(0.65);
-  }
-  .band-card strong {
-    font-size: 11px;
-  }
-  .band-card p {
-    font-size: 9px;
-  }
-  .beat-block span {
-    width: 20px;
-    height: 20px;
-    font-size: 19px;
-  }
-  .band-toggle {
-    min-height: 30px;
-    font-size: 10px !important;
-    padding: 5px 9px;
-  }
-  .player-head,
-  .players-grid.duet .player-head {
-    padding: 5px 2px;
-    gap: 6px;
-    flex-wrap: nowrap;
-  }
-  .player-name,
-  .players-grid.duet .player-name {
-    font-size: 10px;
-  }
-  .instrument-picks button,
-  .players-grid.duet .instrument-picks button {
-    font-size: 10px;
-    padding: 4px 7px;
-    min-height: 28px;
-  }
-  .instrument-picks button span {
-    display: none;
-  }
-  .piano-stage,
-  .players-grid.duet .piano-stage {
-    height: 70px;
-  }
-  .stage-message {
-    font-size: 9px;
-    top: 1px;
-  }
-  .key-lanes {
-    inset: 20px 0 0;
-  }
-  .key-lanes span {
-    font-size: 16px;
-    bottom: 3px;
-  }
-  .piano-key,
-  .players-grid.duet .piano-key,
-  .drums .piano-key {
-    height: 80px;
-  }
-  .key-character,
-  .players-grid.duet .key-character {
-    height: 30px;
-    width: 34px;
-    margin-bottom: 4px;
-  }
-  .key-character i {
-    font-size: 12px;
-    top: -10px;
-  }
-  .key-character b {
-    font-size: 12px;
-    letter-spacing: 4px;
-    padding-left: 4px;
-    line-height: 11px;
-  }
-  .key-character em {
-    font-size: 17px;
-    line-height: 9px;
-  }
-  .piano-key strong,
-  .players-grid.duet .piano-key strong {
-    font-size: 13px;
-  }
-  .piano-keybed {
-    padding: 6px 6px 14px;
-  }
-  .piano-key kbd {
-    font-size: 8px;
-    height: 12px;
-    width: 12px;
-    bottom: 4px;
-    right: 5px;
-    line-height: 11px;
-  }
-  .piano-base {
-    padding: 9px 4px;
-    font-size: 9px;
-  }
-  .players-grid.duet .player-panel {
-    margin-top: 6px;
-    padding: 0 7px 3px;
-  }
-  .players-grid.duet .player-footer {
-    padding: 7px 2px 0;
-    font-size: 8px;
-  }
-  .players-grid.duet {
-    gap: 12px;
-    grid-template-columns: 1fr 1fr;
-  }
-  .duet-mode .piano-title {
-    margin: -38px auto 8px;
-  }
-  .duet-mode .player-head {
-    flex-direction: row;
-  }
-  .duet-mode .player-name {
-    max-width: none;
-  }
-  .guitar-body {
-    inset: 20px 7% 5px;
-  }
-  .demo-finger {
-    top: 18%;
-  }
-  .demo-finger span {
-    font-size: 24px;
-    animation: none;
-  }
-}
-
-/* Gesture feedback only: this diagram lights up after fingers play, never asks children to aim. */
-.air-hand-display,
-.air-drum-display {
+.cam-window span,
+.cam-window b {
   position: absolute;
-  inset: 28px 10px 8px;
+  padding: 3px 10px;
+  border-radius: 50px;
+  background: #ffdc64;
+  color: var(--ink);
+  font-size: 15px;
+}
+.cam-window b {
+  left: 10px;
+  bottom: 8px;
+}
+.cam-window b + b {
+  right: 10px;
+  left: auto;
+  background: var(--mint);
+}
+.cam-window span {
+  transform: translate(-50%, -50%);
+  font-size: 24px;
+  border: 2px solid white;
+  line-height: 1.4;
+}
+.cam-window span.second {
+  background: var(--mint);
+}
+.band-controls {
+  display: grid;
+  align-items: center;
+  width: min(100%, 825px);
+  grid-template-columns: 1fr auto 1fr;
+  margin: 12px 0 22px;
+}
+.player-mode {
+  justify-self: start;
+  display: flex;
+  padding: 4px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  border-radius: 50px;
+  box-shadow: 0 3px var(--ink);
+}
+.player-mode button {
+  min-width: 74px;
+  padding: 8px 15px;
+  border-radius: 50px;
+  font-size: 16px;
+}
+.player-mode button[aria-pressed='true'] {
+  color: white;
+  background: var(--ink);
+}
+.cloud-piano .camera-switch {
+  padding: 0 30px;
+  height: 58px;
+  border-radius: 40px;
+  border: 2.5px solid var(--ink);
+  background: #ffda52;
+  box-shadow:
+    inset 0 4px #fff4a1,
+    inset 0 -5px #ffb835,
+    0 4px var(--ink);
+  gap: 10px;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.025em;
+}
+.cloud-piano .camera-switch.on {
+  background: var(--paper);
+  box-shadow: 0 4px var(--ink);
+}
+.cloud-piano .camera-switch:hover {
+  filter: brightness(1.055);
+}
+.cloud-piano .camera-switch svg {
+  width: 27px;
+  height: 27px;
+}
+.pulse-readout {
+  justify-self: end;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: clamp(14px, 5vw, 56px);
-  pointer-events: none;
+  gap: 12px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
 }
-.air-hand {
-  display: grid;
+.pulse-readout div {
+  display: flex;
   gap: 6px;
-  text-align: center;
-  color: #486d66;
 }
-.air-hand small,
-.air-drum-display span {
-  font-size: clamp(9px, 1.8vw, 12px);
-  font-weight: 750;
+.pulse-readout i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: white;
 }
-.air-hand-fingers {
+.pulse-readout .now {
+  background: #ff9477;
+  transform: scale(1.4);
+}
+.band-notice {
+  background: #fff3ce;
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin: 4px 0;
+}
+.desks {
+  width: min(100%, 920px);
+  display: flex;
+  gap: 16px;
+  margin: 0 auto;
+}
+.duet .desks {
+  width: 100%;
+}
+.desk {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 24px 23px;
+  background: var(--paper);
+  border: 2.5px solid var(--ink);
+  border-radius: 30px;
+  box-shadow:
+    inset 0 -6px #f4e6c7,
+    0 5px var(--ink),
+    0 12px 0 #77b7d43b;
+}
+.desk-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.desk-header strong {
+  font-weight: 900;
+  font-size: 18px;
+}
+.desk-header span {
+  font-size: 14px;
+  color: #506a7b;
+}
+.level {
+  margin-left: auto;
   display: flex;
   align-items: flex-end;
-  gap: clamp(2px, 0.65vw, 6px);
-  border-bottom: 4px solid #b6d5c9;
-  border-radius: 0 0 16px 16px;
-  padding: 0 4px 4px;
+  gap: 4px;
 }
-.left-hand .air-hand-fingers {
-  flex-direction: row-reverse;
+.level i {
+  width: 6px;
+  height: 7px;
+  border-radius: 4px;
+  background: #dbe5df;
 }
-.air-hand-fingers span {
-  display: grid;
-  place-items: center;
-  color: #58796f;
-  width: clamp(16px, 4vw, 36px);
-  height: 30px;
-  background: #e5ede6;
-  border: 1px solid #bacfc3;
-  border-radius: 22px 22px 8px 8px;
-  font-size: clamp(11px, 2.5vw, 18px);
+.level i:nth-child(2) {
+  height: 10px;
 }
-.air-hand-fingers span:nth-child(2),
-.air-hand-fingers span:nth-child(4) {
-  height: 39px;
+.level i:nth-child(3) {
+  height: 13px;
 }
-.air-hand-fingers span:nth-child(3) {
-  height: 45px;
+.level i:nth-child(4) {
+  height: 16px;
 }
-.air-hand-fingers span.struck {
-  background: var(--finger-ink);
-  border-color: #486d66;
-  color: #213d38;
-  transform: translateY(4px);
+.level i:nth-child(5) {
+  height: 19px;
 }
-.air-drum-display {
-  flex-direction: column;
-  gap: 1px;
+.level i.lit {
+  background: #199980;
 }
-.air-drum-display b {
-  color: #408c80;
-  font-size: clamp(26px, 7vw, 58px);
-  line-height: 1;
-}
-.air-drum-display b.hit {
-  color: #cb734c;
-}
-@media (max-height: 500px) {
-  .air-hand-display,
-  .air-drum-display {
-    inset: 18px 5px 2px;
-  }
-  .air-hand {
-    gap: 1px;
-  }
-  .air-hand-fingers span {
-    height: 20px;
-    width: 20px;
-  }
-  .air-hand-fingers span:nth-child(2),
-  .air-hand-fingers span:nth-child(3),
-  .air-hand-fingers span:nth-child(4) {
-    height: 23px;
-  }
-}
-
-.piano-start {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 7px 12px;
-  margin-top: 12px;
-}
-.piano-start .player-toggle {
-  margin: 0;
-}
-.piano-start .camera-button {
-  min-height: 38px;
-  padding: 8px 13px;
-}
-.piano-notice {
-  margin: 0 auto 10px;
-}
-@media (max-width: 760px), (max-height: 600px) {
-  .piano-start {
-    margin-top: 6px;
-  }
-  .piano-start .camera-button {
-    min-height: 32px;
-    padding: 6px 10px;
-    font-size: 11px !important;
-  }
-}
-
-.manual-label {
-  display: block;
-  margin: 0 6px 4px;
-  font-size: 10px;
-  font-weight: 650;
-  color: #526e64;
-}
-
-/* The full instrument shelf remains visible; narrow screens use two generous rows. */
-.instrument-picks {
+.instruments,
+.pads {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  min-width: 0;
+  gap: 9px;
 }
-.instrument-picks button {
-  color: #526e63;
-  min-height: 44px;
-  padding-inline: 8px;
-}
-.players-grid.duet .player-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.players-grid.duet .instrument-picks {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: 100%;
-  margin: 0;
-}
-.players-grid.duet .instrument-picks button {
-  min-height: 44px;
-}
-.wood-instrument {
-  position: absolute;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  inset: 28px 0 2px;
-  text-align: center;
-  pointer-events: none;
-}
-.wood-instrument svg {
-  width: clamp(130px, 33vw, 260px);
-  max-width: 73vw;
-  max-height: min(38vw, 130px);
-  filter: drop-shadow(0 7px 6px #69452a2a);
-}
-.wood-instrument small {
-  font-size: 11px;
-  font-weight: 800;
-  color: #805b48;
-}
-.wood-strings {
-  stroke: #fff2c7;
-  stroke-width: 1.8;
-  fill: none;
-  stroke-linecap: round;
-}
-.kalimba .wood-strings {
-  stroke: #dee9eb;
-  stroke-width: 9;
-}
-.singing .wood-strings {
-  stroke: #fff;
-  filter: drop-shadow(0 0 3px #fff293);
-}
-.singing .bow-stick {
-  transform-origin: 55% 56%;
-  animation: bow-pulse 1.1s ease-in-out both;
-}
-@keyframes bow-pulse {
-  0%,
-  100% {
-    transform: translateX(0) rotate(0);
-  }
-  45% {
-    transform: translate(-6px, -3px) rotate(-4deg);
-  }
-}
-.thumb-only .air-hand-fingers span:not(:first-child) {
-  opacity: 0.38;
-}
-.thumb-only .air-hand-fingers span:first-child {
-  border: 2px solid #ae8244;
-}
-.drums .piano-stage,
-.players-grid.duet .drums .piano-stage {
-  height: 72px;
-}
-.drum-stage-caption {
-  position: absolute;
-  inset: 33px 0 2px;
-  color: #865b35;
-  font-size: 10px;
-  font-weight: 800;
-  text-align: center;
-  pointer-events: none;
-}
-.drum-stage-caption b {
-  color: #a86e1e;
-  margin-inline: 3px;
-}
-.drum-stage-caption small {
-  display: block;
-  margin-top: 3px;
-  font-size: 9px;
-  color: #6e7e6b;
-}
-.drum-pad-kit {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  padding: 10px 12px 14px;
-  border: 1px solid #ddd6bb;
-  border-radius: 19px;
-  background: radial-gradient(ellipse at 50% 105%, #edebe5, #e5dece);
-}
-.drum-pad {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.instruments button {
+  font-size: 15px;
+  border-radius: 15px;
   gap: 5px;
-  min-height: 45px;
-  min-width: 0;
-  border: 2px solid #508f85;
-  border-radius: 16px;
-  color: #25544e;
-  background: linear-gradient(165deg, #cce6dc, #add3c7);
-  box-shadow:
-    0 3px 0 #55887f61,
-    inset 0 2px 0 #fff8;
+  min-height: 58px;
+  border: 2px solid transparent;
+  background: #f1f3e9;
+}
+.instruments svg {
+  width: 38px;
+  height: 38px;
+}
+.instruments button[aria-pressed='true'] {
+  background: #9de9d1;
+  border-color: var(--ink);
+  box-shadow: 0 3px var(--ink);
+}
+.instruments button:hover {
+  border-color: var(--ink);
+}
+.duet .instruments button {
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+.duet .instruments {
+  gap: 5px;
+}
+.duet .desk {
+  padding-inline: 16px;
+}
+.duet .second .instruments button[aria-pressed='true'] {
+  background: #ffd285;
+}
+.pad-hint {
+  margin: 14px 0 8px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: #4d6471;
+}
+.pad-hint b {
+  font-weight: 600;
+  order: 2;
+}
+.pad-hint span:last-child {
+  order: 4;
+}
+.pad-hint:before,
+.pad-hint:after {
+  content: '';
+  height: 2px;
+  flex: 1;
+  background: repeating-linear-gradient(90deg, #cbdad6 0 5px, transparent 5px 10px);
+  order: 1;
+}
+.pad-hint:after {
+  order: 3;
+}
+.pads {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   touch-action: none;
 }
-.drum-pad i {
-  color: #4f9081;
-  font-size: 10px;
-  font-style: normal;
-}
-.drum-pad strong {
-  font-size: clamp(10px, 2.6vw, 13px);
-  white-space: nowrap;
-}
-.drum-pad kbd {
-  font: inherit;
-  font-size: 9px;
-  opacity: 0.8;
-}
-.drum-pad.cymbal {
-  color: #6c4a23;
-  border-color: #b98a39;
-  background: radial-gradient(ellipse at 45% 20%, #ffebaa, #dfb960 70%, #e8c579);
-  border-radius: 50%;
+.pads button {
+  height: clamp(60px, 8.4vh, 94px);
+  gap: 8px;
+  border: 2px solid var(--ink);
+  background: var(--key);
   box-shadow:
-    0 3px 0 #a4793c83,
-    inset 0 1px 0 #fff5d6;
+    inset 0 4px #ffffff80,
+    inset 0 -6px #2f4c601c,
+    0 4px var(--ink);
+  border-radius: 17px;
+  touch-action: none;
+  font-size: 18px;
+  position: relative;
 }
-.drum-pad.cymbal i {
-  color: #a2722f;
-  font-size: 17px;
+.pads button:nth-child(1) {
+  --key: #b8dcff;
 }
-.drum-pad-2 {
-  grid-column: 1 / 3;
+.pads button:nth-child(2) {
+  --key: #9ee6d4;
 }
-.drum-pad-5 {
-  grid-column: 3 / 5;
+.pads button:nth-child(3) {
+  --key: #ffe181;
 }
-.drum-pad-1 {
-  grid-column: 1 / 3;
+.pads button:nth-child(4) {
+  --key: #ffbd83;
 }
-.drum-pad-3 {
-  grid-column: 3 / 5;
+.pads button:nth-child(5) {
+  --key: #ff9e96;
 }
-.drum-pad-4 {
-  grid-column: 4;
-  grid-row: 3;
-  background: #ebe5d6;
-  border-color: #a59b83;
+.pads button.down,
+.pads button:active {
+  transform: translateY(4px);
+  box-shadow: inset 0 4px #243e551a;
+  filter: saturate(1.55);
 }
-.drum-pad-0 {
-  grid-column: 2 / 4;
-  grid-row: 3;
+.pads svg {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 3;
+  width: 33px;
+  fill: none;
 }
-.drum-pad.ringing {
-  background: #f9f4c6;
-  border-color: #ba8044;
-  box-shadow:
-    0 1px 0 #ba8044,
-    inset 0 0 9px #fff9;
-  transform: translateY(2px);
+.pads kbd {
+  font: 700 13px/20px monospace;
+  background: #ffffff7d;
+  color: var(--ink);
+  padding: 0;
+  width: 20px;
+  border-radius: 6px;
 }
-@media (max-width: 760px) {
-  .instrument-picks,
-  .players-grid.duet .instrument-picks {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .instrument-picks button,
-  .players-grid.duet .instrument-picks button {
-    min-height: 44px;
-    padding-inline: 3px;
-  }
-  .players-grid.duet .player-name {
-    max-width: none;
-  }
-  .players-grid.duet .wood-instrument {
-    inset: 20px 0 0;
-  }
-  .players-grid.duet .wood-instrument svg {
-    max-height: 58px;
-  }
-  .players-grid.duet .wood-instrument small {
-    display: none;
-  }
-  .drum-pad-kit {
-    padding: 6px 8px 10px;
-    gap: 6px;
-  }
-  .drum-pad-4 kbd,
-  .drum-pad-4 i {
-    display: none;
-  }
+.duet .pads button {
+  flex-direction: column;
+  gap: 1px;
+  font-size: 14px;
 }
-@media (max-height: 600px) and (min-width: 650px) {
-  .instrument-picks button,
-  .players-grid.duet .instrument-picks button {
-    min-height: 33px;
+.duet .pads svg {
+  width: 25px;
+}
+@media (max-height: 740px) and (min-width: 761px) {
+  .band-layout {
+    padding: 12px 0 18px;
   }
-  .wood-instrument {
-    inset: 16px 0 0;
+  .stage-area {
+    height: 30vh;
+    min-height: 155px;
   }
-  .wood-instrument svg {
-    max-height: 53px;
+  .band-controls {
+    margin: 5px 0 17px;
   }
-  .wood-instrument small {
-    display: none;
+  .desk {
+    padding: 10px 18px 18px;
   }
-  .drums .piano-stage,
-  .players-grid.duet .drums .piano-stage {
+  .desk-header {
+    margin-bottom: 6px;
+  }
+  .band-caption {
+    margin: 9px 0 0;
+  }
+  .instruments button {
+    min-height: 48px;
+  }
+  .pad-hint {
+    margin: 9px 0 5px;
+  }
+  .cloud-piano .camera-switch {
     height: 49px;
   }
-  .drum-stage-caption {
-    inset: 20px 0 0;
+}
+@media (max-width: 950px) {
+  .instruments button {
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px 0;
+    font-size: 13px;
   }
-  .drum-pad {
-    min-height: 36px;
+  .duet .desks {
+    flex-direction: column;
+  }
+}
+@media (max-width: 760px) {
+  .band-layout {
+    padding: 16px 0 22px;
+  }
+  .cloud-piano .home-link span {
+    display: none;
+  }
+  .cloud-piano .home-link {
+    padding: 0;
+  }
+  .cloud-piano .round-tool {
+    height: 36px;
+    min-width: 36px;
+    font-size: 20px;
+  }
+  .cloud-piano .tools {
+    gap: 6px;
+  }
+  .cloud-piano h1 {
+    font-size: clamp(24px, 7vw, 34px);
+    -webkit-text-stroke-width: 6px;
+    text-shadow:
+      0 4px #fff,
+      0 6px #75b9d8;
+  }
+  .band-caption {
+    font-size: 14px;
+    margin: 14px 0 5px;
+  }
+  .band-controls {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 16px;
+    padding: 0 6px;
+    margin: 4px 0 14px;
+  }
+  .cloud-piano .camera-switch {
+    height: 48px;
+    padding: 0 20px;
+    font-size: 18px;
+    grid-area: 1/1/2/3;
+    justify-self: center;
+  }
+  .stage-area {
+    height: clamp(148px, 39vw, 240px);
+    max-height: 260px;
+  }
+  .cloud-stage {
+    width: 105%;
+    max-width: none;
+  }
+  .sunshine {
+    width: 12vw;
+    top: 13%;
+    left: 3%;
+  }
+  .pulse-readout {
+    font-size: 13px;
+    gap: 7px;
+  }
+  .pulse-readout div {
+    gap: 4px;
+  }
+  .pulse-readout i {
+    width: 11px;
+    height: 11px;
+  }
+  .player-mode {
+    padding: 3px;
+  }
+  .player-mode button {
+    min-width: 52px;
+    padding: 6px 8px;
+    font-size: 14px;
+  }
+  .desk,
+  .duet .desk {
+    border-radius: 23px;
+    padding: 12px 10px 20px;
+  }
+  .desk-header {
+    gap: 7px;
+    margin-bottom: 7px;
+  }
+  .desk-header strong {
+    font-size: 16px;
+  }
+  .desk-header span {
+    font-size: 12px;
+  }
+  .pads,
+  .instruments,
+  .duet .instruments {
+    gap: 4px;
+  }
+  .instruments button,
+  .duet .instruments button {
+    font-size: clamp(10px, 2.7vw, 13px);
+    border-radius: 11px;
+    letter-spacing: -0.04em;
+    min-height: 56px;
+  }
+  .instruments svg {
+    width: clamp(25px, 8vw, 36px);
+    height: auto;
+  }
+  .pads button,
+  .duet .pads button {
+    height: 74px;
+    flex-direction: column;
+    gap: 0;
+    border-radius: 13px;
+    font-size: 14px;
+  }
+  .pads kbd {
+    font-size: 11px;
+    line-height: 16px;
+    width: 17px;
+    margin-bottom: 3px;
+  }
+  .pads svg {
+    width: 27px;
+  }
+  .pad-hint {
+    font-size: 12px;
+  }
+  .duet .desk {
+    padding-block: 8px 15px;
+  }
+  .duet .pad-hint {
+    display: none;
+  }
+  .duet .pads {
+    margin-top: 12px;
+  }
+  .duet .pads button {
+    height: 56px;
+  }
+  .duet .pads svg {
+    display: none;
+  }
+  .duet .stage-area {
+    min-height: 145px;
+    height: 34vw;
+  }
+  .watching .cloud-stage {
+    opacity: 0.4;
+  }
+  .stage-area.watching {
+    min-height: 220px;
+  }
+}
+@media (pointer: coarse) {
+  .pads kbd {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .singing .bow-stick {
+  .playing :deep(.sky-music) {
     animation: none;
   }
+  .cloud-stage :deep(g) {
+    transition: none;
+  }
+}
+.band-help {
+  width: min(90%, 450px);
+  background: var(--paper);
+  color: var(--ink);
+  border: 3px solid var(--ink);
+  border-radius: 24px;
+  padding: 25px;
+  box-shadow: 0 6px var(--ink);
+}
+.band-help::backdrop {
+  background: #17304777;
+}
+.band-help h2 {
+  font-weight: 900;
+  font-size: 26px;
+  letter-spacing: 0.02em;
+}
+.band-help p {
+  font-size: 16px;
+  line-height: 1.65;
+  margin: 15px 0;
+}
+.band-help small {
+  color: #496672;
+}
+.band-help .camera-switch {
+  display: flex;
+  margin: 19px auto 4px;
+  height: 48px;
+  font-size: 17px;
 }

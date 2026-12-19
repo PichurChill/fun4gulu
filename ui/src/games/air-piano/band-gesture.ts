@@ -1,78 +1,16 @@
-import { keyAt, type FingerPoint, type FingerSample } from './gesture.ts'
+import { HandRhythm } from './gesture.ts'
 import { PianoFingers, pianoFingerKey, type TrackedHand } from './piano-fingers.ts'
 import { GuitarStrum, DrumKit, DrumStrike } from './free-swing.ts'
 import { isBowedInstrument, type InstrumentId } from './extra-instruments.ts'
 import { WristBow } from './bow-gesture.ts'
 
-/** Manual mouse/touch fallback only. Camera strumming uses GuitarStrum above. */
-export class PointerStrum {
-  private previous?: FingerSample
-  private direction: 1 | -1 | 0 = 0
-  private origin = 0
-  private lastHit = -Infinity
-  private passed = 0
-  position: FingerPoint = { x: 0.5, y: 0.5 }
-  reset() {
-    this.previous = undefined
-    this.direction = 0
-    this.passed = 0
-  }
-  update(sample: FingerSample): { key: number; velocity: number; direction: 1 | -1 } | null {
-    const previous = this.previous
-    if (!previous || sample.time - previous.time > 220 || sample.time <= previous.time) {
-      this.previous = sample
-      this.position = sample
-      this.direction = sample.y < 0.37 ? 1 : sample.y > 0.75 ? -1 : 0
-      this.origin = sample.y
-      this.passed = 0
-      return null
-    }
-    const dt = sample.time - previous.time
-    const alpha = 1 - Math.exp(-dt / 35)
-    const y = this.position.y + (sample.y - this.position.y) * alpha
-    const x = this.position.x + (sample.x - this.position.x) * alpha
-    const speed = ((y - this.position.y) / dt) * 1000
-    this.position = { x, y }
-    this.previous = sample
-    const key = keyAt(x)
-    if (key === null) {
-      this.direction = 0
-      return null
-    }
-    if ((!this.direction || this.direction === 1) && y < 0.37) {
-      this.direction = 1
-      this.origin = y
-      this.passed = 0
-    }
-    if ((!this.direction || this.direction === -1) && y > 0.75) {
-      this.direction = -1
-      this.origin = y
-      this.passed = 0
-    }
-    const crossed = this.direction === 1 ? y >= 0.61 : this.direction === -1 && y <= 0.49
-    this.passed = crossed ? this.passed + 1 : 0
-    if (
-      this.direction &&
-      this.passed >= 2 &&
-      Math.abs(y - this.origin) >= 0.17 &&
-      speed * this.direction > 0.08 &&
-      sample.time - this.lastHit > 160
-    ) {
-      const direction = this.direction
-      this.direction = 0
-      this.passed = 0
-      this.lastHit = sample.time
-      return { key, velocity: Math.max(0.25, Math.min(1, Math.abs(speed) / 1.8)), direction }
-    }
-    return null
-  }
-}
 /** Written to the feedback display only; these values are never hit-test coordinates. */
 export interface BandHandCue {
   id: number
   player: number
   handedness: TrackedHand['handedness']
-  low: boolean
+  x: number
+  y: number
 }
 export interface BandStrike {
   player: number
@@ -88,6 +26,7 @@ type HandState = {
   hand: TrackedHand
   player: number
   instrument: InstrumentId
+  motion: HandRhythm
   piano: PianoFingers
   guitar: GuitarStrum
   drums: DrumStrike
@@ -146,6 +85,7 @@ export class BandGestures {
     const states: HandState[] = []
     const cues: BandHandCue[] = []
     const strikes: BandStrike[] = []
+    const moves: { player: number; velocity: number; contour: number; pulse: boolean }[] = []
     for (const { hand, player } of assigned) {
       const instrument = instruments[player]!
       // Detector output order can change between frames. Match by wrist and anatomical handedness,
@@ -173,6 +113,7 @@ export class BandGestures {
               hand,
               player,
               instrument,
+              motion: new HandRhythm(),
               piano: new PianoFingers(),
               guitar: new GuitarStrum(),
               drums: new DrumStrike(this.kits.get(player)),
@@ -182,7 +123,15 @@ export class BandGestures {
       state.hand = hand
       states.push(state)
       const low = duet ? player === 0 : hand.handedness === 'Left'
-      cues.push({ id: state.id, player, handedness: hand.handedness, low })
+      cues.push({
+        id: state.id,
+        player,
+        handedness: hand.handedness,
+        x: palmX(hand),
+        y: (hand.points[0]!.y + hand.points[9]!.y) / 2,
+      })
+      const motion = state.motion.update(hand, time)
+      const firstStrike = strikes.length
       if (instrument === 'piano' || instrument === 'guzheng' || instrument === 'kalimba') {
         for (const hit of state.piano.update(hand, time)) {
           if (instrument === 'kalimba' && hit.finger !== 0) continue
@@ -209,8 +158,29 @@ export class BandGestures {
               : state.drums.update(sample)
         if (hit) strikes.push({ player, handId: state.id, ...hit })
       }
+      // Finger flexion is measured in palm-local coordinates, so it can start
+      // a phrase directly. Wrist hits accent the same sweep, never a second beat.
+      let strongest: BandStrike | undefined
+      for (let i = firstStrike; i < strikes.length; i++) {
+        const strike = strikes[i]!
+        if (!strongest || strike.velocity > strongest.velocity) strongest = strike
+      }
+      if (strongest?.finger !== undefined) {
+        moves.push({
+          player,
+          velocity: strongest.velocity,
+          contour: ((strongest.key % 5) - 2) / 2,
+          pulse: true,
+        })
+      } else if (motion) {
+        moves.push({
+          player,
+          ...motion,
+          velocity: strongest ? Math.max(motion.velocity, strongest.velocity) : motion.velocity,
+        })
+      }
     }
     this.states = states
-    return { cues, strikes }
+    return { cues, strikes, moves }
   }
 }

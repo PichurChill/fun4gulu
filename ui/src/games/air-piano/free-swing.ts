@@ -37,7 +37,7 @@ const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(ma
 /** Palm center avoids treating independent finger curls as arm strokes.
  * Use the same image units on both axes, including portrait and wide previews.
  */
-function measurePalm({ points: p, aspect = 1 }: SwingPose): Palm | null {
+export function measurePalm({ points: p, aspect = 1 }: SwingPose): Palm | null {
   if (
     !Number.isFinite(aspect) ||
     aspect <= 0 ||

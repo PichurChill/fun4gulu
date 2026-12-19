@@ -1,11 +1,30 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { selectRecording } from '../src/games/air-piano/recordings.ts'
+import { drum, type Note } from '../src/games/air-piano/music.ts'
 import { createJiti } from 'jiti'
 const { CloudBand } = createJiti(import.meta.url)(
   '../src/games/air-piano/ensemble-audio.ts',
 ) as typeof import('../src/games/air-piano/ensemble-audio.ts')
 
 function rig() {
+  const decoded: string[] = []
+  const originalFetch = globalThis.fetch
+  const offline = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext')
+  globalThis.fetch = async (url) => {
+    const data = await readFile(new URL(String(url)))
+    assert.equal(data.subarray(0, 3).toString(), 'ID3')
+    return new Response(data)
+  }
+  class Decoder {
+    async decodeAudioData(data: ArrayBuffer) {
+      const id = String(data.byteLength)
+      decoded.push(id)
+      return { id, duration: 90 }
+    }
+  }
+  Object.defineProperty(globalThis, 'OfflineAudioContext', { configurable: true, value: Decoder })
   const contexts: FakeContext[] = []
   const parameter = () => ({ value: 0 })
   class Node {
@@ -20,14 +39,21 @@ function rig() {
     }
   }
   class Gain extends Node {
-    gain = Object.assign(parameter(), { setValueAtTime() {}, linearRampToValueAtTime() {} })
+    ramps: { level: number; at: number }[] = []
+    gain = Object.assign(parameter(), {
+      setValueAtTime() {},
+      linearRampToValueAtTime: (level: number, at: number) => this.ramps.push({ level, at }),
+    })
   }
   class Source extends Node {
-    buffer?: { data: Float32Array; duration: number }
+    buffer?: { id: string; duration: number }
+    offset = 0
+    playbackRate = parameter()
     starts: number[] = []
     stops: number[] = []
     onended: (() => void) | null = null
-    start(at: number) {
+    start(at: number, offset: number) {
+      this.offset = offset
       this.starts.push(at)
     }
     stop(at = 0) {
@@ -44,7 +70,7 @@ function rig() {
     destination = new Node()
     sources: Source[] = []
     gains: Gain[] = []
-    buffers: { data: Float32Array; duration: number }[] = []
+
     constructor() {
       contexts.push(this)
     }
@@ -59,6 +85,9 @@ function rig() {
       this.gains.push(gain)
       return gain
     }
+    createStereoPanner() {
+      return Object.assign(new Node(), { pan: parameter() })
+    }
     createDynamicsCompressor() {
       return Object.assign(new Node(), {
         threshold: parameter(),
@@ -67,12 +96,6 @@ function rig() {
         attack: parameter(),
         release: parameter(),
       })
-    }
-    createBuffer(_channels: number, length: number, rate: number) {
-      const data = new Float32Array(length)
-      const buffer = { data, duration: length / rate, getChannelData: () => data }
-      this.buffers.push(buffer)
-      return buffer
     }
     createBufferSource() {
       const source = new Source()
@@ -83,100 +106,107 @@ function rig() {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext')
   Object.defineProperty(globalThis, 'AudioContext', { configurable: true, value: FakeContext })
   return {
-    band: new CloudBand(),
+    band: new CloudBand(new URL('../public/audio/air-band/', import.meta.url).href),
+    decoded,
     contexts,
     restore() {
+      globalThis.fetch = originalFetch
+      if (offline) Object.defineProperty(globalThis, 'OfflineAudioContext', offline)
+      else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
       if (original) Object.defineProperty(globalThis, 'AudioContext', original)
       else Reflect.deleteProperty(globalThis, 'AudioContext')
     },
   }
 }
 
-const C = [48, 55, 64, 69]
-const support = [
-  { midi: 48, delay: 0.018, duration: 0.44, gain: 0.06 },
-  { midi: 64, delay: 0.12, duration: 0.3, gain: 0.04 },
-]
-const rms = (data: Float32Array, start = 0, end = data.length) =>
-  Math.sqrt(
-    data.slice(start, end).reduce((sum, sample) => sum + sample * sample, 0) / (end - start),
-  )
-
-// These probes render the exact finite PCM used at runtime, without playing hardware audio.
-test('audio is inert before gesture unlock, stop releases every node, and wake creates a fresh session', async () => {
+test('用户开启前、静音后无输出，停止时释放已排程的声源和时钟', async () => {
   const r = rig()
   try {
-    r.band.play('piano', 0, 1, C)
+    r.band.conduct(0, 1, 1)
     assert.equal(r.contexts.length, 0)
     await Promise.all([r.band.wake(), r.band.wake()])
-    assert.equal(r.contexts.length, 1)
     const ctx = r.contexts[0]!
-    r.band.play('guitar', 0, 1, C)
-    r.band.accompany(support)
-    assert.equal(ctx.sources.length, 8)
+    assert.equal(r.contexts.length, 1)
+    assert.equal(ctx.sources.length, 0)
+    r.band.conduct(0, 0.6, 0)
+    assert.equal(ctx.sources.length, 0)
+    assert.equal(r.band.update(['piano']), undefined)
+    assert.ok(ctx.sources.length > 5)
+    assert.ok(ctx.sources.every((s) => s.starts[0] === 2.075))
+    ctx.currentTime += 0.08
+    assert.equal(r.band.update(['piano'])!.beat, 1)
     r.band.stop()
     assert.equal(ctx.state, 'closed')
-    assert.ok(
-      ctx.sources.every(
-        (source) => source.disconnected && source.onended === null && source.stops.at(-1) === 0,
-      ),
-    )
-    assert.ok(ctx.gains.every((gain) => gain.disconnected))
-    r.band.play('drums', 0, 1, C)
-    assert.equal(ctx.sources.length, 8)
+    assert.equal(r.band.playing, false)
+    assert.ok(ctx.sources.every((s) => s.stops.at(-1) === 0))
+    r.band.conduct(0, 1, 1)
+    assert.equal(r.band.playing, false)
     await r.band.wake()
-    r.band.play('piano', 1, 0.5, C)
     assert.equal(r.contexts.length, 2)
-    assert.equal(r.contexts[1]!.sources.length, 1)
+    assert.equal(r.decoded.length, 9)
   } finally {
     r.band.stop()
     r.restore()
   }
 })
 
-test('accompaniment is explicit; simultaneous children make two parts, not two chord beds', async () => {
+test('两个鼓手共用鼓组，一个负责底鼓一个负责镲，卡帧不补发过期音符', async () => {
   const r = rig()
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('piano', 0, 0.8, C)
-    r.band.play('drums', 1, 0.8, C)
-    r.band.accompany(support)
-    assert.equal(ctx.sources.length, 4)
-    assert.equal(ctx.sources[0]!.starts[0], ctx.sources[1]!.starts[0])
-    assert.ok(ctx.sources[2]!.starts[0]! > ctx.currentTime)
-    assert.ok(ctx.sources.every((source) => source.stops[0]! <= ctx.currentTime + 1.11))
-    assert.equal(ctx.gains[0]!.gain.value, 0.5)
-    for (const source of ctx.sources) source.finish()
-    assert.ok(ctx.sources.every((source) => source.disconnected))
-    const count = ctx.sources.length
-    r.band.play('piano', -1, 1, C)
-    r.band.play('piano', 1.5, 1, C)
-    r.band.play('piano', 10, 1, C)
-    r.band.play('piano', 0, 0, C)
-    r.band.play('piano', 0, NaN, C)
-    assert.equal(ctx.sources.length, count)
+    for (let i = 0; i < 100; i++) r.band.conduct(i % 2, 1, 1)
+    r.band.update(['drums', 'drums'])
+    const sources = ctx.sources.slice()
+    const pans = sources.map(
+      (s) => (s.connections[0]!.connections[0] as { pan: { value: number } }).pan.value,
+    )
+    assert.ok(pans.includes(-0.36) && pans.includes(0.36))
+    assert.ok(sources.length < 12)
+    ctx.currentTime += 1.25
+    r.band.update(['drums', 'drums'])
+    assert.ok(ctx.sources.slice(sources.length).every((s) => s.starts[0]! >= ctx.currentTime))
+    ctx.currentTime += 9
+    r.band.update(['drums', 'drums'])
+    assert.equal(r.band.playing, false)
   } finally {
     r.band.stop()
     r.restore()
   }
 })
 
-test('ten fingers play distinct PCM notes across two consonant octaves', async () => {
+test('七种乐器与伴奏各解码一次，快速双人合奏复用录音且并发声部有限', async () => {
   const r = rig()
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    for (let key = 0; key < 10; key++) r.band.play('piano', key, 0.7, C)
-    assert.equal(new Set(ctx.sources.map((source) => source.buffer)).size, 10)
-    const crossings = (data: Float32Array) =>
-      data
-        .slice(1, 4410)
-        .reduce((count, sample, i) => count + Number(sample > 0 && data[i]! <= 0), 0)
-    for (let key = 0; key < 5; key++) {
-      const high = crossings(ctx.sources[key]!.buffer!.data)
-      const low = crossings(ctx.sources[key + 5]!.buffer!.data)
-      assert.ok(Math.abs(high - low * 2) <= 2)
+    const instruments = [
+      'piano',
+      'erhu',
+      'guzheng',
+      'guitar',
+      'kalimba',
+      'violin',
+      'drums',
+    ] as const
+    let peakVoices = 0
+    for (let frame = 0; frame < 1000; frame++) {
+      ctx.currentTime = 2 + frame * 0.02
+      if (frame % 7 === 0) r.band.conduct(0, 1, frame % 2 ? 1 : -1)
+      if (frame % 13 === 0) r.band.conduct(1, 0.95, -1)
+      r.band.update([instruments[Math.floor(frame / 145)]!, 'drums'])
+      for (const s of ctx.sources) if (s.stops[0]! <= ctx.currentTime) s.finish()
+      peakVoices = Math.max(peakVoices, ctx.sources.filter((s) => !s.disconnected).length)
+    }
+    assert.ok(peakVoices < 32, 'peak voices ' + peakVoices)
+    assert.equal(r.decoded.length, 9)
+    assert.equal(new Set(ctx.sources.map((s) => s.buffer)).size, 9)
+    for (const s of ctx.sources) {
+      const rate = s.playbackRate.value
+      assert.ok(Number.isFinite(rate) && rate > 0)
+      assert.ok(
+        s.offset >= 0 && s.offset + (s.stops[0]! - s.starts[0]!) * rate <= s.buffer!.duration,
+      )
     }
   } finally {
     r.band.stop()
@@ -184,305 +214,124 @@ test('ten fingers play distinct PCM notes across two consonant octaves', async (
   }
 })
 
-test('guitar strums the same six voiced strings in reverse order with a distinct lighter upstroke', async () => {
+test('音量包络作用于持续发声的弓弦与伴奏，停手后不再排程', async () => {
   const r = rig()
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('guitar', 0, 1, C, 1)
-    const down = ctx.sources.slice()
-    r.band.play('guitar', 0, 1, C, -1)
-    const up = ctx.sources.slice(6)
-    assert.equal(down.length, 6)
-    assert.deepEqual(
-      up.map((source) => source.buffer),
-      down.map((source) => source.buffer).reverse(),
-    )
-    assert.ok(down[5]!.starts[0]! - down[0]!.starts[0]! > up[5]!.starts[0]! - up[0]!.starts[0]!)
-    assert.ok(
-      (up[0]!.connections[0] as { gain: { value: number } }).gain.value <
-        (down[0]!.connections[0] as { gain: { value: number } }).gain.value,
-    )
-    const shapes = [down.map((source) => source.buffer)]
-    for (let key = 1; key < 5; key++) {
-      r.band.play('guitar', key, 1, C)
-      shapes.push(ctx.sources.slice(-6).map((source) => source.buffer))
+    r.band.conduct(0, 0.8, 1)
+    for (let i = 0; i < 120; i++) {
+      ctx.currentTime = 2 + i * 0.02
+      r.band.update(['violin'])
     }
-    assert.equal(
-      new Set(shapes.map((shape) => shape.map((buffer) => ctx.buffers.indexOf(buffer!)).join(',')))
-        .size,
-      5,
+    const channels = new Set(
+      ctx.sources.map((s) => s.connections[0]!.connections[0]!.connections[0]!),
     )
-    // A new incoming harmony must change the guitar's actual generated note buffers.
-    r.band.play('guitar', 0, 1, [45, 55, 60, 64])
-    assert.notDeepEqual(
-      ctx.sources.slice(-6).map((source) => source.buffer),
-      shapes[0],
-    )
-    r.band.play('guitar', 0, 1, [43, 55, 60, 62])
-    assert.notDeepEqual(
-      ctx.sources.slice(-6).map((source) => source.buffer),
-      shapes[0],
-    )
+    assert.equal(channels.size, 2)
+    for (const node of channels) {
+      const gain = ctx.gains.find((g) => g === node)!
+      assert.equal(gain.ramps[0]!.level, 1)
+      assert.ok(gain.ramps.some((r) => r.level > 0 && r.level < 1))
+      assert.equal(gain.ramps.at(-1)!.level, 0)
+      assert.ok(gain.ramps.at(-1)!.at < 4.5)
+    }
+    assert.equal(r.band.playing, false)
+    const voices = ctx.sources.length
+    ctx.currentTime += 10
+    assert.equal(r.band.update(['violin']), undefined)
+    assert.equal(ctx.sources.length, voices)
   } finally {
     r.band.stop()
     r.restore()
   }
 })
 
-test('PCM has transient headroom, distinct drum voices and finite near-silent tails', async () => {
+test('录音准备期间不发声，静音后完成加载也不会重启时钟', async () => {
+  const r = rig()
+  try {
+    const preparing = r.band.prepare()
+    const waking = r.band.wake()
+    assert.equal(r.band.running, false)
+    r.band.conduct(0, 1, 1)
+    assert.equal(r.band.playing, false)
+    r.band.stop()
+    await Promise.all([preparing, waking])
+    assert.equal(r.band.running, false)
+    assert.equal(r.decoded.length, 9)
+    assert.equal(r.contexts[0]!.sources.length, 0)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('音源缺失时明确失败，重新开启可以重试', async () => {
+  const r = rig()
+  const fetchFile = globalThis.fetch
+  try {
+    globalThis.fetch = async () => new Response(null, { status: 404 })
+    await assert.rejects(r.band.wake(), /无法读取乐器录音/)
+    assert.equal(r.band.running, false)
+    globalThis.fetch = fetchFile
+    await r.band.wake()
+    assert.equal(r.band.running, true)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('钢琴同音轻中重分层取样，鼓组原速轮换敲击并在下一拍收住开镲', () => {
+  const n: Note = {
+    instrument: 'piano',
+    pitch: 60,
+    velocity: 0.1,
+    duration: 0.25,
+    gain: 0.2,
+    player: 0,
+  }
+  for (const [i, velocity] of [0.1, 0.5, 1].entries()) {
+    const clip = selectRecording({ ...n, velocity }, [])
+    assert.equal(clip.rate, 1)
+    assert.equal(clip.offset, 5 + i * 27.5)
+  }
+  for (let pitch = 55; pitch <= 84; pitch++) {
+    const clip = selectRecording({ ...n, pitch, duration: 4 }, [])
+    assert.ok(Math.abs(12 * Math.log2(clip.rate)) <= 1.001)
+    assert.ok(clip.length * clip.rate < 2.5)
+  }
+  for (const pitch of Object.values(drum)) {
+    const takes: number[] = []
+    const hit = () => selectRecording({ ...n, instrument: 'drums', pitch, velocity: 1 }, takes)
+    const first = hit()
+    assert.equal(first.rate, 1)
+    assert.notEqual(first.offset, hit().offset)
+    if (pitch === drum.hat || pitch === drum.ride) hit()
+    assert.equal(first.offset, hit().offset)
+    if (pitch === drum.openHat) assert.equal(first.length, n.duration)
+    assert.ok(first.offset + first.length <= 34.7)
+  }
+})
+
+test('停手后已淡出的强音镲即使重新起奏也不会复响', async () => {
   const r = rig()
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('piano', 0, 1, C)
-    r.band.play('guitar', 0, 1, C)
-    const piano = ctx.sources[0]!.buffer!.data
-    const guitar = ctx.sources[1]!.buffer!.data
-    assert.notDeepEqual(piano, guitar)
-    for (let key = 0; key < 5; key++) r.band.play('drums', key, 1, C)
-    const drums = ctx.sources.slice(-5).map((source) => source.buffer!)
-    assert.deepEqual(
-      drums.map((buffer) => Math.round(buffer.duration * 100)),
-      [42, 26, 12, 50, 32],
-    )
-    assert.equal(
-      new Set(drums.map((buffer) => Array.from(buffer.data.slice(100, 110)).join(','))).size,
-      5,
-    )
-    for (const { data } of ctx.buffers) {
-      assert.equal(Math.abs(data[0]!), 0)
-      assert.equal(Math.abs(data.at(-1)!), 0)
-      let peak = 0
-      for (const sample of data) {
-        assert.ok(Number.isFinite(sample))
-        peak = Math.max(peak, Math.abs(sample))
-      }
-      assert.ok(peak > 0.8 && peak < 0.83)
-      assert.ok(rms(data, data.length - 441, data.length) < rms(data, 0, 4410) * 0.06)
+    r.band.conduct(0, 1, 0)
+    r.band.update(['drums'])
+    const crash = ctx.sources.find((s) => s.offset === 19.2)!
+    assert.ok(crash.stops[0]! > 5)
+    for (let frame = 1; frame < 100; frame++) {
+      ctx.currentTime = 2 + frame * 0.02
+      r.band.update(['drums'])
     }
-    const zeroCrossings = (data: Float32Array) =>
-      data.slice(1, 4410).reduce((n, sample, i) => n + (sample * data[i]! < 0 ? 1 : 0), 0)
-    assert.ok(zeroCrossings(drums[2]!.data) > zeroCrossings(drums[0]!.data) * 10)
+    assert.ok(crash.stops.at(-1)! < 4)
+    r.band.conduct(0, 1, 0)
+    r.band.update(['drums'])
+    assert.ok(crash.stops.at(-1)! < 4)
   } finally {
     r.band.stop()
     r.restore()
-  }
-})
-
-test('rapid alternating players cannot accumulate more than 32 live sources or regenerate cached samples', async () => {
-  const r = rig()
-  try {
-    await r.band.wake()
-    const ctx = r.contexts[0]!
-    for (let i = 0; i < 100; i++) {
-      r.band.play('guitar', 0, 1, C)
-      if (i % 2 === 0) r.band.accompany(support)
-    }
-    assert.equal(ctx.sources.filter((source) => !source.disconnected).length, 32)
-    assert.equal(ctx.buffers.length, 8)
-    assert.ok(
-      ctx.sources
-        .filter((source) => source.disconnected)
-        .every((source) => source.onended === null),
-    )
-    const live = ctx.sources.filter((source) => !source.disconnected)
-    for (const source of live) source.finish()
-    assert.equal(ctx.sources.filter((source) => !source.disconnected).length, 0)
-  } finally {
-    r.band.stop()
-    r.restore()
-  }
-})
-
-test('all guitar positions use only the received chord, with MIDI range appropriate for six strings', async () => {
-  const r = rig()
-  try {
-    await r.band.wake()
-    const samples = (r.band as unknown as { samples: Map<string, unknown> }).samples
-    for (const harmony of [C, [45, 55, 60, 64], [41, 57, 60, 67], [43, 55, 60, 62]]) {
-      samples.clear()
-      for (let key = 0; key < 5; key++) r.band.play('guitar', key, 1, harmony)
-      const allowed = new Set(harmony.map((midi) => midi % 12))
-      for (const id of samples.keys()) {
-        const [instrument, midi] = id.split(':')
-        assert.equal(instrument, 'guitar')
-        assert.ok(allowed.has(Number(midi) % 12))
-        assert.ok(Number(midi) >= 40 && Number(midi) <= 88)
-      }
-    }
-  } finally {
-    r.band.stop()
-    r.restore()
-  }
-})
-
-test('two players at full velocity have clean mixed PCM headroom even before the compressor', async () => {
-  for (const first of ['piano', 'guitar', 'drums'] as const) {
-    for (const second of ['piano', 'guitar', 'drums'] as const) {
-      const r = rig()
-      try {
-        await r.band.wake()
-        const ctx = r.contexts[0]!
-        r.band.play(first, 0, 1, C)
-        r.band.play(second, 0, 1, C)
-        r.band.accompany(support)
-        const mix = new Float32Array(44100 * 2)
-        for (const source of ctx.sources) {
-          const gain = (source.connections[0] as { gain: { value: number } }).gain.value
-          const start = Math.round((source.starts[0]! - ctx.currentTime) * 44100)
-          source.buffer!.data.forEach((sample, i) => {
-            mix[start + i] = mix[start + i]! + sample * gain * 0.5
-          })
-        }
-        let peak = 0
-        for (const sample of mix) peak = Math.max(peak, Math.abs(sample))
-        assert.ok(peak > 0.03 && peak < 0.65, `${first}+${second} peak=${peak}`)
-        assert.equal(rms(mix, 60000), 0)
-      } finally {
-        r.band.stop()
-        r.restore()
-      }
-    }
-  }
-})
-
-test('fast strumming and drumming preserve every direct attack, with faster sweeps and shorter tails', async () => {
-  const r = rig()
-  try {
-    await r.band.wake()
-    const ctx = r.contexts[0]!
-    r.band.play('guitar', 2, 1, C, 1, 0)
-    const slow = ctx.sources.slice()
-    r.band.play('guitar', 2, 1, C, 1, 1)
-    const fast = ctx.sources.slice(6)
-    assert.equal(slow[0]!.starts[0], ctx.currentTime)
-    assert.equal(fast[0]!.starts[0], ctx.currentTime)
-    assert.deepEqual(
-      fast.map((source) => source.buffer),
-      slow.map((source) => source.buffer),
-    )
-    assert.ok(slow[5]!.starts[0]! - ctx.currentTime > 0.09)
-    assert.ok(fast[5]!.starts[0]! - ctx.currentTime < 0.05)
-    assert.ok(fast[0]!.stops[0]! + 0.5 < slow[0]!.stops[0]!)
-    for (let i = 0; i < 20; i++) {
-      ctx.currentTime += 0.075
-      const before = ctx.sources.length
-      r.band.play('drums', i % 5, 0.8, C, 1, 1)
-      assert.equal(ctx.sources.length, before + 1)
-      assert.equal(ctx.sources.at(-1)?.starts[0], ctx.currentTime)
-    }
-  } finally {
-    r.band.stop()
-    r.restore()
-  }
-})
-
-test('even a saturated lead pool keeps its voices, backing opt-out kills only scheduled accompaniment, and idle is inert', async () => {
-  const r = rig()
-  try {
-    await r.band.wake()
-    const ctx = r.contexts[0]!
-    assert.equal(ctx.sources.length, 0)
-    for (let i = 0; i < 32; i++) r.band.play('piano', i % 10, 0.85, C)
-    const lead = ctx.sources.slice()
-    r.band.accompany(support)
-    assert.equal(ctx.sources.length, 32)
-    assert.ok(lead.every((source) => !source.disconnected))
-    lead.slice(0, 2).forEach((source) => source.finish())
-    r.band.accompany(support)
-    const generated = ctx.sources.slice(32)
-    assert.equal(generated.length, 2)
-    r.band.clearSupport()
-    assert.ok(generated.every((source) => source.disconnected && source.stops.at(-1) === 0))
-    assert.ok(lead.slice(2).every((source) => !source.disconnected))
-    ctx.currentTime += 90
-    assert.equal(ctx.sources.length, 34)
-  } finally {
-    r.band.stop()
-    r.restore()
-  }
-})
-
-test('additional instruments and both upper cymbals play distinct local samples without delaying attack', async () => {
-  const r = rig()
-  try {
-    await r.band.wake()
-    const ctx = r.contexts[0]!
-    for (const instrument of ['guzheng', 'erhu', 'violin', 'kalimba'] as const) {
-      r.band.play(instrument, 0, 0.8, C)
-      assert.equal(ctx.sources.at(-1)?.starts[0], ctx.currentTime)
-    }
-    assert.deepEqual(
-      ctx.sources.map((s) => Math.round(s.buffer!.duration * 100)),
-      [135, 105, 105, 120],
-    )
-    assert.equal(
-      new Set(ctx.sources.map((s) => Array.from(s.buffer!.data.slice(450, 460)).join(','))).size,
-      4,
-    )
-    r.band.play('guzheng', 9, 1, C)
-    r.band.play('kalimba', 9, 1, C)
-    r.band.play('erhu', 9, 1, C)
-    r.band.play('violin', 9, 1, C)
-    assert.equal(
-      ctx.sources.length,
-      6,
-      'plucked instruments have two registers; bowed keys stay in range',
-    )
-    r.band.play('drums', 2, 1, C)
-    r.band.play('drums', 5, 1, C)
-    const [hat, crash] = ctx.sources.slice(-2).map((source) => source.buffer!)
-    assert.ok(hat!.duration < 0.13 && crash!.duration > 0.9)
-    assert.notDeepEqual(hat!.data.slice(100, 120), crash!.data.slice(100, 120))
-    assert.ok(rms(crash!.data, 11_025, 15_435) > 0.01)
-  } finally {
-    r.band.stop()
-    r.restore()
-  }
-})
-
-test('idle prewarming prepares PCM without emitting audio and is canceled when the session closes', async () => {
-  const prior = Object.getOwnPropertyDescriptor(globalThis, 'requestIdleCallback')
-  const priorCancel = Object.getOwnPropertyDescriptor(globalThis, 'cancelIdleCallback')
-  const restore = (key: string, descriptor?: PropertyDescriptor) => {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
-    else Reflect.deleteProperty(globalThis, key)
-  }
-  const r = rig()
-  try {
-    let nextId = 0
-    const queued = new Map<number, IdleRequestCallback>()
-    Object.defineProperty(globalThis, 'requestIdleCallback', {
-      configurable: true,
-      value: (callback: IdleRequestCallback) => {
-        queued.set(++nextId, callback)
-        return nextId
-      },
-    })
-    Object.defineProperty(globalThis, 'cancelIdleCallback', {
-      configurable: true,
-      value: (id: number) => queued.delete(id),
-    })
-    await r.band.wake()
-    const ctx = r.contexts[0]!
-    r.band.prime('guzheng')
-    assert.equal(ctx.sources.length, 0)
-    assert.equal(queued.size, 1)
-    const [id, run] = queued.entries().next().value!
-    queued.delete(id)
-    run({ didTimeout: false, timeRemaining: () => 40 })
-    assert.equal(ctx.buffers.length, 1)
-    assert.equal(ctx.sources.length, 0)
-    r.band.play('guzheng', 0, 0.8, C)
-    assert.equal(ctx.buffers.length, 1)
-    assert.equal(ctx.sources.length, 1)
-    r.band.stop()
-    assert.equal(queued.size, 0)
-  } finally {
-    r.band.stop()
-    r.restore()
-    restore('requestIdleCallback', prior)
-    restore('cancelIdleCallback', priorCancel)
   }
 })

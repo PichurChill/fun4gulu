@@ -1,0 +1,45 @@
+云朵小乐队 · 乐器录音来源
+
+本目录只含单音与单次敲击采样。选取原录音片段，裁切起音与尾音，滤除低频噪声，调整音量和淡入淡出后按音高、力度或演奏次序排列，转为 44.1 kHz MP3。钢琴和鼓组保留立体声，其余音源混合为单声道。以下授权分别适用于对应录音。
+
+piano.mp3
+Salamander Grand Piano v3 — Alexander Holm
+Yamaha C5 三角钢琴，取第 4、9、14 力度层的 11 个音高。取自 kinwie 整理的 FLAC 版本。
+https://github.com/sfzinstruments/SalamanderGrandPiano
+CC BY 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+drums.mp3
+DRSKit v1.0 — Lars Muldjord / Bent Bisballe Nyeng, DrumGizmo Team, Jes Eiler (DRSDrums)
+取自 kinwie 整理的 FLAC 版本。重新混合近麦和顶麦，分装底鼓、军鼓、闭镲、高通鼓、落地通鼓、强音镲、叮叮镲和开镲。
+https://github.com/sfzinstruments/DrumGizmo.DRSKit
+CC BY 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+以下录音采用 CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+guitar.mp3
+Spanish Classical Guitar (2019-06-18) — Roberto, FreePats
+https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
+
+bass.mp3
+Finger Bass YR (2019-09-30) — Andrea Biasior, FreePats
+https://freepats.zenvoid.org/ElectricGuitar/clean-electric-bass.html
+
+kalimba.mp3
+Kalimba (2019-07-23) — Xavimart, Gonzalo, Roberto, FreePats
+https://freepats.zenvoid.org/Ethnic/kalimba.html
+
+violin.mp3 / viola.mp3
+Versilian Studios Chamber Orchestra 2 Community Edition — Versilian Studios
+Solo Violin Arco Vib / Viola Section susvib
+https://github.com/sgossner/VSCO-2-CE
+
+erhu.mp3
+Aliexpress Erhu — sfzinstruments, sustained samples
+https://github.com/sfzinstruments/aliexpress-erhu
+
+guzheng.mp3
+LOVELY CHINESE GUZHENG PLUCKED.wav — Pufermufin
+https://freesound.org/people/Pufermufin/sounds/396868/
