@@ -537,11 +537,13 @@
 .camera-box {
   display: flex;
   align-items: center;
-  gap: 11px;
+  justify-content: center;
+  gap: 9px;
+  margin: 9px auto 0;
 }
 .camera-preview {
-  height: 61px;
-  width: 82px;
+  height: 44px;
+  width: 60px;
   overflow: hidden;
   border: 3px solid #fffdf4;
   border-radius: 14px;
@@ -590,8 +592,9 @@
   box-shadow: 0 3px 0 #aac7b7;
 }
 .camera-controls small {
-  font-size: 10px;
-  color: #708f81;
+  font-size: 11px;
+  color: #496e62;
+  text-align: left;
 }
 .privacy-note {
   font-size: 10px;
@@ -1515,7 +1518,7 @@
     font-size: 22px;
     right: -22px;
   }
-  .duet-mode .piano-bottom .camera-preview {
+  .duet-mode .camera-preview {
     height: 40px;
     width: 54px;
   }

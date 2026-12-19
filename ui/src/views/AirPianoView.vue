@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { PIANO_KEYS, PianoRhythm } from '../games/air-piano/music'
 import { CloudBand } from '../games/air-piano/ensemble-audio'
-import { PianoCamera } from '../games/air-piano/camera'
+import { CameraStartError, PianoCamera, type CameraStage } from '../games/air-piano/camera'
 import {
   BandGestures,
   PointerStrum,
@@ -25,6 +25,22 @@ const band = new CloudBand()
 const rhythm = new PianoRhythm()
 const video = ref<HTMLVideoElement>()
 const state = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+const cameraStage = ref<CameraStage>('permission')
+const previewReady = computed(
+  () =>
+    state.value === 'ready' ||
+    (state.value === 'loading' && ['model', 'first-frame'].includes(cameraStage.value)),
+)
+const cameraStatus = computed(() =>
+  state.value === 'ready'
+    ? '已开启 · 看到 ' + hands.value.length + ' 只小手'
+    : {
+        permission: '等待浏览器允许摄像头…',
+        video: '正在连接摄像头画面…',
+        model: '正在加载手部识别，先点乐器也能玩',
+        'first-frame': '模型已加载，正在读取第一帧…',
+      }[cameraStage.value],
+)
 const hands = ref<BandHandCue[]>([])
 const duet = ref(false)
 const instruments = ref<InstrumentId[]>(['piano', 'drums'])
@@ -45,6 +61,7 @@ const notes = ref<
 >([])
 const help = ref(false)
 let mounted = true
+let cameraAttempt = 0
 let silenceTimer = 0
 let sequence = 0
 const timers = new Set<ReturnType<typeof setTimeout>>()
@@ -177,12 +194,14 @@ function cameraError(error: unknown) {
         ? '没有找到摄像头。现在也能用手指点屏幕演奏。'
         : name === 'NotReadableError'
           ? '摄像头正忙，请关闭占用它的应用后重试。'
-          : error instanceof Error && error.message.includes('HTTPS')
+          : error instanceof CameraStartError
             ? error.message
             : '手部识别暂时没有准备好。点乐器继续玩，或重新开启摄像头。'
 }
 function stopCamera() {
+  cameraAttempt++
   camera.stop()
+  cameraStage.value = 'permission'
   gestures.reset()
   state.value = 'idle'
   hands.value = []
@@ -194,6 +213,9 @@ async function openCamera() {
   void wakeAudio()
   state.value = 'loading'
   cameraNotice.value = ''
+  cameraStage.value = 'permission'
+  const attempt = ++cameraAttempt
+  const isCurrent = () => mounted && attempt === cameraAttempt
   try {
     const started = await camera.start(
       video.value!,
@@ -205,11 +227,16 @@ async function openCamera() {
             void play(strike.player, strike.key, strike.velocity, strike.direction, strike),
         )
       },
-      cameraError,
+      (error) => {
+        if (isCurrent()) cameraError(error)
+      },
+      (stage) => {
+        if (isCurrent()) cameraStage.value = stage
+      },
     )
-    if (mounted && started) state.value = 'ready'
+    if (isCurrent() && state.value === 'loading') state.value = started ? 'ready' : 'idle'
   } catch (error) {
-    if (mounted) cameraError(error)
+    if (isCurrent()) cameraError(error)
   }
 }
 function keyboard(event: KeyboardEvent) {
@@ -342,6 +369,16 @@ onBeforeUnmount(() => {
           ><button v-else class="camera-button" @click="openCamera">
             {{ state === 'error' ? '重试摄像头' : '请大人开启摄像头' }}
           </button>
+        </div>
+      </div>
+      <div v-show="state === 'loading' || state === 'ready'" class="camera-box">
+        <div class="camera-preview" :class="{ live: previewReady }">
+          <video ref="video" muted playsinline @resize="resize"></video>
+          <span v-if="!previewReady" aria-hidden="true">☝</span>
+          <i v-else-if="duet" class="preview-divider"></i>
+        </div>
+        <div class="camera-controls" role="status" aria-live="polite">
+          <small>{{ cameraStatus }}</small>
         </div>
       </div>
     </header>
@@ -573,22 +610,6 @@ onBeforeUnmount(() => {
             duet ? '也能多人同时点屏幕 / 两套键位' : '不用摄像头，也能直接点乐器'
           }}</small>
         </p>
-      </div>
-      <div class="camera-box">
-        <div class="camera-preview" :class="{ live: state === 'ready' }">
-          <video ref="video" muted playsinline @resize="resize"></video
-          ><span v-if="state !== 'ready'" aria-hidden="true">☝</span
-          ><i v-else-if="duet" class="preview-divider"></i>
-        </div>
-        <div class="camera-controls">
-          <small>{{
-            state === 'loading'
-              ? '正在准备手指识别…'
-              : state === 'ready'
-                ? '已看见 ' + hands.length + ' 只小手'
-                : '摄像头不是必需的哦'
-          }}</small>
-        </div>
       </div>
     </section>
     <p class="privacy-note">

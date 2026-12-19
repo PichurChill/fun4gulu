@@ -18,6 +18,12 @@
 - 摄像头默认关闭，只有显式开启才申请权限，不使用麦克风，不录制、不上传。由浏览器本地加载仓库原有 MediaPipe 脚本、WASM、`.task`，无新增依赖与 CDN。页面离开、进入后台、关闭/取消时释放轨道。需要受浏览器信任的 HTTPS 或 localhost；不授权时仍能手动玩。
 - [MediaPipe Hand Landmarker Web API](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Web)：VIDEO，最多两手，CPU 推理，仅新视频帧，约 22 FPS 上限。薄 loader 用同源绝对 URL，避免 Vite dev 给 public `.mjs` 追加 `?import`。Web Audio 本地合成三种乐器，限制最多 32 个并发声部。
 
+## 摄像头启动与重试
+
+- 点击后，浏览器申请权限、下载手部模型和准备 MediaPipe WASM 并行开始，首次无需等前一项下载完再去请求下一项。两份资源仍是同源本地文件；模型通过 SDK 支持的二进制读取器交给 MediaPipe，不重复下载。
+- 权限同意后，只要有视频画面就显示镜像预览，随后提示识别模型加载或首帧读取。只有完成首次识别才显示「已开启」。等待期间可以直接点乐器演奏。
+- 权限或模型超过 45 秒、视频连接超过 10 秒、模型就绪后 7 秒仍拿不到首帧，会提示原因并允许重试。取消、切后台或断流立即回收摄像头，迟到的轨道与检测器也会关闭。若底层浏览器 WASM 初始化还没有退出，重试会等它退出；仍失败可刷新页面。
+
 ## 验证
 
 从 `ui/` 运行：
@@ -25,9 +31,9 @@
 ```sh
 corepack pnpm type-check
 corepack pnpm build
-node --experimental-transform-types --test tests/air-piano.test.ts tests/air-band-gesture.test.ts tests/air-band-free-swing.test.ts tests/air-band-audio.test.ts
+node --experimental-transform-types --test tests/air-piano.test.ts tests/air-band-gesture.test.ts tests/air-band-free-swing.test.ts tests/air-band-audio.test.ts tests/air-piano-camera.test.ts
 ```
 
-单元覆盖十指独立、转动整手静音、任意位置同音、速度到力度、同拍和弦、左右手输出顺序交换、合理掉帧、双人归属、各方向扫弦、敲击/回弹及五种鼓音、32 声部上限。浏览器合成身体动作不等于真实摄像头及儿童实玩验收。
+摄像头启动单测覆盖权限与模型同时启动、预览抢先显示、首帧后才就绪、模型与首帧超时、断开和取消后的迟到资源释放。乐器单测覆盖十指独立、转动整手静音、任意位置同音、速度到力度、同拍和弦、左右手输出顺序交换、合理掉帧、双人归属、各方向扫弦、敲击/回弹及五种鼓音、32 声部上限。浏览器合成身体动作不等于真实摄像头及儿童实玩验收。
 
 全仓回归已知基线问题：`ultraman-rope-stage.test.mjs` 的真实模型靴底测试访问缺失骨骼的 `getWorldPosition`，不在本次改动范围内。

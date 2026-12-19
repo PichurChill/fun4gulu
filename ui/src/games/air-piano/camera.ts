@@ -1,123 +1,219 @@
-import { createPianoHandTracker } from './runtime'
+import { createPianoHandTracker, type HandDetector } from './runtime'
 import type { TrackedHand } from './piano-fingers'
 
 export interface HandFrame {
   hands: TrackedHand[]
   time: number
 }
+export type CameraStage = 'permission' | 'video' | 'model' | 'first-frame'
+
+const deadlines = { permission: 45_000, video: 10_000, model: 45_000, 'first-frame': 7_000 }
+const timeouts: Record<CameraStage, string> = {
+  permission: '还没有收到摄像头权限。请在浏览器允许后重试。',
+  video: '摄像头没有输出画面。请关闭占用它的应用后重试。',
+  model: '手部识别模型加载超时。请检查网络后重试，仍卡住可刷新页面。',
+  'first-frame': '摄像头没有可识别的视频帧。请重新开启摄像头。',
+}
+export class CameraStartError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CameraStartError'
+  }
+}
+
+/** A browser permission prompt/decoder/WASM init can outlive its UI. Late resources still close. */
+function waitForStep<T>(
+  task: Promise<T>,
+  stage: CameraStage,
+  signal: AbortSignal,
+  disposeLate?: (value: T) => void,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return false
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      return true
+    }
+    const abort = () => {
+      if (finish()) reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      if (finish()) reject(new CameraStartError(timeouts[stage]))
+    }, deadlines[stage])
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    void task.then(
+      (value) => {
+        if (finish()) resolve(value)
+        else disposeLate?.(value)
+      },
+      (error: unknown) => {
+        if (finish()) reject(error)
+      },
+    )
+  })
+}
+
+const closeStream = (stream: MediaStream) => {
+  for (const track of stream.getTracks()) {
+    track.onended = null
+    track.stop()
+  }
+}
 
 /** The existing same-origin MediaPipe runtime runs inference on the device. No upload/recording. */
 export class PianoCamera {
   private stream?: MediaStream
-  private detector?: Awaited<ReturnType<typeof createPianoHandTracker>>
+  private detector?: HandDetector
   private frame = 0
-  private generation = 0
+  private attempt?: AbortController
   private video?: HTMLVideoElement
+
+  constructor(private readonly loadDetector = createPianoHandTracker) {}
 
   async start(
     video: HTMLVideoElement,
     onFrame: (frame: HandFrame) => void,
     onError: (error: unknown) => void,
+    onStage: (stage: CameraStage) => void,
   ) {
     this.stop()
-    const generation = this.generation
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      throw new Error('摄像头需要 HTTPS 或本机 localhost。也可以直接点琴键演奏。')
+      throw new CameraStartError('摄像头需要 HTTPS 或本机 localhost。也可以直接点乐器演奏。')
     }
-    let stream: MediaStream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: 640, height: 480, frameRate: { ideal: 24, max: 30 } },
-        audio: false,
-      })
-    } catch (error) {
-      if (generation !== this.generation) return false
-      throw error
+    const attempt = (this.attempt = new AbortController())
+    const signal = attempt.signal
+    const fail = (error: unknown) => {
+      if (this.attempt !== attempt) return
+      this.stop()
+      onError(error)
     }
-    if (generation !== this.generation) {
-      stream.getTracks().forEach((track) => track.stop())
-      return false
-    }
-    this.stream = stream
-    this.video = video
-    video.srcObject = stream
-    try {
-      await video.play()
-      if (generation !== this.generation) return false
-      const detector = await createPianoHandTracker()
-      if (generation !== this.generation) {
-        detector.close()
-        return false
+    const openVideo = async () => {
+      onStage('permission')
+      const stream = await waitForStep(
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: 640, height: 480, frameRate: { ideal: 24, max: 30 } },
+          audio: false,
+        }),
+        'permission',
+        signal,
+        closeStream,
+      )
+      if (signal.aborted) {
+        closeStream(stream)
+        signal.throwIfAborted()
       }
-      this.detector = detector
+      this.stream = stream
       const track = stream.getVideoTracks()[0]
-      if (!track || track.readyState !== 'live') throw new Error('摄像头已经断开，请重新开启。')
-      track.onended = () => {
-        this.stop()
-        onError(new Error('摄像头已经断开，请重新开启。'))
-      }
+      const disconnected = () => new CameraStartError('摄像头已经断开，请重新开启。')
+      if (!track || track.readyState !== 'live') throw disconnected()
+      track.onended = () => fail(disconnected())
+      this.video = video
+      video.muted = true
+      video.srcObject = stream
+      onStage('video')
+      await waitForStep(video.play(), 'video', signal)
+      signal.throwIfAborted()
+      onStage('model')
+    }
+    try {
+      // Request permission synchronously from the click, and warm the model while it is pending.
+      const videoReady = openVideo()
+      const modelReady = waitForStep(this.loadDetector(signal), 'model', signal, (detector) =>
+        detector.close(),
+      ).then((detector) => {
+        if (signal.aborted) {
+          detector.close()
+          signal.throwIfAborted()
+        }
+        this.detector = detector
+        return detector
+      })
+      const [, detector] = await Promise.all([videoReady, modelReady])
+      signal.throwIfAborted()
+      onStage('first-frame')
       let lastVideo = -1
       let lastDetect = -Infinity
       let lastFreshFrame = performance.now()
-      const detect = (now: number) => {
-        if (generation !== this.generation) return
-        try {
-          if (video.readyState >= 2 && video.currentTime !== lastVideo && now - lastDetect >= 45) {
-            lastVideo = video.currentTime
-            lastDetect = now
-            lastFreshFrame = now
-            const result = detector.detectForVideo(video, now)
-            const hands: TrackedHand[] = []
-            result.landmarks.forEach((points, i) => {
-              const label = result.handedness[i]?.[0]
-              if (
-                !label ||
-                label.score < 0.6 ||
-                (label.categoryName !== 'Left' && label.categoryName !== 'Right')
-              )
-                return
-              if (points.length !== 21) return
-              hands.push({
-                handedness: label.categoryName,
-                points: points.map(({ x, y, z }) => ({ x: 1 - x, y, z })),
-                world: result.worldLandmarks?.[i],
-                aspect: video.videoWidth / video.videoHeight || 1,
+      let first = true
+      const firstFrame = new Promise<void>((resolve, reject) => {
+        const detect = (now: number) => {
+          if (signal.aborted) return
+          try {
+            if (
+              video.readyState >= 2 &&
+              video.videoWidth > 0 &&
+              video.videoHeight > 0 &&
+              video.currentTime !== lastVideo &&
+              now - lastDetect >= 45
+            ) {
+              lastVideo = video.currentTime
+              lastDetect = now
+              lastFreshFrame = now
+              const result = detector.detectForVideo(video, now)
+              const hands: TrackedHand[] = []
+              result.landmarks.forEach((points, i) => {
+                const label = result.handedness[i]?.[0]
+                if (
+                  !label ||
+                  label.score < 0.6 ||
+                  (label.categoryName !== 'Left' && label.categoryName !== 'Right') ||
+                  points.length !== 21
+                )
+                  return
+                hands.push({
+                  handedness: label.categoryName,
+                  points: points.map(({ x, y, z }) => ({ x: 1 - x, y, z })),
+                  world: result.worldLandmarks?.[i],
+                  aspect: video.videoWidth / video.videoHeight,
+                })
               })
-            })
-            onFrame({ hands, time: now })
-          } else if (now - lastFreshFrame > 250) {
-            onFrame({ hands: [], time: now })
+              onFrame({ hands, time: now })
+              if (first) {
+                first = false
+                resolve()
+              }
+            } else if (!first && now - lastFreshFrame > 7_000) {
+              fail(new CameraStartError(timeouts['first-frame']))
+              return
+            } else if (!first && now - lastFreshFrame > 250) {
+              onFrame({ hands: [], time: now })
+            }
+            if (!signal.aborted) this.frame = requestAnimationFrame(detect)
+          } catch (error) {
+            if (first) reject(error)
+            else fail(error)
           }
-          this.frame = requestAnimationFrame(detect)
-        } catch (error) {
-          this.stop()
-          onError(error)
         }
-      }
-      this.frame = requestAnimationFrame(detect)
-      return true
+        this.frame = requestAnimationFrame(detect)
+      })
+      await waitForStep(firstFrame, 'first-frame', signal)
+      return !signal.aborted
     } catch (error) {
-      if (generation !== this.generation) return false
+      if (this.attempt !== attempt) return false
       this.stop()
       throw error
     }
   }
 
   stop() {
-    this.generation++
+    const attempt = this.attempt
+    this.attempt = undefined
+    attempt?.abort()
     cancelAnimationFrame(this.frame)
     this.frame = 0
-    this.stream?.getTracks().forEach((track) => {
-      track.onended = null
-      track.stop()
-    })
+    if (this.stream) closeStream(this.stream)
     this.stream = undefined
     if (this.video) {
       this.video.pause()
       this.video.srcObject = null
     }
     this.video = undefined
-    this.detector?.close()
+    const detector = this.detector
     this.detector = undefined
+    detector?.close()
   }
 }
