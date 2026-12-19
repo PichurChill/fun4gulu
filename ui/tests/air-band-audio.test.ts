@@ -20,7 +20,7 @@ function rig() {
     }
   }
   class Gain extends Node {
-    gain = parameter()
+    gain = Object.assign(parameter(), { setValueAtTime() {}, linearRampToValueAtTime() {} })
   }
   class Source extends Node {
     buffer?: { data: Float32Array; duration: number }
@@ -93,6 +93,10 @@ function rig() {
 }
 
 const C = [48, 55, 64, 69]
+const support = [
+  { midi: 48, delay: 0.018, duration: 0.44, gain: 0.06 },
+  { midi: 64, delay: 0.12, duration: 0.3, gain: 0.04 },
+]
 const rms = (data: Float32Array, start = 0, end = data.length) =>
   Math.sqrt(
     data.slice(start, end).reduce((sum, sample) => sum + sample * sample, 0) / (end - start),
@@ -102,13 +106,14 @@ const rms = (data: Float32Array, start = 0, end = data.length) =>
 test('audio is inert before gesture unlock, stop releases every node, and wake creates a fresh session', async () => {
   const r = rig()
   try {
-    r.band.play('piano', 0, 1, C, true)
+    r.band.play('piano', 0, 1, C)
     assert.equal(r.contexts.length, 0)
     await Promise.all([r.band.wake(), r.band.wake()])
     assert.equal(r.contexts.length, 1)
     const ctx = r.contexts[0]!
-    r.band.play('guitar', 0, 1, C, true)
-    assert.equal(ctx.sources.length, 10)
+    r.band.play('guitar', 0, 1, C)
+    r.band.accompany(support)
+    assert.equal(ctx.sources.length, 8)
     r.band.stop()
     assert.equal(ctx.state, 'closed')
     assert.ok(
@@ -117,10 +122,10 @@ test('audio is inert before gesture unlock, stop releases every node, and wake c
       ),
     )
     assert.ok(ctx.gains.every((gain) => gain.disconnected))
-    r.band.play('drums', 0, 1, C, false)
-    assert.equal(ctx.sources.length, 10)
+    r.band.play('drums', 0, 1, C)
+    assert.equal(ctx.sources.length, 8)
     await r.band.wake()
-    r.band.play('piano', 1, 0.5, C, false)
+    r.band.play('piano', 1, 0.5, C)
     assert.equal(r.contexts.length, 2)
     assert.equal(r.contexts[1]!.sources.length, 1)
   } finally {
@@ -134,20 +139,22 @@ test('accompaniment is explicit; simultaneous children make two parts, not two c
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('piano', 0, 0.8, C, true)
-    r.band.play('drums', 1, 0.8, C, false)
-    assert.equal(ctx.sources.length, 6)
-    assert.equal(ctx.sources[0]!.starts[0], ctx.sources[5]!.starts[0])
+    r.band.play('piano', 0, 0.8, C)
+    r.band.play('drums', 1, 0.8, C)
+    r.band.accompany(support)
+    assert.equal(ctx.sources.length, 4)
+    assert.equal(ctx.sources[0]!.starts[0], ctx.sources[1]!.starts[0])
+    assert.ok(ctx.sources[2]!.starts[0]! > ctx.currentTime)
     assert.ok(ctx.sources.every((source) => source.stops[0]! <= ctx.currentTime + 1.11))
     assert.equal(ctx.gains[0]!.gain.value, 0.5)
     for (const source of ctx.sources) source.finish()
     assert.ok(ctx.sources.every((source) => source.disconnected))
     const count = ctx.sources.length
-    r.band.play('piano', -1, 1, C, true)
-    r.band.play('piano', 1.5, 1, C, true)
-    r.band.play('piano', 10, 1, C, true)
-    r.band.play('piano', 0, 0, C, true)
-    r.band.play('piano', 0, NaN, C, true)
+    r.band.play('piano', -1, 1, C)
+    r.band.play('piano', 1.5, 1, C)
+    r.band.play('piano', 10, 1, C)
+    r.band.play('piano', 0, 0, C)
+    r.band.play('piano', 0, NaN, C)
     assert.equal(ctx.sources.length, count)
   } finally {
     r.band.stop()
@@ -160,7 +167,7 @@ test('ten fingers play distinct PCM notes across two consonant octaves', async (
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    for (let key = 0; key < 10; key++) r.band.play('piano', key, 0.7, C, false)
+    for (let key = 0; key < 10; key++) r.band.play('piano', key, 0.7, C)
     assert.equal(new Set(ctx.sources.map((source) => source.buffer)).size, 10)
     const crossings = (data: Float32Array) =>
       data
@@ -182,9 +189,9 @@ test('guitar strums the same six voiced strings in reverse order with a distinct
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('guitar', 0, 1, C, false, 1)
+    r.band.play('guitar', 0, 1, C, 1)
     const down = ctx.sources.slice()
-    r.band.play('guitar', 0, 1, C, false, -1)
+    r.band.play('guitar', 0, 1, C, -1)
     const up = ctx.sources.slice(6)
     assert.equal(down.length, 6)
     assert.deepEqual(
@@ -198,7 +205,7 @@ test('guitar strums the same six voiced strings in reverse order with a distinct
     )
     const shapes = [down.map((source) => source.buffer)]
     for (let key = 1; key < 5; key++) {
-      r.band.play('guitar', key, 1, C, false)
+      r.band.play('guitar', key, 1, C)
       shapes.push(ctx.sources.slice(-6).map((source) => source.buffer))
     }
     assert.equal(
@@ -207,12 +214,12 @@ test('guitar strums the same six voiced strings in reverse order with a distinct
       5,
     )
     // A new incoming harmony must change the guitar's actual generated note buffers.
-    r.band.play('guitar', 0, 1, [45, 55, 60, 64], false)
+    r.band.play('guitar', 0, 1, [45, 55, 60, 64])
     assert.notDeepEqual(
       ctx.sources.slice(-6).map((source) => source.buffer),
       shapes[0],
     )
-    r.band.play('guitar', 0, 1, [43, 55, 60, 62], false)
+    r.band.play('guitar', 0, 1, [43, 55, 60, 62])
     assert.notDeepEqual(
       ctx.sources.slice(-6).map((source) => source.buffer),
       shapes[0],
@@ -228,12 +235,12 @@ test('PCM has transient headroom, distinct drum voices and finite near-silent ta
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    r.band.play('piano', 0, 1, C, false)
-    r.band.play('guitar', 0, 1, C, false)
+    r.band.play('piano', 0, 1, C)
+    r.band.play('guitar', 0, 1, C)
     const piano = ctx.sources[0]!.buffer!.data
     const guitar = ctx.sources[1]!.buffer!.data
     assert.notDeepEqual(piano, guitar)
-    for (let key = 0; key < 5; key++) r.band.play('drums', key, 1, C, false)
+    for (let key = 0; key < 5; key++) r.band.play('drums', key, 1, C)
     const drums = ctx.sources.slice(-5).map((source) => source.buffer!)
     assert.deepEqual(
       drums.map((buffer) => Math.round(buffer.duration * 100)),
@@ -268,9 +275,12 @@ test('rapid alternating players cannot accumulate more than 32 live sources or r
   try {
     await r.band.wake()
     const ctx = r.contexts[0]!
-    for (let i = 0; i < 100; i++) r.band.play('guitar', 0, 1, C, i % 2 === 0)
+    for (let i = 0; i < 100; i++) {
+      r.band.play('guitar', 0, 1, C)
+      if (i % 2 === 0) r.band.accompany(support)
+    }
     assert.equal(ctx.sources.filter((source) => !source.disconnected).length, 32)
-    assert.equal(ctx.buffers.length, 10)
+    assert.equal(ctx.buffers.length, 8)
     assert.ok(
       ctx.sources
         .filter((source) => source.disconnected)
@@ -292,7 +302,7 @@ test('all guitar positions use only the received chord, with MIDI range appropri
     const samples = (r.band as unknown as { samples: Map<string, unknown> }).samples
     for (const harmony of [C, [45, 55, 60, 64], [41, 57, 60, 67], [43, 55, 60, 62]]) {
       samples.clear()
-      for (let key = 0; key < 5; key++) r.band.play('guitar', key, 1, harmony, false)
+      for (let key = 0; key < 5; key++) r.band.play('guitar', key, 1, harmony)
       const allowed = new Set(harmony.map((midi) => midi % 12))
       for (const id of samples.keys()) {
         const [instrument, midi] = id.split(':')
@@ -314,8 +324,9 @@ test('two players at full velocity have clean mixed PCM headroom even before the
       try {
         await r.band.wake()
         const ctx = r.contexts[0]!
-        r.band.play(first, 0, 1, C, true)
-        r.band.play(second, 0, 1, C, false)
+        r.band.play(first, 0, 1, C)
+        r.band.play(second, 0, 1, C)
+        r.band.accompany(support)
         const mix = new Float32Array(44100 * 2)
         for (const source of ctx.sources) {
           const gain = (source.connections[0] as { gain: { value: number } }).gain.value
@@ -333,5 +344,145 @@ test('two players at full velocity have clean mixed PCM headroom even before the
         r.restore()
       }
     }
+  }
+})
+
+test('fast strumming and drumming preserve every direct attack, with faster sweeps and shorter tails', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    r.band.play('guitar', 2, 1, C, 1, 0)
+    const slow = ctx.sources.slice()
+    r.band.play('guitar', 2, 1, C, 1, 1)
+    const fast = ctx.sources.slice(6)
+    assert.equal(slow[0]!.starts[0], ctx.currentTime)
+    assert.equal(fast[0]!.starts[0], ctx.currentTime)
+    assert.deepEqual(
+      fast.map((source) => source.buffer),
+      slow.map((source) => source.buffer),
+    )
+    assert.ok(slow[5]!.starts[0]! - ctx.currentTime > 0.09)
+    assert.ok(fast[5]!.starts[0]! - ctx.currentTime < 0.05)
+    assert.ok(fast[0]!.stops[0]! + 0.5 < slow[0]!.stops[0]!)
+    for (let i = 0; i < 20; i++) {
+      ctx.currentTime += 0.075
+      const before = ctx.sources.length
+      r.band.play('drums', i % 5, 0.8, C, 1, 1)
+      assert.equal(ctx.sources.length, before + 1)
+      assert.equal(ctx.sources.at(-1)?.starts[0], ctx.currentTime)
+    }
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('even a saturated lead pool keeps its voices, backing opt-out kills only scheduled accompaniment, and idle is inert', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    assert.equal(ctx.sources.length, 0)
+    for (let i = 0; i < 32; i++) r.band.play('piano', i % 10, 0.85, C)
+    const lead = ctx.sources.slice()
+    r.band.accompany(support)
+    assert.equal(ctx.sources.length, 32)
+    assert.ok(lead.every((source) => !source.disconnected))
+    lead.slice(0, 2).forEach((source) => source.finish())
+    r.band.accompany(support)
+    const generated = ctx.sources.slice(32)
+    assert.equal(generated.length, 2)
+    r.band.clearSupport()
+    assert.ok(generated.every((source) => source.disconnected && source.stops.at(-1) === 0))
+    assert.ok(lead.slice(2).every((source) => !source.disconnected))
+    ctx.currentTime += 90
+    assert.equal(ctx.sources.length, 34)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('additional instruments and both upper cymbals play distinct local samples without delaying attack', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    for (const instrument of ['guzheng', 'erhu', 'violin', 'kalimba'] as const) {
+      r.band.play(instrument, 0, 0.8, C)
+      assert.equal(ctx.sources.at(-1)?.starts[0], ctx.currentTime)
+    }
+    assert.deepEqual(
+      ctx.sources.map((s) => Math.round(s.buffer!.duration * 100)),
+      [135, 105, 105, 120],
+    )
+    assert.equal(
+      new Set(ctx.sources.map((s) => Array.from(s.buffer!.data.slice(450, 460)).join(','))).size,
+      4,
+    )
+    r.band.play('guzheng', 9, 1, C)
+    r.band.play('kalimba', 9, 1, C)
+    r.band.play('erhu', 9, 1, C)
+    r.band.play('violin', 9, 1, C)
+    assert.equal(
+      ctx.sources.length,
+      6,
+      'plucked instruments have two registers; bowed keys stay in range',
+    )
+    r.band.play('drums', 2, 1, C)
+    r.band.play('drums', 5, 1, C)
+    const [hat, crash] = ctx.sources.slice(-2).map((source) => source.buffer!)
+    assert.ok(hat!.duration < 0.13 && crash!.duration > 0.9)
+    assert.notDeepEqual(hat!.data.slice(100, 120), crash!.data.slice(100, 120))
+    assert.ok(rms(crash!.data, 11_025, 15_435) > 0.01)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('idle prewarming prepares PCM without emitting audio and is canceled when the session closes', async () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'requestIdleCallback')
+  const priorCancel = Object.getOwnPropertyDescriptor(globalThis, 'cancelIdleCallback')
+  const restore = (key: string, descriptor?: PropertyDescriptor) => {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
+  const r = rig()
+  try {
+    let nextId = 0
+    const queued = new Map<number, IdleRequestCallback>()
+    Object.defineProperty(globalThis, 'requestIdleCallback', {
+      configurable: true,
+      value: (callback: IdleRequestCallback) => {
+        queued.set(++nextId, callback)
+        return nextId
+      },
+    })
+    Object.defineProperty(globalThis, 'cancelIdleCallback', {
+      configurable: true,
+      value: (id: number) => queued.delete(id),
+    })
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    r.band.prime('guzheng')
+    assert.equal(ctx.sources.length, 0)
+    assert.equal(queued.size, 1)
+    const [id, run] = queued.entries().next().value!
+    queued.delete(id)
+    run({ didTimeout: false, timeRemaining: () => 40 })
+    assert.equal(ctx.buffers.length, 1)
+    assert.equal(ctx.sources.length, 0)
+    r.band.play('guzheng', 0, 0.8, C)
+    assert.equal(ctx.buffers.length, 1)
+    assert.equal(ctx.sources.length, 1)
+    r.band.stop()
+    assert.equal(queued.size, 0)
+  } finally {
+    r.band.stop()
+    r.restore()
+    restore('requestIdleCallback', prior)
+    restore('cancelIdleCallback', priorCancel)
   }
 })

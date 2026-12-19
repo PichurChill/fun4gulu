@@ -40,15 +40,17 @@ function sample(
   ox = 0.5,
   oy = 0.55,
   handedness: 'Left' | 'Right' = 'Right',
+  aspect = 1,
 ): SwingSample {
   return {
     points: shape.map(([px, py]) => ({
-      x: ox + (px! / ruler + x) * scale,
+      x: ox + ((px! / ruler + x) * scale) / aspect,
       y: oy + (py! / ruler + y) * scale,
       z: 0,
     })),
     time,
     handedness,
+    aspect,
   }
 }
 function collect(detector: GuitarStrum | DrumStrike, frames: SwingSample[]) {
@@ -74,7 +76,7 @@ function stroke(
 }
 function bounded(hits: SwingHit[]) {
   for (const h of hits) {
-    assert.ok(Number.isInteger(h.key) && h.key >= 0 && h.key < 5)
+    assert.ok(Number.isInteger(h.key) && h.key >= 0 && h.key < 6)
     assert.ok(h.velocity >= 0.25 && h.velocity <= 1)
   }
 }
@@ -186,7 +188,7 @@ test('small drum rebound and held lower pose do not duplicate', () => {
   for (let t = 325; t <= 1300; t += 25) frames.push(sample(0, 1.5 + Math.sin(t / 50) * 0.05, t))
   assert.equal(collect(new DrumStrike(), frames).length, 1)
 })
-test('five drum timbres from dynamics, never screen coordinates', () => {
+test('drum strength changes with speed without changing the same pad', () => {
   const keys: number[] = []
   const velocities: number[] = []
   for (const speed of [2, 3.5, 5.5, 8, 12]) {
@@ -195,7 +197,7 @@ test('five drum timbres from dynamics, never screen coordinates', () => {
     keys.push(hits[0]!.key)
     velocities.push(hits[0]!.velocity)
   }
-  assert.deepEqual(keys, [0, 3, 1, 2, 4])
+  assert.deepEqual(keys, [1, 1, 1, 1, 1])
   assert.ok(velocities.every((v, i) => !i || v > velocities[i - 1]!))
 })
 test('drum count and velocity stable at 10/20/40/100 FPS', () => {
@@ -296,4 +298,80 @@ test('guitar voicing derives from finger curl and is independent of camera posit
     keys.push(collect(new GuitarStrum(), frames)[0]!.key)
   }
   assert.deepEqual(keys, [0, 1, 2, 3, 4])
+})
+
+function oscillate(rate: number, fps: number, phase: number, drum: boolean) {
+  const samples: SwingSample[] = []
+  const period = (1000 / rate) * (drum ? 1 : 2)
+  for (let time = 0; time < 2000 + 1e-8; time += 1000 / fps) {
+    const progress = (1 - Math.cos(((time + phase) / period) * 2 * Math.PI)) / 2
+    samples.push(sample(0, progress * 0.65, time))
+  }
+  return samples
+}
+
+test('guitar recognizes each rapidly reversing stroke through phase changes and 20–30 fps', () => {
+  for (const fps of [20, 24, 30])
+    for (const phase of [0, 4, 8, 12, 16, 20, 24, 28, 32]) {
+      const hits = collect(new GuitarStrum(), oscillate(12, fps, phase, false))
+      assert.equal(hits.length, 24, `fps=${fps}, phase=${phase}`)
+      assert.ok(hits.every(({ direction }, i) => i === 0 || direction === -hits[i - 1]!.direction))
+    }
+})
+
+test('drum interprets fast single-hand rolls without sounding the return', () => {
+  for (const fps of [20, 24, 30])
+    for (const phase of [0, 4, 8, 12, 16, 20, 24, 28, 32]) {
+      const hits = collect(new DrumStrike(), oscillate(6, fps, phase, true))
+      assert.equal(hits.length, 12, `fps=${fps}, phase=${phase}`)
+      assert.ok(hits.every(({ direction }) => direction === 1))
+    }
+})
+
+test('front drums and both upper cymbals are tied to a player-relative position, not the display', () => {
+  const zones = [
+    { x: 0, y: 0.82, key: 0 },
+    { x: -0.54, y: 0, key: 1 },
+    { x: -0.98, y: -1.06, key: 2 },
+    { x: 0.98, y: 0, key: 3 },
+    { x: 0.98, y: -1.06, key: 5 },
+  ]
+  for (const aspect of [0.7, 1, 1.78])
+    for (const [ox, oy, scale] of [
+      [0.25, 0.36, 0.055],
+      [0.73, 0.64, 0.07],
+    ] as const) {
+      for (const { x, y, key } of zones) {
+        const s = (dx: number, dy: number, time: number) =>
+          sample(dx, dy, time, scale, ox, oy, 'Right', aspect)
+        const detector = new DrumStrike()
+        assert.equal(detector.update(s(0, 0, 0)), null)
+        // Lift/slide to another zone, then wait there, without sounding either cymbal.
+        for (let i = 1; i <= 10; i++)
+          assert.equal(detector.update(s((x * i) / 10, (y * i) / 10, i * 150)), null)
+        assert.equal(detector.update(s(x, y, 1650)), null)
+        const hits = collect(detector, [
+          s(x, y + 0.2, 1683),
+          s(x, y + 0.43, 1716),
+          s(x, y + 0.64, 1749),
+        ])
+        assert.equal(hits.length, 1, `pad ${key}, aspect ${aspect}`)
+        assert.equal(hits[0]!.key, key)
+        assert.equal(detector.update(s(x, y, 1782)), null, 'return from cymbal must stay silent')
+      }
+    }
+})
+
+test('rapid tremor and slow drumming drift do not trigger hits', () => {
+  for (const Detector of [GuitarStrum, DrumStrike]) {
+    const tremor = oscillate(10, 30, 0, true).map((s) => ({
+      ...s,
+      points: s.points.map((p, i) => ({
+        ...p,
+        y: sample(0, 0, s.time).points[i]!.y + (p.y - sample(0, 0, s.time).points[i]!.y) * 0.22,
+      })),
+    }))
+    assert.equal(collect(new Detector(), tremor).length, 0)
+    assert.equal(collect(new Detector(), stroke(0, 1, 2400, 30)).length, 0)
+  }
 })

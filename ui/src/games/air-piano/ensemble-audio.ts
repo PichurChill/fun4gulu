@@ -1,9 +1,22 @@
-import { PIANO_KEYS } from './music'
+import { pianoMidi, type SupportNote } from './music'
+import {
+  extraMidi,
+  isBowedInstrument,
+  isExtraInstrument,
+  makeExtraSample,
+  type InstrumentId,
+} from './extra-instruments'
 
-export type InstrumentId = 'piano' | 'guitar' | 'drums'
-type Voice = { source: AudioBufferSourceNode; gain: GainNode }
+export type { InstrumentId } from './extra-instruments'
+type Voice = { source: AudioBufferSourceNode; gain: GainNode; support: boolean }
 
 const MAX_VOICES = 32
+const maxKey = (instrument: InstrumentId) =>
+  instrument === 'piano' || instrument === 'guzheng' || instrument === 'kalimba'
+    ? 9
+    : instrument === 'drums'
+      ? 5
+      : 4
 const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
 
 /** Finite, gesture-triggered instruments. No backing-track clock, microphone, or remote audio. */
@@ -13,6 +26,8 @@ export class CloudBand {
   private compressor?: DynamicsCompressorNode
   private voices = new Set<Voice>()
   private samples = new Map<string, AudioBuffer>()
+  private pendingSamples = new Map<string, { instrument: InstrumentId; note: number }>()
+  private warmup = 0
 
   /** Call from a click, key, or touch handler, never from the tracking loop. */
   async wake(): Promise<void> {
@@ -47,8 +62,8 @@ export class CloudBand {
     key: number,
     velocity: number,
     harmony: readonly number[],
-    accompany: boolean,
     direction: 1 | -1 = 1,
+    pressure = 0,
   ): void {
     const ctx = this.context
     if (
@@ -56,55 +71,128 @@ export class CloudBand {
       ctx.state !== 'running' ||
       !Number.isInteger(key) ||
       key < 0 ||
-      key > (instrument === 'piano' ? 9 : 4)
+      key > maxKey(instrument)
     )
       return
     if (!Number.isFinite(velocity) || velocity <= 0) return
     const strength = 0.35 + Math.min(1, velocity) * 0.65
     const at = ctx.currentTime
+    const density = Number.isFinite(pressure) ? Math.min(1, Math.max(0, pressure)) : 0
     if (instrument === 'piano') {
-      this.sound('piano', PIANO_KEYS[key % 5]!.note - (key >= 5 ? 12 : 0), at, 0.23 * strength)
+      this.sound('piano', pianoMidi(key), at, 0.23 * strength, 0.99 - density * 0.43)
     } else if (instrument === 'guitar') {
       const notes = guitarVoicing(harmony, key)
       if (direction === -1) notes.reverse()
       notes.forEach((midi, i) => {
         // Downstrokes sweep bass-to-treble; quicker, lighter upstrokes start at the top.
-        const spacing = direction === 1 ? 0.019 : 0.012
+        const spacing = (direction === 1 ? 0.019 : 0.012) * (1 - density * 0.53)
         const accent = i === 0 ? 1.12 : 1 - i * 0.045
         this.sound(
           'guitar',
           midi,
           at + i * spacing,
-          0.1 * strength * accent * (direction === 1 ? 1 : 0.86),
+          0.1 * strength * accent * (direction === 1 ? 1 : 0.86) * (1 - density * i * 0.07),
+          0.96 - density * 0.58,
         )
       })
+    } else if (isExtraInstrument(instrument)) {
+      const bowed = isBowedInstrument(instrument)
+      const gain = bowed
+        ? 0.16 * (direction === -1 ? 0.92 : 1)
+        : instrument === 'guzheng'
+          ? 0.22
+          : 0.18
+      this.sound(
+        instrument,
+        extraMidi(instrument, key),
+        at,
+        gain * strength,
+        bowed ? 1.05 : 1.35 - density * 0.56,
+      )
     } else {
-      this.sound('drums', key, at, (key === 2 ? 0.16 : 0.28) * strength)
-    }
-    if (accompany) {
-      harmony.forEach((midi, i) => this.sound('piano', midi, at + i * 0.018, 0.038 * strength))
+      const gain = key === 2 ? 0.16 : key === 5 ? 0.19 : 0.28
+      const tail = key === 5 ? 0.94 - density * 0.38 : 0.52 - density * 0.22
+      this.sound('drums', key, at, gain * strength, tail)
     }
   }
 
-  private sound(instrument: InstrumentId, note: number, at: number, volume: number) {
+  /** Prepare expensive plucked/bowed buffers only in spare browser time. No source is started. */
+  prime(instrument: InstrumentId) {
+    if (!this.context || !isExtraInstrument(instrument) || !globalThis.requestIdleCallback) return
+    for (let key = 0; key <= maxKey(instrument); key++) {
+      const note = extraMidi(instrument, key)
+      const id = `${instrument}:${note}`
+      if (!this.samples.has(id)) this.pendingSamples.set(id, { instrument, note })
+    }
+    this.scheduleWarmup()
+  }
+
+  private scheduleWarmup() {
+    if (this.warmup || !this.pendingSamples.size) return
+    const ctx = this.context!
+    this.warmup = requestIdleCallback((deadline) => {
+      this.warmup = 0
+      if (this.context !== ctx) return
+      if (deadline.timeRemaining() >= 15) {
+        const [id, { instrument, note }] = this.pendingSamples.entries().next().value!
+        this.pendingSamples.delete(id)
+        if (!this.samples.has(id)) this.samples.set(id, makeSample(ctx, instrument, note))
+      }
+      this.scheduleWarmup()
+    })
+  }
+
+  accompany(notes: readonly SupportNote[]) {
+    const ctx = this.context
+    if (!ctx || ctx.state !== 'running') return
+    const at = ctx.currentTime
+    for (const note of notes) {
+      // Optional support is finite and quietly tucked behind the instrument attack.
+      const support = [...this.voices].filter((voice) => voice.support)
+      if (support.length >= 4) this.release(support[0]!)
+      this.sound('piano', note.midi, at + note.delay, note.gain, note.duration, true)
+    }
+  }
+
+  clearSupport() {
+    for (const voice of this.voices) if (voice.support) this.release(voice)
+  }
+
+  private sound(
+    instrument: InstrumentId,
+    note: number,
+    at: number,
+    volume: number,
+    duration: number,
+    support = false,
+  ) {
     const ctx = this.context!
     const id = `${instrument}:${note}`
     let buffer = this.samples.get(id)
     if (!buffer) {
       buffer = makeSample(ctx, instrument, note)
       this.samples.set(id, buffer)
+      this.pendingSamples.delete(id)
     }
-    while (this.voices.size >= MAX_VOICES) this.release(this.voices.values().next().value!)
+    while (this.voices.size >= MAX_VOICES) {
+      const olderSupport = [...this.voices].find((voice) => voice.support)
+      // Generated backing never steals a direct instrument voice.
+      if (support && !olderSupport) return
+      this.release(olderSupport ?? this.voices.values().next().value!)
+    }
     const source = ctx.createBufferSource()
     const gain = ctx.createGain()
     source.buffer = buffer
+    const end = at + Math.min(duration, buffer.duration)
     gain.gain.value = volume
+    gain.gain.setValueAtTime(volume, Math.max(at, end - 0.052))
+    gain.gain.linearRampToValueAtTime(0, end)
     source.connect(gain).connect(this.master!)
-    const voice = { source, gain }
+    const voice = { source, gain, support }
     this.voices.add(voice)
     source.onended = () => this.release(voice, false)
     source.start(at)
-    source.stop(at + buffer.duration)
+    source.stop(end)
   }
 
   private release(voice: Voice, stop = true) {
@@ -124,6 +212,9 @@ export class CloudBand {
     this.master = undefined
     this.compressor = undefined
     this.samples.clear()
+    this.pendingSamples.clear()
+    if (this.warmup) cancelIdleCallback(this.warmup)
+    this.warmup = 0
     if (ctx && ctx.state !== 'closed') void ctx.close()
   }
 }
@@ -148,7 +239,8 @@ function guitarVoicing(harmony: readonly number[], key: number): number[] {
 }
 
 function makeSample(ctx: AudioContext, instrument: InstrumentId, note: number): AudioBuffer {
-  const duration = instrument === 'drums' ? [0.42, 0.26, 0.12, 0.5, 0.32][note]! : 1.05
+  if (isExtraInstrument(instrument)) return makeExtraSample(ctx, instrument, note)
+  const duration = instrument === 'drums' ? [0.42, 0.26, 0.12, 0.5, 0.32, 0.94][note]! : 1.05
   const rate = ctx.sampleRate
   const buffer = ctx.createBuffer(1, Math.ceil(rate * duration), rate)
   const data = buffer.getChannelData(0)
@@ -210,6 +302,17 @@ function makeSample(ctx: AudioContext, instrument: InstrumentId, note: number): 
         (Math.sin(2 * Math.PI * 4231 * t) + Math.sin(2 * Math.PI * 6173 * t)) *
         0.04 *
         Math.exp(-t * 55)
+    } else if (note === 5) {
+      // Right-side crash: the broadband burst and slower, uneven modes ring much longer than the closed hi-hat.
+      sample = highNoise * 0.42 * Math.exp(-t * 7.6)
+      sample += smoothNoise * 0.16 * Math.exp(-t * 5.2)
+      for (let mode = 0; mode < 6; mode++) {
+        const cents = [1739, 2381, 3127, 4293, 5197, 6619][mode]!
+        sample +=
+          Math.sin(2 * Math.PI * cents * t + mode * 1.27) *
+          0.037 *
+          Math.exp(-t * (3.9 + mode * 0.5))
+      }
     } else {
       // Three close hand-clap transients, not the snare's tonal body.
       for (const onset of [0, 0.014, 0.029]) {

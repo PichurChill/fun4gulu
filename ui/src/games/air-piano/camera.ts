@@ -68,7 +68,8 @@ const closeStream = (stream: MediaStream) => {
 export class PianoCamera {
   private stream?: MediaStream
   private detector?: HandDetector
-  private frame = 0
+  private cancelFrame?: () => void
+  private watchdog?: ReturnType<typeof setTimeout>
   private attempt?: AbortController
   private video?: HTMLVideoElement
 
@@ -95,7 +96,7 @@ export class PianoCamera {
       onStage('permission')
       const stream = await waitForStep(
         navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: 640, height: 480, frameRate: { ideal: 24, max: 30 } },
+          video: { facingMode: 'user', width: 640, height: 480, frameRate: { ideal: 30, max: 30 } },
           audio: false,
         }),
         'permission',
@@ -136,23 +137,35 @@ export class PianoCamera {
       signal.throwIfAborted()
       onStage('first-frame')
       let lastVideo = -1
-      let lastDetect = -Infinity
-      let lastFreshFrame = performance.now()
+      let lastFreshFrame = 0
       let first = true
+      let reportedStall = false
       const firstFrame = new Promise<void>((resolve, reject) => {
-        const detect = (now: number) => {
+        const checkStall = () => {
+          const now = performance.now()
+          if (signal.aborted) return
+          if (now - lastFreshFrame > deadlines['first-frame']) {
+            fail(new CameraStartError(timeouts['first-frame']))
+            return
+          }
+          if (!reportedStall && now - lastFreshFrame >= 250) {
+            reportedStall = true
+            onFrame({ hands: [], time: now })
+          }
+          if (!signal.aborted) this.watchdog = setTimeout(checkStall, 250)
+        }
+        const detect = (now: number, videoTime: number) => {
           if (signal.aborted) return
           try {
             if (
               video.readyState >= 2 &&
               video.videoWidth > 0 &&
               video.videoHeight > 0 &&
-              video.currentTime !== lastVideo &&
-              now - lastDetect >= 45
+              videoTime !== lastVideo
             ) {
-              lastVideo = video.currentTime
-              lastDetect = now
-              lastFreshFrame = now
+              lastVideo = videoTime
+              lastFreshFrame = performance.now()
+              reportedStall = false
               const result = detector.detectForVideo(video, now)
               const hands: TrackedHand[] = []
               result.landmarks.forEach((points, i) => {
@@ -175,20 +188,28 @@ export class PianoCamera {
               if (first) {
                 first = false
                 resolve()
+                if (!signal.aborted) this.watchdog = setTimeout(checkStall, 250)
               }
-            } else if (!first && now - lastFreshFrame > 7_000) {
-              fail(new CameraStartError(timeouts['first-frame']))
-              return
-            } else if (!first && now - lastFreshFrame > 250) {
-              onFrame({ hands: [], time: now })
             }
-            if (!signal.aborted) this.frame = requestAnimationFrame(detect)
+            if (!signal.aborted) schedule()
           } catch (error) {
             if (first) reject(error)
             else fail(error)
           }
         }
-        this.frame = requestAnimationFrame(detect)
+        // Process each newly displayed camera frame. Request the next callback only
+        // after synchronous inference so slow devices neither queue nor replay frames.
+        // rAF is the existing path for browsers without a video-frame callback.
+        const schedule = () => {
+          if (typeof video.requestVideoFrameCallback === 'function') {
+            const id = video.requestVideoFrameCallback((now, frame) => detect(now, frame.mediaTime))
+            this.cancelFrame = () => video.cancelVideoFrameCallback(id)
+          } else {
+            const id = requestAnimationFrame((now) => detect(now, video.currentTime))
+            this.cancelFrame = () => cancelAnimationFrame(id)
+          }
+        }
+        schedule()
       })
       await waitForStep(firstFrame, 'first-frame', signal)
       return !signal.aborted
@@ -203,8 +224,10 @@ export class PianoCamera {
     const attempt = this.attempt
     this.attempt = undefined
     attempt?.abort()
-    cancelAnimationFrame(this.frame)
-    this.frame = 0
+    this.cancelFrame?.()
+    this.cancelFrame = undefined
+    clearTimeout(this.watchdog)
+    this.watchdog = undefined
     if (this.stream) closeStream(this.stream)
     this.stream = undefined
     if (this.video) {

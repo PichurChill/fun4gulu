@@ -7,6 +7,7 @@ export interface SwingSample {
   points: readonly { x: number; y: number; z: number }[]
   time: number
   handedness: 'Left' | 'Right'
+  aspect?: number
 }
 export interface SwingHit {
   key: number
@@ -18,8 +19,12 @@ interface Point {
   x: number
   y: number
 }
-interface Motion extends Point {
+interface Palm extends Point {
   scale: number
+  aspect: number
+}
+type SwingPose = Pick<SwingSample, 'points' | 'aspect'>
+interface Motion extends Palm {
   time: number
   vx: number
   vy: number
@@ -29,62 +34,64 @@ interface Motion extends Point {
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 
-/** Palm center avoids treating independent finger curls as arm strokes. */
+/** Palm center avoids treating independent finger curls as arm strokes.
+ * Use the same image units on both axes, including portrait and wide previews.
+ */
+function measurePalm({ points: p, aspect = 1 }: SwingPose): Palm | null {
+  if (
+    !Number.isFinite(aspect) ||
+    aspect <= 0 ||
+    p.length !== 21 ||
+    !p.every(({ x, y, z }) => Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))
+  )
+    return null
+  const span = (a: Point, b: Point) => Math.hypot((a.x - b.x) * aspect, a.y - b.y)
+  const scale = (span(p[0]!, p[9]!) + span(p[5]!, p[17]!)) / 2
+  if (scale < 0.012 || scale > 0.65) return null
+  return {
+    x: (aspect * (p[0]!.x + p[5]!.x + p[9]!.x + p[13]!.x + p[17]!.x)) / 5,
+    y: (p[0]!.y + p[5]!.y + p[9]!.y + p[13]!.y + p[17]!.y) / 5,
+    scale,
+    aspect,
+  }
+}
+
 class PalmMotion {
   private previous?: Motion
-  private raw?: Point
   private handedness?: SwingSample['handedness']
   reset() {
     this.previous = undefined
-    this.raw = undefined
     this.handedness = undefined
   }
   update(sample: SwingSample): Motion | null {
-    if (
-      !Number.isFinite(sample.time) ||
-      sample.points.length !== 21 ||
-      !sample.points.every(
-        (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z),
-      )
-    ) {
+    const palm = measurePalm(sample)
+    if (!Number.isFinite(sample.time) || !palm) {
       this.reset()
       return null
     }
-    const p = sample.points
-    const scale = (distance(p[0]!, p[9]!) + distance(p[5]!, p[17]!)) / 2
-    // Collapsed/vanishing hands cannot provide a useful motion ruler.
-    if (scale < 0.012 || scale > 0.65) {
-      this.reset()
-      return null
-    }
-    const center = [0, 5, 9, 13, 17].reduce(
-      (c, i) => ({ x: c.x + p[i]!.x / 5, y: c.y + p[i]!.y / 5 }),
-      { x: 0, y: 0 },
-    )
+    const { scale } = palm
     const previous = this.previous
     const dt = previous ? sample.time - previous.time : 0
     const fresh =
       !previous ||
-      !this.raw ||
       this.handedness !== sample.handedness ||
+      palm.aspect !== previous.aspect ||
       dt <= 0 ||
       dt > 220 ||
       scale / previous.scale > 1.65 ||
       scale / previous.scale < 0.6 ||
-      distance(center, this.raw) / scale > 3.5
-    const alpha = fresh ? 1 : 1 - Math.exp(-dt / 22)
+      distance(palm, previous) / scale > 3.5
+    // Keep stroke extrema unlagged: a fast reversal can be over in one video frame.
+    // Spatial travel and direction hysteresis below reject jitter without smoothing away the turn.
     const motion: Motion = {
-      x: fresh ? center.x : previous.x + (center.x - previous.x) * alpha,
-      y: fresh ? center.y : previous.y + (center.y - previous.y) * alpha,
-      scale,
+      ...palm,
       time: sample.time,
       dt,
-      vx: fresh ? 0 : (((center.x - this.raw!.x) / scale) * 1000) / dt,
-      vy: fresh ? 0 : (((center.y - this.raw!.y) / scale) * 1000) / dt,
+      vx: fresh ? 0 : (((palm.x - previous.x) / scale) * 1000) / dt,
+      vy: fresh ? 0 : (((palm.y - previous.y) / scale) * 1000) / dt,
       fresh,
     }
     this.previous = motion
-    this.raw = center
     this.handedness = sample.handedness
     return motion
   }
@@ -101,13 +108,11 @@ export class GuitarStrum {
   private axis?: Point
   private fired = false
   private quietMs = 0
-  private lastHit = -Infinity
   reset() {
     this.motion.reset()
     this.origin = this.extreme = this.axis = undefined
     this.fired = false
     this.quietMs = 0
-    this.lastHit = -Infinity
   }
   update(sample: SwingSample): SwingHit | null {
     const m = this.motion.update(sample)
@@ -120,7 +125,6 @@ export class GuitarStrum {
       this.axis = undefined
       this.fired = false
       this.quietMs = 0
-      this.lastHit = -Infinity
       return null
     }
     const speed = Math.hypot(m.vx, m.vy)
@@ -142,7 +146,7 @@ export class GuitarStrum {
     const extreme = this.extreme!
     const reversal = ((m.x - extreme.x) * this.axis.x + (m.y - extreme.y) * this.axis.y) / m.scale
     const projectedSpeed = m.vx * this.axis.x + m.vy * this.axis.y
-    if (reversal <= -0.2 && projectedSpeed < -0.9) {
+    if (reversal <= -0.16 && projectedSpeed < -0.9) {
       this.origin = extreme
       dx = (m.x - extreme.x) / m.scale
       dy = (m.y - extreme.y) / m.scale
@@ -155,25 +159,57 @@ export class GuitarStrum {
       this.extreme = m
     }
     const forwardSpeed = m.vx * this.axis.x + m.vy * this.axis.y
-    if (this.fired || along < 0.42 || forwardSpeed < 1.1 || m.time - this.lastHit < 95) return null
+    if (this.fired || along < 0.32 || forwardSpeed < 1.1) return null
     this.fired = true
-    this.lastHit = m.time
     const direction =
       (Math.abs(this.axis.y) >= Math.abs(this.axis.x) * 0.65 ? this.axis.y : this.axis.x) >= 0
         ? 1
         : -1
     // Curl/open the strumming hand to vary the voicing. This uses anatomy,
     // never the hand's location in the camera image.
-    const reach = distance(sample.points[8]!, sample.points[0]!) / m.scale
+    const tip = sample.points[8]!
+    const wrist = sample.points[0]!
+    const reach = Math.hypot((tip.x - wrist.x) * (sample.aspect ?? 1), tip.y - wrist.y) / m.scale
     const key = clamp(Math.floor((reach - 0.65) / 0.32), 0, 4)
     return { key, velocity: clamp(0.18 + forwardSpeed / 12, 0.25, 1), direction }
   }
 }
 
-/** A virtual drum stroke is downward palm travel followed by an upward recovery.
- * Horizontal panning is not a drum stroke. A held hand or rebound never sounds.
- * Five timbres come from stroke dynamics, not invisible screen drum buttons:
- * soft = kick, medium-soft = tom, medium = snare, brisk = hat, fast = clap.
+/** One stationary imaginary kit per player. The first visible relaxed position
+ * centers the kit, sharing the midpoint when two hands are already in view.
+ * Later movement or a brief tracking loss never nudges the kit; orientation
+ * changes re-establish the ruler. Only a completed downstroke consults the kit.
+ */
+export class DrumKit {
+  private center?: Palm
+
+  calibrate(hands: readonly SwingPose[]) {
+    if (!hands.length || this.center?.aspect === (hands[0]!.aspect ?? 1)) return
+    const palms = hands.map(measurePalm).filter((palm): palm is Palm => palm !== null)
+    if (!palms.length) return
+    this.center = {
+      x: palms.reduce((sum, palm) => sum + palm.x, 0) / palms.length,
+      y: palms.reduce((sum, palm) => sum + palm.y, 0) / palms.length,
+      scale: palms.reduce((sum, palm) => sum + palm.scale, 0) / palms.length,
+      aspect: palms[0]!.aspect,
+    }
+  }
+
+  padAt(palm: Palm): number {
+    const center = this.center!
+    const side = (palm.x - center.x) / center.scale
+    const height = (palm.y - center.y) / center.scale
+    if (height <= 0.08) {
+      if (side < -0.6) return 2 // upper-left hi-hat
+      if (side > 0.6) return 5 // upper-right crash
+    }
+    if (height >= 1.1 && Math.abs(side) < 0.6) return 0 // kick, low and centered
+    return side > 0.6 ? 3 : 1 // front right tom or front left/center snare
+  }
+}
+
+/** Downstroke sounds once; upward movement or a horizontal pan does not.
+ * Position chooses the pad, motion speed chooses the loudness.
  */
 export class DrumStrike {
   private motion = new PalmMotion()
@@ -181,13 +217,15 @@ export class DrumStrike {
   private bottom?: Point
   private struck = false
   private quietMs = 0
-  private lastHit = -Infinity
+  private readonly kit: DrumKit
+  constructor(kit = new DrumKit()) {
+    this.kit = kit
+  }
   reset() {
     this.motion.reset()
     this.origin = this.bottom = undefined
     this.struck = false
     this.quietMs = 0
-    this.lastHit = -Infinity
   }
   update(sample: SwingSample): SwingHit | null {
     const m = this.motion.update(sample)
@@ -195,16 +233,16 @@ export class DrumStrike {
       this.reset()
       return null
     }
+    this.kit.calibrate([sample])
     if (m.fresh || !this.origin) {
       this.origin = this.bottom = m
       this.struck = false
       this.quietMs = 0
-      this.lastHit = -Infinity
       return null
     }
     if (this.struck) {
       if (m.y > this.bottom!.y) this.bottom = m
-      if ((this.bottom!.y - m.y) / m.scale >= 0.28 && m.vy < -0.7) {
+      if ((this.bottom!.y - m.y) / m.scale >= 0.22 && m.vy < -0.7) {
         this.struck = false
         this.origin = m
         this.quietMs = 0
@@ -223,18 +261,10 @@ export class DrumStrike {
     }
     const dy = (m.y - this.origin.y) / m.scale
     const dx = Math.abs(m.x - this.origin.x) / m.scale
-    if (
-      dy < 0.48 ||
-      dy < dx * 0.8 ||
-      m.vy < 1.2 ||
-      m.vy < Math.abs(m.vx) * 0.65 ||
-      m.time - this.lastHit < 110
-    )
-      return null
+    if (dy < 0.36 || dy < dx * 0.8 || m.vy < 1.2 || m.vy < Math.abs(m.vx) * 0.65) return null
     this.struck = true
     this.bottom = m
-    this.lastHit = m.time
-    const key = m.vy < 2.5 ? 0 : m.vy < 4.5 ? 3 : m.vy < 7 ? 1 : m.vy < 10 ? 2 : 4
+    const key = this.kit.padAt(m)
     return { key, velocity: clamp(0.18 + m.vy / 13, 0.25, 1), direction: 1 }
   }
 }

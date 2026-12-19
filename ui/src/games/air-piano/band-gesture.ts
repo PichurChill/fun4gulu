@@ -1,7 +1,8 @@
 import { keyAt, type FingerPoint, type FingerSample } from './gesture.ts'
 import { PianoFingers, pianoFingerKey, type TrackedHand } from './piano-fingers.ts'
-import { GuitarStrum, DrumStrike } from './free-swing.ts'
-import type { InstrumentId } from './band'
+import { GuitarStrum, DrumKit, DrumStrike } from './free-swing.ts'
+import { isBowedInstrument, type InstrumentId } from './extra-instruments.ts'
+import { WristBow } from './bow-gesture.ts'
 
 /** Manual mouse/touch fallback only. Camera strumming uses GuitarStrum above. */
 export class PointerStrum {
@@ -90,6 +91,7 @@ type HandState = {
   piano: PianoFingers
   guitar: GuitarStrum
   drums: DrumStrike
+  bow: WristBow
 }
 
 const palmX = (hand: TrackedHand) => (hand.points[0]!.x + hand.points[9]!.x) / 2
@@ -108,11 +110,13 @@ function assignPlayers(hands: readonly TrackedHand[], duet: boolean) {
 
 export class BandGestures {
   private states: HandState[] = []
+  private kits = new Map<number, DrumKit>()
   private nextId = 1
   private lastTime = -Infinity
 
   reset() {
     this.states = []
+    this.kits.clear()
     this.lastTime = -Infinity
   }
 
@@ -125,6 +129,19 @@ export class BandGestures {
     if (time <= this.lastTime || time - this.lastTime > 180) this.states = []
     this.lastTime = time
     const assigned = assignPlayers(hands, duet)
+    instruments.forEach((instrument, player) => {
+      if (instrument !== 'drums') {
+        this.kits.delete(player)
+        return
+      }
+      const nearby = assigned
+        .filter((assignment) => assignment.player === player)
+        .map(({ hand }) => hand)
+      if (!nearby.length) return
+      const kit = this.kits.get(player) ?? new DrumKit()
+      kit.calibrate(nearby)
+      this.kits.set(player, kit)
+    })
     const available = [...this.states]
     const states: HandState[] = []
     const cues: BandHandCue[] = []
@@ -158,15 +175,17 @@ export class BandGestures {
               instrument,
               piano: new PianoFingers(),
               guitar: new GuitarStrum(),
-              drums: new DrumStrike(),
+              drums: new DrumStrike(this.kits.get(player)),
+              bow: new WristBow(),
             }
       if (state === prior?.other) available.splice(available.indexOf(state), 1)
       state.hand = hand
       states.push(state)
       const low = duet ? player === 0 : hand.handedness === 'Left'
       cues.push({ id: state.id, player, handedness: hand.handedness, low })
-      if (instrument === 'piano') {
+      if (instrument === 'piano' || instrument === 'guzheng' || instrument === 'kalimba') {
         for (const hit of state.piano.update(hand, time)) {
+          if (instrument === 'kalimba' && hit.finger !== 0) continue
           strikes.push({
             ...hit,
             player,
@@ -176,9 +195,18 @@ export class BandGestures {
           })
         }
       } else {
-        const sample = { points: hand.points, time, handedness: hand.handedness }
+        const sample = {
+          points: hand.points,
+          time,
+          handedness: hand.handedness,
+          aspect: hand.aspect,
+        }
         const hit =
-          instrument === 'guitar' ? state.guitar.update(sample) : state.drums.update(sample)
+          instrument === 'guitar'
+            ? state.guitar.update(sample)
+            : isBowedInstrument(instrument)
+              ? state.bow.update(sample)
+              : state.drums.update(sample)
         if (hit) strikes.push({ player, handId: state.id, ...hit })
       }
     }
