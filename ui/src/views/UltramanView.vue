@@ -470,8 +470,9 @@ poseTracker.onPoses = (poses, now, width, height) => {
       : null,
   )
   // 同步推理返回后先交输入，雷达只画最新数据，折叠时不占绘制预算。
+  const resized = latestRadar?.width !== width || latestRadar.height !== height
   latestRadar = { pose: primary, width, height }
-  scheduleRadar()
+  scheduleRadar(resized || !primary)
 }
 
 poseTracker.onError = (err) => {

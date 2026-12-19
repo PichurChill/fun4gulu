@@ -233,3 +233,17 @@ test('躯干抬高但双脚不同时离地，不误判起跳；双脚真实升�
     assert.equal(jumpTrial(feet).filter(f => f.jumping || f.jumpTrigger).length, 0)
   assert.equal(jumpTrial('both').filter(f => f.jumpTrigger).length, 1)
 })
+
+test('转屏后按新画面重新定心，不把尺寸变化识别为闪避或起跳', () => {
+  const recognizer = new UltraGestureRecognizer()
+  const portrait = pose(false, false).map(p => ({ ...p, x: p.x + 0.15 }))
+  for (let t = 0; t <= 400; t += 40) recognizer.update(portrait, t, 480, 640)
+  const landscape = pose(false, false)
+  const first = recognizer.update(landscape, 440, 640, 480)
+  assert.equal(first.tracking, true)
+  assert.equal(first.lean, 0)
+  assert.equal(first.lateralVelocity, 0)
+  assert.equal(first.jumpTrigger, false)
+  for (let t = 480; t <= 800; t += 40) recognizer.update(landscape, t, 640, 480)
+  assert.ok(recognizer.update(portrait, 840, 640, 480).lean < 0)
+})

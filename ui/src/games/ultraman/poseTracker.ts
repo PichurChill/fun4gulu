@@ -298,6 +298,8 @@ export class UltraPoseTracker {
   private rafId = 0
   private vfcId = 0
   private poseExpiryId: number | null = null
+  private frameWidth = 0
+  private frameHeight = 0
   private lastDetectTimestamp = 0
   private smoothInferMs = 8
   private filterBanks: [PoseLandmarkFilterBank, PoseLandmarkFilterBank] = [
@@ -323,10 +325,9 @@ export class UltraPoseTracker {
     const session = ++this.session
     // 双人模式按镜像分区保留各自的滤波历史，一人离场时另一人不会换滤波器。
     this.filterByMirroredLane = maxPoses === 2
-    this.filterBanks[0].reset()
-    this.filterBanks[1].reset()
-    this.handFilterL.reset()
-    this.handFilterR.reset()
+    this.frameWidth = 0
+    this.frameHeight = 0
+    this.resetFilters()
     this.smoothInferMs = 8
 
     const isPortraitViewport = window.innerHeight > window.innerWidth
@@ -434,9 +435,23 @@ export class UltraPoseTracker {
     scheduleNext()
   }
 
+  private resetFilters() {
+    this.filterBanks[0].reset()
+    this.filterBanks[1].reset()
+    this.handFilterL.reset()
+    this.handFilterR.reset()
+  }
+
   private detectOnce(video: HTMLVideoElement) {
     const lm = this.landmarker
     if (!lm || video.videoWidth <= 0 || video.videoHeight <= 0) return
+    const { videoWidth: width, videoHeight: height } = video
+    const resized = this.frameWidth !== width || this.frameHeight !== height
+    if (resized) {
+      this.frameWidth = width
+      this.frameHeight = height
+      this.resetFilters()
+    }
     const now = performance.now()
     const ts = Math.max(now, this.lastDetectTimestamp + 1)
     this.lastDetectTimestamp = ts
@@ -476,7 +491,15 @@ export class UltraPoseTracker {
 
     rawPoses.sort((a, b) => a.mirroredCenterX - b.mirroredCenterX)
 
-    if (rawPoses.length === 0) return
+    if (rawPoses.length === 0) {
+      // 旧画面的骨架不能在新画面上继续显示到超时。
+      if (resized && this.poseExpiryId !== null) {
+        window.clearTimeout(this.poseExpiryId)
+        this.poseExpiryId = null
+        this.onPoses?.([], now, width, height)
+      }
+      return
+    }
 
     const lanes = rawPoses.map((pose) => Number(pose.mirroredCenterX >= 0.5))
     if (this.filterByMirroredLane) {
@@ -531,13 +554,10 @@ export class UltraPoseTracker {
     if (this.poseExpiryId !== null) window.clearTimeout(this.poseExpiryId)
     this.poseExpiryId = window.setTimeout(() => {
       this.poseExpiryId = null
-      this.filterBanks[0].reset()
-      this.filterBanks[1].reset()
-      this.handFilterL.reset()
-      this.handFilterR.reset()
+      this.resetFilters()
       this.onPoses?.([], performance.now(), video.videoWidth, video.videoHeight)
     }, 180)
-    this.onPoses?.(filteredPoses, now, video.videoWidth, video.videoHeight)
+    this.onPoses?.(filteredPoses, now, width, height)
   }
 
   public stop(video: HTMLVideoElement | null) {
@@ -560,10 +580,9 @@ export class UltraPoseTracker {
       }
       this.vfcId = 0
     }
-    this.filterBanks[0].reset()
-    this.filterBanks[1].reset()
-    this.handFilterL.reset()
-    this.handFilterR.reset()
+    this.frameWidth = 0
+    this.frameHeight = 0
+    this.resetFilters()
     if (this.landmarker) {
       try {
         this.landmarker.close()

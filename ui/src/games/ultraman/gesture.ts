@@ -288,6 +288,8 @@ class SmoothHold {
  * - 完整输出横移速度、深蹲、起跳、客厅站距提示与雷达实时高亮反馈
  */
 export class UltraGestureRecognizer {
+  private frameWidth = 0
+  private frameHeight = 0
   private centerOffset = 0
   private centerInitialized = false
   private stableCenterSince: number | null = null
@@ -444,6 +446,12 @@ export class UltraGestureRecognizer {
     allowSpecials = true,
     canTriggerBeam = true,
   ): GestureSnapshot {
+    // 定心、肩高和动作速度都依赖摄像头坐标系，转屏后从当前帧重新采样。
+    if (width !== this.frameWidth || height !== this.frameHeight) {
+      this.reset()
+      this.frameWidth = width
+      this.frameHeight = height
+    }
     const out: GestureSnapshot = {
       tracking: false,
       coverage: 'none',
