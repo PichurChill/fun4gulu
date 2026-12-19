@@ -1,6 +1,7 @@
 interface HandResult {
   landmarks: { x: number; y: number; z: number }[][]
   handedness: { categoryName: string; score: number }[][]
+  worldLandmarks?: { x: number; y: number; z: number }[][]
 }
 export interface HandDetector {
   detectForVideo(video: HTMLVideoElement, timestamp: number): HandResult

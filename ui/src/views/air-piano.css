@@ -352,29 +352,6 @@
   font-size: 26px;
   opacity: 0.35;
 }
-.air-guide {
-  position: absolute;
-  top: var(--tap-line);
-  left: 0;
-  right: 0;
-  border-top: 2px dashed #c2d6c5;
-  pointer-events: none;
-}
-.air-guide span {
-  position: absolute;
-  right: 7px;
-  bottom: 5px;
-  font-size: 10px;
-  color: #8ca091;
-  background: var(--paper);
-  padding: 1px 5px;
-}
-.camera-on .air-guide {
-  border-color: #83ac9c;
-}
-.camera-on .air-guide span {
-  color: #658877;
-}
 .demo-finger {
   position: absolute;
   top: 29%;
@@ -396,33 +373,6 @@
   font-style: normal;
   font-size: 23px;
   color: #96b6aa;
-}
-.finger-cursor {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  border: 3px solid #fff;
-  width: 42px;
-  height: 42px;
-  background: #315b62;
-  box-shadow: 0 3px 0 #21424940;
-  border-radius: 50%;
-  z-index: 4;
-  pointer-events: none;
-  display: grid;
-  place-items: center;
-  color: #fff5c5;
-}
-.finger-cursor span {
-  font-size: 23px;
-}
-.finger-cursor small {
-  position: absolute;
-  bottom: 100%;
-  color: #315b62;
-  background: #fffdf4;
-  border-radius: 8px;
-  padding: 3px 6px;
-  font-size: 11px;
 }
 .piano-keybed {
   display: grid;
@@ -616,13 +566,6 @@
   place-items: center;
   font-size: 28px;
   color: #799b8a;
-}
-.preview-line {
-  position: absolute;
-  top: 64%;
-  left: 8%;
-  width: 84%;
-  border-top: 1px dashed white;
 }
 .camera-controls {
   display: flex;
@@ -898,13 +841,6 @@
   .puff {
     opacity: 0.5;
   }
-  .finger-cursor {
-    width: 32px;
-    height: 32px;
-  }
-  .finger-cursor span {
-    font-size: 18px;
-  }
 }
 @media (max-width: 400px) {
   .cloud-piano {
@@ -1077,23 +1013,6 @@
   .privacy-note {
     margin-top: 13px;
   }
-}
-.lift-guide {
-  position: absolute;
-  top: var(--lift-line);
-  left: 0;
-  right: 0;
-  border-top: 1px dotted #c2d6c5;
-  pointer-events: none;
-}
-.lift-guide span {
-  position: absolute;
-  left: 7px;
-  bottom: 4px;
-  font-size: 10px;
-  color: #658877;
-  background: var(--paper);
-  padding: 1px 5px;
 }
 /* The same little stage grows into a cooperative band, not separate minigames. */
 .player-toggle {
@@ -1572,23 +1491,6 @@
   .players-grid.duet .guitar-body > span {
     font-size: 7px;
   }
-  .players-grid.duet .finger-cursor {
-    width: 23px;
-    height: 23px;
-    border-width: 2px;
-  }
-  .players-grid.duet .finger-cursor span {
-    font-size: 13px;
-  }
-  .players-grid.duet .finger-cursor small {
-    font-size: 8px;
-    padding: 1px 3px;
-  }
-  .players-grid.duet .air-guide span,
-  .players-grid.duet .lift-guide span {
-    font-size: 7px;
-    bottom: 1px;
-  }
   .duet-mode .piano-base {
     padding: 10px 4px 11px;
     font-size: 9px;
@@ -1781,17 +1683,129 @@
     font-size: 24px;
     animation: none;
   }
-  .air-guide span,
-  .lift-guide span {
-    font-size: 7px;
-    bottom: 1px;
+}
+
+/* Gesture feedback only: this diagram lights up after fingers play, never asks children to aim. */
+.air-hand-display,
+.air-drum-display {
+  position: absolute;
+  inset: 28px 10px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 5vw, 56px);
+  pointer-events: none;
+}
+.air-hand {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  color: #486d66;
+}
+.air-hand small,
+.air-drum-display span {
+  font-size: clamp(9px, 1.8vw, 12px);
+  font-weight: 750;
+}
+.air-hand-fingers {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(2px, 0.65vw, 6px);
+  border-bottom: 4px solid #b6d5c9;
+  border-radius: 0 0 16px 16px;
+  padding: 0 4px 4px;
+}
+.left-hand .air-hand-fingers {
+  flex-direction: row-reverse;
+}
+.air-hand-fingers span {
+  display: grid;
+  place-items: center;
+  color: #58796f;
+  width: clamp(16px, 4vw, 36px);
+  height: 30px;
+  background: #e5ede6;
+  border: 1px solid #bacfc3;
+  border-radius: 22px 22px 8px 8px;
+  font-size: clamp(11px, 2.5vw, 18px);
+}
+.air-hand-fingers span:nth-child(2),
+.air-hand-fingers span:nth-child(4) {
+  height: 39px;
+}
+.air-hand-fingers span:nth-child(3) {
+  height: 45px;
+}
+.air-hand-fingers span.struck {
+  background: var(--finger-ink);
+  border-color: #486d66;
+  color: #213d38;
+  transform: translateY(4px);
+}
+.air-drum-display {
+  flex-direction: column;
+  gap: 1px;
+}
+.air-drum-display b {
+  color: #408c80;
+  font-size: clamp(26px, 7vw, 58px);
+  line-height: 1;
+}
+.air-drum-display b.hit {
+  color: #cb734c;
+}
+@media (max-height: 500px) {
+  .air-hand-display,
+  .air-drum-display {
+    inset: 18px 5px 2px;
   }
-  .finger-cursor {
+  .air-hand {
+    gap: 1px;
+  }
+  .air-hand-fingers span {
+    height: 20px;
+    width: 20px;
+  }
+  .air-hand-fingers span:nth-child(2),
+  .air-hand-fingers span:nth-child(3),
+  .air-hand-fingers span:nth-child(4) {
     height: 23px;
-    width: 23px;
-    border-width: 2px;
   }
-  .finger-cursor span {
-    font-size: 14px;
+}
+
+.piano-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  margin-top: 12px;
+}
+.piano-start .player-toggle {
+  margin: 0;
+}
+.piano-start .camera-button {
+  min-height: 38px;
+  padding: 8px 13px;
+}
+.piano-notice {
+  margin: 0 auto 10px;
+}
+@media (max-width: 760px), (max-height: 600px) {
+  .piano-start {
+    margin-top: 6px;
   }
+  .piano-start .camera-button {
+    min-height: 32px;
+    padding: 6px 10px;
+    font-size: 11px !important;
+  }
+}
+
+.manual-label {
+  display: block;
+  margin: 0 6px 4px;
+  font-size: 10px;
+  font-weight: 650;
+  color: #526e64;
 }

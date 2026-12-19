@@ -3,7 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { PIANO_KEYS, PianoRhythm } from '../games/air-piano/music'
 import { CloudBand } from '../games/air-piano/ensemble-audio'
 import { PianoCamera } from '../games/air-piano/camera'
-import { BandGestures, GuitarSweep, type BandCursor } from '../games/air-piano/band-gesture'
+import {
+  BandGestures,
+  PointerStrum,
+  type BandHandCue,
+  type BandStrike,
+} from '../games/air-piano/band-gesture'
+import { FINGER_NAMES } from '../games/air-piano/piano-fingers'
 import {
   INSTRUMENTS,
   DRUM_NAMES,
@@ -12,7 +18,6 @@ import {
   PLAYER_LABELS,
   type InstrumentId,
 } from '../games/air-piano/band'
-import { keyAt, TAP_LINE, LIFT_LINE } from '../games/air-piano/gesture'
 
 const camera = new PianoCamera()
 const gestures = new BandGestures()
@@ -20,7 +25,7 @@ const band = new CloudBand()
 const rhythm = new PianoRhythm()
 const video = ref<HTMLVideoElement>()
 const state = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
-const hands = ref<BandCursor[]>([])
+const hands = ref<BandHandCue[]>([])
 const duet = ref(false)
 const instruments = ref<InstrumentId[]>(['piano', 'drums'])
 const players = computed(() => (duet.value ? [0, 1] : [0]))
@@ -34,7 +39,10 @@ const beat = ref(0)
 const chord = ref('阳光')
 const tempo = ref<number | null>(null)
 const active = ref<string[]>([])
-const notes = ref<{ id: number; player: number; index: number; symbol: string }[]>([])
+const fingerLights = ref<string[]>([])
+const notes = ref<
+  { id: number; player: number; position: number; color: string; symbol: string }[]
+>([])
 const help = ref(false)
 let mounted = true
 let silenceTimer = 0
@@ -42,7 +50,7 @@ let sequence = 0
 const timers = new Set<ReturnType<typeof setTimeout>>()
 const keyTimes = new Map<string, number>()
 const heldKeys = new Set<string>()
-const pointerSweeps = new Map<number, GuitarSweep>()
+const pointerSweeps = new Map<number, PointerStrum>()
 const mood = computed(() =>
   duet.value ? '你弹旋律，我来打鼓。一起就是小乐队！' : '钢琴、吉他、架子鼓，今天你想弹什么？',
 )
@@ -72,10 +80,19 @@ async function wakeAudio() {
     return false
   }
 }
-async function play(player: number, index: number, velocity = 0.65, direction: 1 | -1 = 1) {
+async function play(
+  player: number,
+  index: number,
+  velocity = 0.65,
+  direction: 1 | -1 = 1,
+  gesture?: BandStrike,
+) {
   if (player === 1 && !duet.value) return
   const now = performance.now()
-  const idKey = player + '-' + index
+  const idKey = gesture
+    ? 'hand-' + gesture.handId + '-' + (gesture.finger ?? 'wrist')
+    : player + '-' + index
+  const face = PIANO_KEYS[index % 5]!.face
   if (now - (keyTimes.get(idKey) ?? -Infinity) < 95) return
   keyTimes.set(idKey, now)
   const instrument = instruments.value[player]!
@@ -93,9 +110,13 @@ async function play(player: number, index: number, velocity = 0.65, direction: 1
     beat.value = 0
     tempo.value = null
   }, 2400)
-  active.value = [...new Set([...active.value, idKey])]
+  const lights = gesture ? fingerLights : active
+  lights.value = [...new Set([...lights.value, idKey])]
   later(() => {
-    if (keyTimes.get(idKey) === now) active.value = active.value.filter((key) => key !== idKey)
+    if (keyTimes.get(idKey) === now) {
+      lights.value = lights.value.filter((key) => key !== idKey)
+      keyTimes.delete(idKey)
+    }
   }, 220)
   const id = sequence++
   notes.value = [
@@ -103,14 +124,19 @@ async function play(player: number, index: number, velocity = 0.65, direction: 1
     {
       id,
       player,
-      index,
-      symbol: instrument === 'guitar' ? (direction === 1 ? '↓♫' : '↑♫') : PIANO_KEYS[index]!.face,
+      position: gesture
+        ? instrument === 'piano'
+          ? (index < 5 ? 5 + index : index - 5) * 10 + 5
+          : 50
+        : (index + 0.5) * 20,
+      color: PIANO_KEYS[index % 5]!.color,
+      symbol: instrument === 'guitar' ? (direction === 1 ? '↓♫' : '↑♫') : face,
     },
   ]
   later(() => {
     notes.value = notes.value.filter((note) => note.id !== id)
   }, 1400)
-  if (await wakeAudio()) {
+  if (gesture ? sound.value : await wakeAudio()) {
     if (mounted && sound.value && !document.hidden && performance.now() - now < 300)
       band.play(instrument, index, velocity, result.harmony.notes, accompany, direction)
   }
@@ -119,6 +145,7 @@ function changeInstrument(player: number, id: InstrumentId) {
   instruments.value[player] = id
   gestures.reset()
   hands.value = []
+  fingerLights.value = []
   pointerSweeps.clear()
   active.value = []
 }
@@ -126,6 +153,7 @@ function changePlayers(value: boolean) {
   duet.value = value
   gestures.reset()
   hands.value = []
+  fingerLights.value = []
   pointerSweeps.clear()
   active.value = []
   heldKeys.clear()
@@ -139,6 +167,7 @@ function cameraError(error: unknown) {
   camera.stop()
   gestures.reset()
   hands.value = []
+  fingerLights.value = []
   state.value = 'error'
   const name = error instanceof DOMException ? error.name : ''
   cameraNotice.value =
@@ -157,6 +186,7 @@ function stopCamera() {
   gestures.reset()
   state.value = 'idle'
   hands.value = []
+  fingerLights.value = []
   cameraNotice.value = ''
 }
 async function openCamera() {
@@ -168,10 +198,11 @@ async function openCamera() {
     const started = await camera.start(
       video.value!,
       (frame) => {
-        const result = gestures.update(frame.cursors, frame.time, instruments.value, duet.value)
-        hands.value = result.cursors
+        const result = gestures.update(frame.hands, frame.time, instruments.value, duet.value)
+        hands.value = result.cues
         result.strikes.forEach(
-          (strike) => void play(strike.player, strike.key, strike.velocity, strike.direction),
+          (strike) =>
+            void play(strike.player, strike.key, strike.velocity, strike.direction, strike),
         )
       },
       cameraError,
@@ -213,7 +244,7 @@ function strum(event: PointerEvent, player: number, starting = false) {
   const element = event.currentTarget as HTMLElement
   if (starting) {
     element.setPointerCapture(event.pointerId)
-    pointerSweeps.set(event.pointerId, new GuitarSweep())
+    pointerSweeps.set(event.pointerId, new PointerStrum())
     void wakeAudio()
   }
   const tracker = pointerSweeps.get(event.pointerId)
@@ -245,6 +276,7 @@ function visibility() {
 function resize() {
   gestures.reset()
   hands.value = []
+  fingerLights.value = []
   pointerSweeps.clear()
 }
 onMounted(() => {
@@ -295,11 +327,27 @@ onBeforeUnmount(() => {
       <span class="eyebrow">LITTLE CLOUD ORCHESTRA</span>
       <h1>云朵<span>小乐队</span><i aria-hidden="true">♪</i></h1>
       <p>{{ mood }}</p>
-      <div class="player-toggle" role="group" aria-label="演奏人数">
-        <button :aria-pressed="!duet" @click="changePlayers(false)">一个人玩</button
-        ><button :aria-pressed="duet" @click="changePlayers(true)">两个人合奏</button>
+      <div class="piano-start">
+        <div class="player-toggle" role="group" aria-label="演奏人数">
+          <button :aria-pressed="!duet" @click="changePlayers(false)">一个人玩</button
+          ><button :aria-pressed="duet" @click="changePlayers(true)">两个人合奏</button>
+        </div>
+        <div class="piano-camera-action">
+          <button
+            v-if="state === 'loading' || state === 'ready'"
+            class="camera-button stop"
+            @click="stopCamera"
+          >
+            {{ state === 'loading' ? '取消连接' : '关闭摄像头' }}</button
+          ><button v-else class="camera-button" @click="openCamera">
+            {{ state === 'error' ? '重试摄像头' : '请大人开启摄像头' }}
+          </button>
+        </div>
       </div>
     </header>
+    <p v-if="cameraNotice || audioNotice" class="piano-notice" role="alert">
+      {{ cameraNotice || audioNotice }}
+    </p>
     <section class="piano-shell" aria-label="云朵小乐队演奏台">
       <div class="orchestra">
         <div class="band-card">
@@ -370,7 +418,6 @@ onBeforeUnmount(() => {
               'strum-stage': instruments[player] === 'guitar',
             }"
             :data-stage="player"
-            :style="{ '--tap-line': TAP_LINE * 100 + '%', '--lift-line': LIFT_LINE * 100 + '%' }"
             @pointerdown="strum($event, player, true)"
             @pointermove="strum($event, player)"
             @pointerup="releasePointer"
@@ -382,12 +429,16 @@ onBeforeUnmount(() => {
               >{{
                 state === 'ready'
                   ? hands.some((hand) => hand.player === player)
-                    ? instrumentInfo(player).hint
-                    : '举起一只小手，伸出食指'
+                    ? instrumentInfo(player).hint + '，不用瞄准'
+                    : '把整只手放进镜头，不用对准屏幕'
                   : instrumentInfo(player).touch
               }}
             </div>
-            <div class="key-lanes" aria-hidden="true">
+            <div
+              v-if="state !== 'ready' && instruments[player] !== 'guitar'"
+              class="key-lanes"
+              aria-hidden="true"
+            >
               <div
                 v-for="(key, i) in PIANO_KEYS"
                 :key="key.key"
@@ -410,47 +461,61 @@ onBeforeUnmount(() => {
                 <span>↑ 上扫 · 下扫 ↓</span>
               </div></template
             >
-            <template v-else
-              ><div v-if="state === 'ready'" class="lift-guide" aria-hidden="true">
-                <span>抬到这里 ↑</span>
-              </div>
-              <div class="air-guide" aria-hidden="true">
-                <span>{{
-                  state === 'ready'
-                    ? '向下点 ↓'
-                    : instruments[player] === 'drums'
-                      ? '小小节奏舞台'
-                      : '小手的空中舞台'
-                }}</span>
-              </div></template
-            >
             <div
-              v-if="state !== 'ready' || !hands.some((hand) => hand.player === player)"
+              v-if="state === 'ready' && instruments[player] === 'piano'"
+              class="air-hand-display"
+              aria-label="手指发声反馈，不是按键"
+            >
+              <div
+                v-for="hand in hands
+                  .filter((hand) => hand.player === player)
+                  .sort((a, b) => Number(b.low) - Number(a.low))"
+                :key="hand.id"
+                class="air-hand"
+                :class="{ 'left-hand': hand.handedness === 'Left' }"
+              >
+                <div class="air-hand-fingers">
+                  <span
+                    v-for="(name, finger) in FINGER_NAMES"
+                    :key="name"
+                    :data-finger="name"
+                    :aria-label="name"
+                    :class="{ struck: fingerLights.includes('hand-' + hand.id + '-' + finger) }"
+                    :style="{ '--finger-ink': PIANO_KEYS[finger]!.color }"
+                    >{{ PIANO_KEYS[finger]!.face }}</span
+                  >
+                </div>
+                <small
+                  >{{ hand.handedness === 'Left' ? '左手' : '右手' }} ·
+                  {{ hand.low ? '低音' : '高音' }}</small
+                >
+              </div>
+            </div>
+            <div
+              v-if="state === 'ready' && instruments[player] === 'drums'"
+              class="air-drum-display"
+              aria-hidden="true"
+            >
+              <b :class="{ hit: notes.some((note) => note.player === player) }">◉</b
+              ><span>手腕敲击 · 回弹</span>
+            </div>
+            <div
+              v-if="state !== 'ready' && instruments[player] !== 'guitar'"
               class="demo-finger"
               aria-hidden="true"
             >
-              <span>☝</span><i>{{ instruments[player] === 'guitar' ? '↕' : '↓' }}</i>
-            </div>
-            <div
-              v-for="hand in hands.filter(
-                (hand) => hand.player === player && hand.x >= 0 && hand.x <= 1,
-              )"
-              :key="hand.id"
-              class="finger-cursor"
-              :style="{ left: hand.x * 100 + '%', top: hand.y * 100 + '%' }"
-              aria-hidden="true"
-            >
-              <span>✦</span><small>{{ keyName(player, keyAt(hand.x) ?? 0) }}</small>
+              <span>♪</span>
             </div>
             <span
               v-for="note in notes.filter((note) => note.player === player)"
               :key="note.id"
               class="flying-note"
-              :style="{ left: (note.index + 0.5) * 20 + '%', color: PIANO_KEYS[note.index]!.color }"
+              :style="{ left: note.position + '%', color: note.color }"
               aria-hidden="true"
               >{{ note.symbol }}<i>♪</i></span
             >
           </div>
+          <small v-if="state === 'ready'" class="manual-label">手动演奏 · 可以点按钮或用键盘</small>
           <div
             class="piano-keybed"
             role="group"
@@ -498,12 +563,12 @@ onBeforeUnmount(() => {
       <div class="how-to">
         <span class="step-number">1</span>
         <p>
-          <strong>{{ duet ? '左右站好，各举一只手' : '选择乐器，伸出食指' }}</strong
-          ><small>{{ duet ? '镜头左边是太阳，右边是月亮' : '钢琴和鼓下点，吉他上下扫' }}</small>
+          <strong>{{ duet ? '左右站好，各露出一只手' : '选择乐器，双手在空中演奏' }}</strong
+          ><small>{{ duet ? '同一个镜头最多识别两只手' : '钢琴用十指，扫弦和敲鼓用手腕' }}</small>
         </p>
         <span class="step-number">2</span>
         <p>
-          <strong>{{ duet ? '两人一起，怎么弹都合拍' : '抬起来，再来一次 ♪' }}</strong
+          <strong>{{ duet ? '各选乐器，一起玩 ♪' : '像真的一样弹，不用瞄准' }}</strong
           ><small>{{
             duet ? '也能多人同时点屏幕 / 两套键位' : '不用摄像头，也能直接点乐器'
           }}</small>
@@ -516,15 +581,7 @@ onBeforeUnmount(() => {
           ><i v-else-if="duet" class="preview-divider"></i>
         </div>
         <div class="camera-controls">
-          <button
-            v-if="state === 'loading' || state === 'ready'"
-            class="camera-button stop"
-            @click="stopCamera"
-          >
-            {{ state === 'loading' ? '取消连接' : '关闭摄像头' }}</button
-          ><button v-else class="camera-button" @click="openCamera">
-            {{ state === 'error' ? '重试摄像头' : '请大人开启摄像头' }}</button
-          ><small>{{
+          <small>{{
             state === 'loading'
               ? '正在准备手指识别…'
               : state === 'ready'
@@ -534,9 +591,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
-    <p v-if="cameraNotice || audioNotice" class="piano-notice" role="alert">
-      {{ cameraNotice || audioNotice }}
-    </p>
     <p class="privacy-note">
       仅在这台设备上识别手指，不录制、不上传画面、不使用麦克风。离开或切到后台会关闭摄像头。双人是同一台设备上的合作，不是联网房间。
     </p>
@@ -544,13 +598,13 @@ onBeforeUnmount(() => {
       <button class="piano-pill" @click="help = false">收起 ×</button>
       <h2>今天，我们组一个小乐队</h2>
       <p>
-        钢琴和鼓：食指抬到上方抬手线，再向下经过下面的虚线。吉他：食指从上向下或从下向上扫过琴弦，横向位置选择音域。吉他也能直接在弦上滑动，所有乐器都能点下面的大按钮。
+        钢琴：手掌自然放平，让十根手指像弹钢琴一样落下、抬起。左手低音、右手高音；手掌整只移动不会当成弹奏。吉他：像握拨片一样，用手腕往返扫过想象中的琴弦。鼓：像握鼓槌一样，用手腕下敲、回弹。体感不用瞄准屏幕。
       </p>
       <p>
-        双人合作：两个人站在镜头左右两边，各伸出一只食指。中间留一点空隙，别把手伸到对方一边。每个人都能选自己的乐器，例如太阳弹吉他，月亮打鼓。
+        双人合作：两个人站在镜头左右两边，各露出一只手（共两只手），中间留一点空隙。每个人各选乐器，也能用触屏或键盘一起玩。
       </p>
       <p>
-        键盘：太阳用 A S D F G；月亮用 J K L ;
+        不想开摄像头，可以点下面的大按钮，或用键盘：太阳用 A S D F G；月亮用 J K L ;
         '。按住不连发，松开再按。两人同一拍可以一起发声，和弦只前进一拍。每四拍换和弦，停下来乐队也会停。
       </p>
       <p>请大人帮忙开启摄像头，保持周围空旷，双手光线充足。没有摄像头也能一起点屏幕玩。</p>

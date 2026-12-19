@@ -145,10 +145,32 @@ test('accompaniment is explicit; simultaneous children make two parts, not two c
     const count = ctx.sources.length
     r.band.play('piano', -1, 1, C, true)
     r.band.play('piano', 1.5, 1, C, true)
-    r.band.play('piano', 5, 1, C, true)
+    r.band.play('piano', 10, 1, C, true)
     r.band.play('piano', 0, 0, C, true)
     r.band.play('piano', 0, NaN, C, true)
     assert.equal(ctx.sources.length, count)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('ten fingers play distinct PCM notes across two consonant octaves', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    for (let key = 0; key < 10; key++) r.band.play('piano', key, 0.7, C, false)
+    assert.equal(new Set(ctx.sources.map((source) => source.buffer)).size, 10)
+    const crossings = (data: Float32Array) =>
+      data
+        .slice(1, 4410)
+        .reduce((count, sample, i) => count + Number(sample > 0 && data[i]! <= 0), 0)
+    for (let key = 0; key < 5; key++) {
+      const high = crossings(ctx.sources[key]!.buffer!.data)
+      const low = crossings(ctx.sources[key + 5]!.buffer!.data)
+      assert.ok(Math.abs(high - low * 2) <= 2)
+    }
   } finally {
     r.band.stop()
     r.restore()

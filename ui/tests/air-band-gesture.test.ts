@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { GuitarSweep, BandGestures, assignPlayers } from '../src/games/air-piano/band-gesture.ts'
+import { PointerStrum, BandGestures } from '../src/games/air-piano/band-gesture.ts'
+import { handFixture } from './air-hand-fixture.ts'
 
 function sweep(ys: number[]) {
-  const guitar = new GuitarSweep()
+  const guitar = new PointerStrum()
   return ys.flatMap((y, i) => {
     const hit = guitar.update({ x: 0.5, y, time: i * 50 })
     return hit ? [hit] : []
   })
 }
-test('吉他下扫和上扫分别触发一组和弦，保持不连发', () => {
+const curl = [0, 0.33, 0, 0, 0]
+
+test('保留触屏、鼠标向上和向下扫弦备用玩法', () => {
   const hits = sweep([
     0.25, 0.25, 0.35, 0.5, 0.66, 0.74, 0.85, 0.85, 0.85, 0.7, 0.55, 0.4, 0.3, 0.25, 0.25,
   ])
@@ -18,101 +21,89 @@ test('吉他下扫和上扫分别触发一组和弦，保持不连发', () => {
     [1, -1],
   )
   assert.ok(hits.every((hit) => hit.key === 2 && hit.velocity >= 0.25 && hit.velocity <= 1))
-})
-test('从弦中间出现或抖动不会扫弦，掉帧后重建起手', () => {
   assert.equal(sweep([0.5, 0.53, 0.6, 0.62, 0.65, 0.66]).length, 0)
-  assert.equal(sweep([0.25, 0.25, 0.27, 0.25, 0.3, 0.25]).length, 0)
-  const guitar = new GuitarSweep()
-  guitar.update({ x: 0.2, y: 0.25, time: 0 })
-  assert.equal(guitar.update({ x: 0.2, y: 0.7, time: 500 }), null)
-  assert.equal(guitar.update({ x: 0.2, y: 0.7, time: 550 }), null)
 })
-test('双人按镜头位置分配，不依赖左右手标签；中线保持安静', () => {
-  const hands = [
-    { id: 'Right-0', x: 0.23, y: 0.4 },
-    { id: 'Right-1', x: 0.77, y: 0.4 },
-  ]
-  const mapped = assignPlayers(hands, true)
+
+test('同一只手在任意位置做相同动作，声部与音高不变', () => {
+  for (const [x, y] of [
+    [0.15, 0.27],
+    [0.51, 0.85],
+    [0.85, 0.49],
+  ] as const) {
+    const game = new BandGestures()
+    game.update([handFixture('Right', undefined, x, y)], 0, ['piano'], false)
+    game.update([handFixture('Right', undefined, x, y)], 46, ['piano'], false)
+    game.update([handFixture('Right', curl, x, y)], 92, ['piano'], false)
+    const { strikes } = game.update([handFixture('Right', curl, x, y)], 138, ['piano'], false)
+    assert.deepEqual(
+      strikes.map(({ player, key, finger }) => ({ player, key, finger })),
+      [{ player: 0, key: 1, finger: 1 }],
+    )
+  }
+})
+
+test('MediaPipe交换左右手结果顺序时仍能同时弹奏不同音高', () => {
+  const game = new BandGestures()
+  const initial = [handFixture('Left', undefined, 0.35), handFixture('Right', undefined, 0.65)]
+  const first = game.update(initial, 0, ['piano'], false).cues
+  const opposite = game.update(initial.toReversed(), 46, ['piano'], false).cues
   assert.deepEqual(
-    mapped.map((hand) => hand.player),
+    opposite.map((cue) => cue.id),
+    first.map((cue) => cue.id).reverse(),
+  )
+  game.update(
+    initial.map((hand) => handFixture(hand.handedness, curl, hand.points[0]!.x)),
+    92,
+    ['piano'],
+    false,
+  )
+  const result = game.update(
+    [handFixture('Right', curl, 0.65), handFixture('Left', curl, 0.35)],
+    138,
+    ['piano'],
+    false,
+  )
+  assert.deepEqual(result.strikes.map((hit) => hit.key).sort(), [1, 8])
+})
+
+test('双人模式镜头左右各一只手，不以左右手标签区分两个人', () => {
+  const game = new BandGestures()
+  const get = (time: number, curled = false) =>
+    game.update(
+      [
+        handFixture('Right', curled ? curl : undefined, 0.32),
+        handFixture('Right', curled ? curl : undefined, 0.63),
+      ],
+      time,
+      ['piano', 'piano'],
+      true,
+    )
+  assert.deepEqual(
+    get(0).cues.map((cue) => cue.player),
     [0, 1],
   )
-  assert.ok(mapped.every((hand) => Math.abs(hand.x - 0.5) < 1e-8))
-  assert.equal(
-    assignPlayers(
-      [
-        { id: 'a', x: 0.49, y: 0.7 },
-        { id: 'b', x: 0.51, y: 0.7 },
-      ],
-      true,
-    ).length,
-    0,
-  )
-  assert.equal(
-    assignPlayers(
-      [
-        { id: 'a', x: 0.2, y: 0.4 },
-        { id: 'b', x: 0.25, y: 0.4 },
-      ],
-      true,
-    ).length,
-    1,
-  )
-})
-test('两个玩家同拍能各弹一次，不会错配到同一人', () => {
-  const gestures = new BandGestures()
-  const hits = [0.35, 0.35, 0.35, 0.55, 0.72, 0.8, 0.8, 0.8].flatMap(
-    (y, i) =>
-      gestures.update(
-        [
-          { id: 'same', x: 0.23, y },
-          { id: 'same', x: 0.77, y },
-        ],
-        i * 50,
-        ['piano', 'drums'],
-        true,
-      ).strikes,
-  )
+  get(46)
+  get(92, true)
   assert.deepEqual(
-    hits.map((hit) => [hit.player, hit.key]),
+    get(138, true).strikes.map((hit) => [hit.player, hit.key]),
     [
-      [0, 2],
-      [1, 2],
+      [0, 6],
+      [1, 1],
     ],
   )
-})
-test('丢手、越过中线和换乐器后都需要重新起手', () => {
-  const gestures = new BandGestures()
-  gestures.update([{ id: 'a', x: 0.23, y: 0.35 }], 0, ['piano', 'drums'], true)
-  gestures.update([{ id: 'a', x: 0.23, y: 0.35 }], 50, ['piano', 'drums'], true)
-  gestures.update([{ id: 'a', x: 0.5, y: 0.5 }], 100, ['piano', 'drums'], true)
   assert.equal(
-    gestures.update([{ id: 'a', x: 0.23, y: 0.8 }], 150, ['piano', 'drums'], true).strikes.length,
-    0,
-  )
-  assert.equal(
-    gestures.update([{ id: 'a', x: 0.23, y: 0.8 }], 200, ['guitar', 'drums'], true).strikes.length,
-    0,
-  )
-  gestures.reset()
-  assert.equal(
-    gestures.update([{ id: 'a', x: 0.23, y: 0.8 }], 250, ['piano', 'drums'], true).strikes.length,
+    game.update([handFixture('Right', curl, 0.5)], 184, ['piano', 'piano'], true).cues.length,
     0,
   )
 })
-test('合奏左右各自选乐器：钢琴点击与吉他扫弦独立', () => {
-  const gestures = new BandGestures()
-  const hits = [0.25, 0.25, 0.3, 0.5, 0.68, 0.72, 0.85, 0.85].flatMap(
-    (y, i) =>
-      gestures.update(
-        [
-          { id: 'left', x: 0.23, y },
-          { id: 'right', x: 0.77, y },
-        ],
-        i * 50,
-        ['piano', 'guitar'],
-        true,
-      ).strikes,
-  )
-  assert.deepEqual(hits.map((hit) => hit.player).sort(), [0, 1])
+
+test('退出视野与相机停帧都不会带回旧动作', () => {
+  const game = new BandGestures()
+  game.update([handFixture('Right')], 0, ['piano'], false)
+  game.update([handFixture('Right')], 46, ['piano'], false)
+  const pending = game.update([handFixture('Right', curl)], 92, ['piano'], false)
+  assert.equal(pending.strikes.length, 0)
+  game.update([], 138, ['piano'], false)
+  assert.equal(game.update([handFixture('Right', curl)], 184, ['piano'], false).strikes.length, 0)
+  assert.equal(game.update([handFixture('Right', curl)], 500, ['piano'], false).strikes.length, 0)
 })

@@ -1,13 +1,8 @@
 import { createPianoHandTracker } from './runtime'
-import { fingerPosition } from './gesture'
+import type { TrackedHand } from './piano-fingers'
 
-export interface HandCursor {
-  id: string
-  x: number
-  y: number
-}
 export interface HandFrame {
-  cursors: HandCursor[]
+  hands: TrackedHand[]
   time: number
 }
 
@@ -72,18 +67,26 @@ export class PianoCamera {
             lastDetect = now
             lastFreshFrame = now
             const result = detector.detectForVideo(video, now)
-            const cursors: HandCursor[] = []
+            const hands: TrackedHand[] = []
             result.landmarks.forEach((points, i) => {
-              const tip = points[8]
-              if (!tip || (result.handedness[i]?.[0]?.score ?? 0) < 0.6) return
-              cursors.push({
-                id: result.handedness[i]?.[0]?.categoryName + '-' + i,
-                ...fingerPosition(tip),
+              const label = result.handedness[i]?.[0]
+              if (
+                !label ||
+                label.score < 0.6 ||
+                (label.categoryName !== 'Left' && label.categoryName !== 'Right')
+              )
+                return
+              if (points.length !== 21) return
+              hands.push({
+                handedness: label.categoryName,
+                points: points.map(({ x, y, z }) => ({ x: 1 - x, y, z })),
+                world: result.worldLandmarks?.[i],
+                aspect: video.videoWidth / video.videoHeight || 1,
               })
             })
-            onFrame({ cursors, time: now })
+            onFrame({ hands, time: now })
           } else if (now - lastFreshFrame > 250) {
-            onFrame({ cursors: [], time: now })
+            onFrame({ hands: [], time: now })
           }
           this.frame = requestAnimationFrame(detect)
         } catch (error) {

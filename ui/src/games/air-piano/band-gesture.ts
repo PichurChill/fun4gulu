@@ -1,8 +1,10 @@
-import { FingerTap, keyAt, type FingerPoint, type FingerSample } from './gesture.ts'
+import { keyAt, type FingerPoint, type FingerSample } from './gesture.ts'
+import { PianoFingers, pianoFingerKey, type TrackedHand } from './piano-fingers.ts'
+import { GuitarStrum, DrumStrike } from './free-swing.ts'
 import type { InstrumentId } from './band'
 
-/** A real sweep through the string field: the return sweep is a separate up-strum. */
-export class GuitarSweep {
+/** Manual mouse/touch fallback only. Camera strumming uses GuitarStrum above. */
+export class PointerStrum {
   private previous?: FingerSample
   private direction: 1 | -1 | 0 = 0
   private origin = 0
@@ -64,66 +66,123 @@ export class GuitarSweep {
     return null
   }
 }
-export interface BandHand extends FingerPoint {
-  id: string
-}
-export interface BandCursor extends FingerPoint {
-  id: string
+/** Written to the feedback display only; these values are never hit-test coordinates. */
+export interface BandHandCue {
+  id: number
   player: number
+  handedness: TrackedHand['handedness']
+  low: boolean
+}
+export interface BandStrike {
+  player: number
+  handId: number
+  key: number
+  velocity: number
+  direction: 1 | -1
+  finger?: number
 }
 
-/** In duet, each child uses one hand in their own camera half. The center strip is deliberately silent. */
-export function assignPlayers(hands: BandHand[], duet: boolean): BandCursor[] {
-  const visible = hands.filter((hand) => keyAt(hand.x) !== null)
-  if (!duet) return visible.slice(0, 2).map((hand) => ({ ...hand, player: 0 }))
+type HandState = {
+  id: number
+  hand: TrackedHand
+  player: number
+  instrument: InstrumentId
+  piano: PianoFingers
+  guitar: GuitarStrum
+  drums: DrumStrike
+}
+
+const palmX = (hand: TrackedHand) => (hand.points[0]!.x + hand.points[9]!.x) / 2
+
+function assignPlayers(hands: readonly TrackedHand[], duet: boolean) {
+  const valid = hands.filter((h) => h.points.length === 21 && Number.isFinite(palmX(h)))
+  if (!duet) return valid.slice(0, 2).map((hand) => ({ hand, player: 0 }))
+  // Only player ownership is spatial; an instrument can be played anywhere within that half.
   return [0, 1].flatMap((player) => {
-    const candidates = visible.filter((hand) => (player === 0 ? hand.x < 0.46 : hand.x > 0.54))
-    const center = player === 0 ? 0.23 : 0.77
-    candidates.sort((a, b) => Math.abs(a.x - center) - Math.abs(b.x - center))
-    const hand = candidates[0]
-    return hand
-      ? [
-          {
-            id: 'player-' + player,
-            player,
-            x: player === 0 ? hand.x / 0.46 : (hand.x - 0.54) / 0.46,
-            y: hand.y,
-          },
-        ]
-      : []
+    const side = valid.filter((hand) => (player === 0 ? palmX(hand) < 0.47 : palmX(hand) > 0.53))
+    const center = player === 0 ? 0.235 : 0.765
+    side.sort((a, b) => Math.abs(palmX(a) - center) - Math.abs(palmX(b) - center))
+    return side[0] ? [{ hand: side[0], player }] : []
   })
 }
+
 export class BandGestures {
-  private trackers = new Map<string, { instrument: InstrumentId; tap: FingerTap | GuitarSweep }>()
+  private states: HandState[] = []
+  private nextId = 1
+  private lastTime = -Infinity
+
   reset() {
-    this.trackers.clear()
+    this.states = []
+    this.lastTime = -Infinity
   }
-  update(hands: BandHand[], time: number, instruments: InstrumentId[], duet: boolean) {
-    const mapped = assignPlayers(hands, duet)
-    const present = new Set(mapped.map((hand) => hand.id))
-    for (const id of this.trackers.keys()) if (!present.has(id)) this.trackers.delete(id)
-    const strikes: { player: number; key: number; velocity: number; direction: 1 | -1 }[] = []
-    const cursors: BandCursor[] = []
-    for (const hand of mapped) {
-      const instrument = instruments[hand.player]!
-      let tracker = this.trackers.get(hand.id)
-      if (!tracker || tracker.instrument !== instrument) {
-        tracker = { instrument, tap: instrument === 'guitar' ? new GuitarSweep() : new FingerTap() }
-        this.trackers.set(hand.id, tracker)
-      }
-      const hit = tracker.tap.update({ ...hand, time })
-      cursors.push({ ...hand, ...tracker.tap.position })
-      if (
-        hit &&
-        !strikes.some((strike) => strike.player === hand.player && strike.key === hit.key)
-      ) {
-        strikes.push({
-          ...hit,
-          player: hand.player,
-          direction: 'direction' in hit ? (hit.direction as 1 | -1) : 1,
-        })
+
+  update(
+    hands: readonly TrackedHand[],
+    time: number,
+    instruments: readonly InstrumentId[],
+    duet: boolean,
+  ) {
+    if (time <= this.lastTime || time - this.lastTime > 180) this.states = []
+    this.lastTime = time
+    const assigned = assignPlayers(hands, duet)
+    const available = [...this.states]
+    const states: HandState[] = []
+    const cues: BandHandCue[] = []
+    const strikes: BandStrike[] = []
+    for (const { hand, player } of assigned) {
+      const instrument = instruments[player]!
+      // Detector output order can change between frames. Match by wrist and anatomical handedness,
+      // not array position; same-handed duet players have different player ownership.
+      const prior = available
+        .filter(
+          (other) =>
+            other.player === player &&
+            other.instrument === instrument &&
+            other.hand.handedness === hand.handedness,
+        )
+        .map((other) => ({
+          other,
+          distance: Math.hypot(
+            other.hand.points[0]!.x - hand.points[0]!.x,
+            other.hand.points[0]!.y - hand.points[0]!.y,
+          ),
+        }))
+        .sort((a, b) => a.distance - b.distance)[0]
+      const state =
+        prior && prior.distance < 0.28
+          ? prior.other
+          : {
+              id: this.nextId++,
+              hand,
+              player,
+              instrument,
+              piano: new PianoFingers(),
+              guitar: new GuitarStrum(),
+              drums: new DrumStrike(),
+            }
+      if (state === prior?.other) available.splice(available.indexOf(state), 1)
+      state.hand = hand
+      states.push(state)
+      const low = duet ? player === 0 : hand.handedness === 'Left'
+      cues.push({ id: state.id, player, handedness: hand.handedness, low })
+      if (instrument === 'piano') {
+        for (const hit of state.piano.update(hand, time)) {
+          strikes.push({
+            ...hit,
+            player,
+            handId: state.id,
+            key: pianoFingerKey(hit.finger, hand.handedness, low),
+            direction: 1,
+          })
+        }
+      } else {
+        const sample = { points: hand.points, time, handedness: hand.handedness }
+        const hit =
+          instrument === 'guitar' ? state.guitar.update(sample) : state.drums.update(sample)
+        if (hit) strikes.push({ player, handId: state.id, ...hit })
       }
     }
-    return { cursors, strikes }
+    this.states = states
+    return { cues, strikes }
   }
 }

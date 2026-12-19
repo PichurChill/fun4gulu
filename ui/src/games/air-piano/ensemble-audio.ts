@@ -51,12 +51,19 @@ export class CloudBand {
     direction: 1 | -1 = 1,
   ): void {
     const ctx = this.context
-    if (!ctx || ctx.state !== 'running' || !Number.isInteger(key) || key < 0 || key > 4) return
+    if (
+      !ctx ||
+      ctx.state !== 'running' ||
+      !Number.isInteger(key) ||
+      key < 0 ||
+      key > (instrument === 'piano' ? 9 : 4)
+    )
+      return
     if (!Number.isFinite(velocity) || velocity <= 0) return
     const strength = 0.35 + Math.min(1, velocity) * 0.65
     const at = ctx.currentTime
     if (instrument === 'piano') {
-      this.sound('piano', PIANO_KEYS[key]!.note, at, 0.23 * strength)
+      this.sound('piano', PIANO_KEYS[key % 5]!.note - (key >= 5 ? 12 : 0), at, 0.23 * strength)
     } else if (instrument === 'guitar') {
       const notes = guitarVoicing(harmony, key)
       if (direction === -1) notes.reverse()
