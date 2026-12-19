@@ -30,6 +30,11 @@ const router = createRouter({
       component: HurdleCatView
     },
     {
+      path: '/air-piano',
+      name: 'air-piano',
+      component: () => import('../views/AirPianoView.vue')
+    },
+    {
       path: '/bounce-tap',
       name: 'bounce-tap',
       component: () => import('../views/BounceTapView.vue')

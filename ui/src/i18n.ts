@@ -13,6 +13,10 @@ const messages = {
       loading: '加载中...',
       coming_soon: '更多游戏，敬请期待...',
       games: {
+        "air-piano": {
+          title: '云朵小乐队',
+          desc: '钢琴、吉他、架子鼓！挥动小手，和朋友在同一台设备上合奏。'
+        },
         "bounce-tap": {
           title: '蹦蹦跳碰碰',
           desc: '挥挥小手，在布艺花园里按顺序碰碰数字和字母。'
@@ -763,6 +767,10 @@ const messages = {
       loading: 'Loading...',
       coming_soon: 'More games coming soon...',
       games: {
+        "air-piano": {
+          title: 'Little Cloud Band',
+          desc: 'Play piano, strum guitar and tap drums. Make music together on one device.'
+        },
         "bounce-tap": {
           title: 'Hop and Tap',
           desc: 'Move your hands to tap numbers and letters in a felt garden.'
@@ -1513,6 +1521,10 @@ const messages = {
       loading: 'ロード中...',
       coming_soon: 'もっと多くのゲームをお楽しみに...',
       games: {
+        "air-piano": {
+          title: 'くもの楽団',
+          desc: 'ピアノ、ギター、ドラムを指で演奏。同じ画面で友だちと合奏しよう。'
+        },
         "bounce-tap": {
           title: 'ぴょんぴょんタッチ',
           desc: '手を動かして、フェルトのお庭で数字と文字を順番にタッチ。'
@@ -2263,6 +2275,10 @@ const messages = {
       loading: '로딩 중...',
       coming_soon: '더 많은 게임이 곧 제공됩니다...',
       games: {
+        "air-piano": {
+          title: '꼬마 구름 악단',
+          desc: '피아노, 기타, 드럼을 손으로 연주해요. 한 화면에서 친구와 합주해요.'
+        },
         "bounce-tap": {
           title: '폴짝폴짝 톡톡',
           desc: '펠트 정원에서 손을 움직여 숫자와 글자를 순서대로 톡톡!'
@@ -3013,6 +3029,10 @@ const messages = {
       loading: 'Chargement...',
       coming_soon: 'Plus de jeux à venir...',
       games: {
+        "air-piano": {
+          title: 'Le petit orchestre des nuages',
+          desc: 'Piano, guitare et batterie au bout des doigts. Jouez ensemble sur le même écran.'
+        },
         "bounce-tap": {
           title: 'Saute et touche',
           desc: 'Touche les nombres et les lettres dans l’ordre au jardin de feutrine.'
