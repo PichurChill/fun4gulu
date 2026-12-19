@@ -1,15 +1,14 @@
 import { isBowedInstrument, type InstrumentId } from './extra-instruments.ts'
 
 export const LOOK_AHEAD = 0.12
-export type Timbre = InstrumentId | 'bass' | 'viola'
 export const drum = { kick: 0, snare: 1, hat: 2, tom: 3, floor: 4, crash: 5, ride: 6, openHat: 7 }
 export interface Note {
-  instrument: Timbre
+  instrument: InstrumentId
   pitch: number
   gain: number
   velocity: number
   duration: number
-  player: number | null
+  player: number
 }
 export interface Step {
   at: number
@@ -19,27 +18,34 @@ export interface Step {
   bar: number
   energy: number
   levels: number[]
-  backing: number
+  level: number
   notes: Note[]
 }
 
-const chords: Record<
-  'C' | 'Am' | 'F' | 'G' | 'Em' | 'Dm',
-  [number, number, number, number, number]
-> = {
-  C: [36, 55, 60, 64, 67],
-  Am: [33, 55, 60, 64, 69],
-  F: [41, 57, 60, 65, 69],
-  G: [43, 55, 59, 62, 67],
-  Em: [40, 55, 59, 64, 67],
-  Dm: [38, 57, 60, 65, 69],
+const chords = {
+  C: [55, 60, 64, 67],
+  Am: [55, 60, 64, 69],
+  F: [57, 60, 65, 69],
+  G: [55, 59, 62, 67],
+  Em: [55, 59, 64, 67],
+  Dm: [57, 62, 65, 69],
 }
 type Chord = keyof typeof chords
 // Two four-bar sentences. The second answers the first, with a lift into the refrain.
 const verse: Chord[] = ['C', 'Em', 'F', 'G', 'Am', 'Em', 'Dm', 'G']
 const refrain: Chord[] = ['F', 'G', 'Em', 'Am', 'F', 'G', 'C', 'C']
 const quiet: Chord[] = ['C', 'Am', 'F', 'G', 'C', 'F', 'G', 'C']
-const scale = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84]
+const scale = [55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81]
+type MelodyInstrument = Exclude<InstrumentId, 'drums'>
+// Keep the melody in the acoustic register of each set of recordings.
+const registers: Record<MelodyInstrument, { low: number; center: number; high: number }> = {
+  piano: { low: 55, center: 5, high: 81 },
+  guitar: { low: 55, center: 4, high: 74 },
+  kalimba: { low: 55, center: 5, high: 74 },
+  guzheng: { low: 55, center: 5, high: 74 },
+  erhu: { low: 62, center: 7, high: 81 },
+  violin: { low: 55, center: 7, high: 81 },
+}
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 
 // Seconds after a missed gesture. Decouple the player's rhythmic influence
@@ -60,6 +66,8 @@ function release(elapsed: number, duration: number) {
 
 /** Seconds on the audio clock. A burst of fingers is one accent, never several tempo votes. */
 class Part {
+  entering = true
+  previous = 67
   last = -Infinity
   force = 0
   contour = 0
@@ -105,7 +113,6 @@ class Part {
       elapsed,
       influence: release(elapsed, 0.62),
       level: release(elapsed, resonance[instrument]),
-      backing: release(elapsed, 1.5),
     }
   }
   get bpm() {
@@ -127,10 +134,19 @@ const themes = [
   [0, 2, 1, 0, 1, 2],
   [0, -1, -2, 0, 1, 0],
 ]
-function melodyPitch(chord: Chord, target: number, previous: number, strong: boolean) {
+function melodyPitch(
+  instrument: MelodyInstrument,
+  chord: Chord,
+  target: number,
+  previous: number,
+  strong: boolean,
+) {
+  const { low, high } = registers[instrument]
   return scale
     .filter(
       (n) =>
+        n >= low &&
+        n <= high &&
         Math.abs(n - previous) <= 7 &&
         (strong
           ? chords[chord].some((p) => p % 12 === n % 12)
@@ -146,8 +162,6 @@ export class LiveComposer {
   private theme = themes[0]!
   private progression = verse
   private rhythm: number[] = []
-  private previous = 72
-  private resolved = false
   next = Infinity
 
   conduct(player: number, time: number, force: number, contour: number, pulse = true) {
@@ -158,10 +172,13 @@ export class LiveComposer {
       this.tick = 0
       this.tempo = 100
       this.parts = [new Part(), new Part()]
-      this.previous = 72
     }
-    this.resolved = false
     this.parts[player]!.move(time, clamp(force, 0, 1), clamp(contour, -1, 1), this.tick, pulse)
+  }
+
+  releasePlayer(player: number) {
+    this.parts[player] = new Part()
+    if (this.parts.every((part) => part.last === -Infinity)) this.next = Infinity
   }
 
   /** Advance exactly one sixteenth. Only this clock can create sounding notes. */
@@ -176,22 +193,19 @@ export class LiveComposer {
       return { instrument, player, part, ...part.expression(at, instrument) }
     })
     const levels = voices.map((voice) => voice.level)
-    const backing = Math.max(...voices.map((voice) => voice.backing))
-    if (!backing) {
+    const level = Math.max(...levels)
+    if (!level) {
       this.next = Infinity
-      return { at, beat: 0, bpm: 0, section: '休止', bar: 0, energy: 0, levels, backing, notes: [] }
+      return { at, beat: 0, bpm: 0, section: '休止', bar: 0, energy: 0, levels, level, notes: [] }
     }
-    const active = voices.filter((voice) => voice.influence > 0)
-    const total = active.reduce((sum, v) => sum + v.influence, 0)
+    const playing = voices.filter((voice) => voice.elapsed === 0)
+    const total = voices.reduce((sum, v) => sum + v.influence, 0)
     const blend = (field: 'energy' | 'contour' | 'bpm') =>
-      active.reduce((sum, v) => sum + v.part[field] * v.influence, 0) / total
-    const elapsed = Math.min(...voices.map((voice) => voice.elapsed))
-    const ending = !active.length
-    const energy = ending ? 0 : blend('energy') * backing
-    if (pos % 4 === 0 && elapsed === 0)
+      voices.reduce((sum, v) => sum + v.part[field] * v.influence, 0) / total
+    const energy = total > 0 ? blend('energy') * level : 0
+    if (pos % 4 === 0 && playing.length)
       this.tempo += clamp(Math.round(blend('bpm')) - this.tempo, -3, 3)
-    // Only the whole ensemble can slow the clock. Resonance carries no tempo vote.
-    const bpm = Math.round(this.tempo * (0.65 + 0.35 * backing))
+    const bpm = Math.round(this.tempo * (0.65 + 0.35 * level))
     const beat = 60 / bpm
     this.next = at + beat / 4
     const step: Step = {
@@ -202,36 +216,10 @@ export class LiveComposer {
       bar: (bar % 8) + 1,
       energy,
       levels,
-      backing,
+      level,
       notes: [],
     }
-    if (ending) {
-      // Resolve on the accompaniment. No new player attacks after letting go.
-      if (!this.resolved && pos % 2 === 0) {
-        this.resolved = true
-        const [root, ...tones] = chords.C
-        step.notes.push({
-          instrument: 'bass',
-          pitch: root,
-          velocity: 0.25,
-          gain: 0.09,
-          duration: beat,
-          player: null,
-        })
-        for (const pitch of [...tones, 72])
-          step.notes.push({
-            instrument: 'viola',
-            pitch,
-            velocity: 0.25,
-            gain: pitch === 72 ? 0.09 : 0.045,
-            duration: beat,
-            player: null,
-          })
-        this.previous = 72
-      }
-      return step
-    }
-    if (pos === 0 && bar % 4 === 0) {
+    if (playing.length && pos === 0 && bar % 4 === 0) {
       this.progression =
         (bar % 16 >= 8 && energy > 0.38) || (bar % 16 === 4 && energy > 0.68)
           ? refrain
@@ -241,58 +229,34 @@ export class LiveComposer {
       const contour = blend('contour')
       this.theme = themes[contour < -0.25 ? 2 : contour > 0.25 ? 1 : 0]!
     }
+    const lift = this.progression === refrain
+    if (level >= 0.95) step.section = lift ? '副歌' : this.progression === quiet ? '轻奏' : '主歌'
+    // Once all gestures have ceased, the existing recordings alone carry the release.
+    if (!playing.length) return step
     const chord = this.progression[bar % 8]!
-    const [root, ...voicing] = chords[chord]
+    type Voice = (typeof playing)[number]
     function add(
-      instrument: Timbre,
+      voice: Voice,
       pitch: number,
       gain: number,
       beats: number,
-      player: number | null = null,
-      velocity = player === null ? energy : voices[player]!.part.force,
+      velocity = voice.part.force,
     ) {
-      // Thin the arrangement after a missed beat, then leave only the ringing notes.
-      const pause = player === null ? elapsed : voices[player]!.elapsed
-      if (pause > 0) {
-        if (
-          instrument === 'drums' ||
-          instrument === 'guitar' ||
-          instrument === 'guzheng' ||
-          instrument === 'kalimba'
-        )
-          return
-        if (pos % 4 !== 0 || pause > 0.38) return
-        gain *= release(pause, 0.38)
-      }
-      if (
-        player === null &&
-        instrument !== 'viola' &&
-        instrument !== 'bass' &&
-        instruments.includes(instrument)
-      )
-        return
-      step.notes.push({ instrument, pitch, gain, velocity, duration: beats * beat, player })
-      return true
+      voice.part.entering = false
+      step.notes.push({
+        instrument: voice.instrument,
+        player: voice.player,
+        pitch,
+        gain,
+        velocity,
+        duration: beats * beat,
+      })
     }
-    const melodic = active.filter((p) => p.instrument !== 'drums')
-    const drummers = voices.filter((p) => p.instrument === 'drums')
-    const lead = melodic[0]
-    const melody = lead?.instrument ?? (instruments.includes('piano') ? 'viola' : 'piano')
-    const reply = melodic[1]
-    const line = lead?.part ?? active[0]!.part
-    const level = 0.6 + energy * 0.55
-    const leadGain =
-      (lead ? 0.19 + line.force * 0.13 : 0.105 + line.force * 0.045) *
-      (line.accent(tick) ? 1.14 : 1)
-    const lift = this.progression === refrain
-    const busy = energy > 0.58
+    const [lead, reply] = playing.filter(
+      (voice): voice is Voice & { instrument: MelodyInstrument } => voice.instrument !== 'drums',
+    )
     const phraseEnd = bar % 4 === 3
-    if (pos === 0 || pos === 8) {
-      add('bass', pos === 8 && busy ? root + 7 : root, 0.21 * level, pos === 0 ? 1.65 : 1.35)
-      for (const pitch of voicing) add('viola', pitch, 0.079 * level, 2)
-    }
-    if (busy && pos === 14) add('bass', root + 12, 0.115, 0.44)
-    // Leave space for a second melodic player to weave through the main line.
+    const line = (lead ?? playing[0]!).part
     if (pos === 0) {
       // Take the previous bar's accents as rhythmic choices for this whole bar.
       const syncopate = line.accent(tick - 10) || line.accent(tick - 9)
@@ -305,66 +269,78 @@ export class LiveComposer {
             ? [0, 3, 6, 8, pickup ? 14 : 12]
             : [0, 2, 4, syncopate ? 7 : 8, 10, pickup ? 14 : 12]
     }
+    // A player joining mid-phrase enters on the shared grid, even in a long rest.
     const index = this.rhythm.indexOf(pos)
-    if (index >= 0) {
-      const offset = this.theme[bar % 2 ? this.theme.length - 1 - index : index]!
-      const center = 5 + (lift ? 1 : 0) + Math.round(line.contour * 1.4) + (bar % 4 === 2 ? 1 : 0)
-      const top = melody === 'kalimba' || melody === 'guzheng' ? 7 : 9
-      const target = scale[clamp(center + offset, 1, top)]!
+    if (lead && (index >= 0 || line.entering)) {
+      const offset = index < 0 ? 0 : this.theme[bar % 2 ? this.theme.length - 1 - index : index]!
+      const center =
+        registers[lead.instrument].center +
+        (lift ? 1 : 0) +
+        Math.round(line.contour * 1.4) +
+        (bar % 4 === 2 ? 1 : 0)
+      const target = scale[clamp(center + offset, 0, scale.length - 1)]!
       const strong = pos === 0 || pos === 8 || phraseEnd
-      const pitch = melodyPitch(chord, target, this.previous, strong)
-      const length = ((this.rhythm[index + 1] ?? 16) - pos) / 4
-      if (add(melody, pitch, leadGain, length * 0.94, lead?.player)) this.previous = pitch
+      const pitch = melodyPitch(lead.instrument, chord, target, line.previous, strong)
+      const length = ((this.rhythm.find((onset) => onset > pos) ?? 16) - pos) / 4
+      const gain = (0.19 + line.force * 0.13) * (line.accent(tick) ? 1.14 : 1)
+      add(lead, pitch, gain, length * 0.94)
+      line.previous = pitch
     }
-    const answer = reply?.part
-    if (
-      pos === 6 ||
-      pos === 14 ||
-      (pos === 2 && busy) ||
-      (pos === 10 && answer && (answer.energy > 0.42 || answer.accent(tick)))
-    ) {
-      const order = answer && answer.contour < 0 ? [2, 1, 0, 1] : [0, 1, 2, 3]
-      add(
-        reply?.instrument ?? 'guitar',
-        voicing[order[Math.floor(pos / 4)]!]!,
-        answer ? (0.105 + answer.force * 0.1) * (answer.accent(tick) ? 1.25 : 1) : 0.095 * level,
-        0.8,
-        reply?.player,
-      )
+    if (reply) {
+      const answer = reply.part
+      const accent = answer.accent(tick)
+      if (
+        answer.entering ||
+        pos === 0 ||
+        pos === 6 ||
+        pos === 14 ||
+        (pos === 2 && answer.energy > 0.58) ||
+        (pos === 10 && (answer.energy > 0.42 || accent))
+      ) {
+        const order = answer.contour < 0 ? [2, 1, 0, 1] : [0, 1, 2, 3]
+        const tone = chords[chord][order[Math.floor(pos / 4)]!]!
+        const pitch = tone < registers[reply.instrument].low ? tone + 12 : tone
+        add(reply, pitch, (0.15 + answer.force * 0.12) * (accent ? 1.15 : 1), 0.8)
+        answer.previous = pitch
+      }
     }
-    const kit = drummers[0]
-    const cymbal = drummers[1] ?? kit
-    const groove = kit?.part.energy ?? energy
-    const drumGain = kit ? 0.27 + kit.part.force * 0.16 : 0.145 * level
-    const fill = phraseEnd && groove > 0.45 && pos >= 14
-    if (pos === 0 || pos === 8 || (groove > 0.6 && pos === 10))
-      add('drums', drum.kick, drumGain, 1, kit?.player)
-    if (pos === 4 || pos === 12) add('drums', drum.snare, drumGain * 0.88, 1, kit?.player)
-    if (fill) add('drums', pos === 14 ? drum.tom : drum.floor, drumGain * 0.82, 1, kit?.player)
 
-    const cymbalEnergy = cymbal?.part.energy ?? energy
-    const cymbalGain = cymbal ? 0.09 + cymbal.part.force * 0.09 : 0.055 * level
-    const crash = pos === 0 && (lift || (cymbal && cymbalEnergy > 0.6)) && bar % 4 === 0
-    if (crash) {
-      add('drums', drum.crash, cymbalGain, 2, cymbal?.player)
-    } else if (!fill || cymbal !== kit) {
+    const [kit, second] = playing.filter((voice) => voice.instrument === 'drums')
+    if (!kit) return step
+    const cymbal = second ?? kit
+    const groove = kit.part.energy
+    const drumGain = 0.27 + kit.part.force * 0.16
+    const fill = phraseEnd && groove > 0.45 && pos >= 14
+    if (
+      (kit.part.entering && second && pos % 4 !== 0 && !fill) ||
+      pos === 0 ||
+      pos === 8 ||
+      (groove > 0.6 && pos === 10)
+    )
+      add(kit, drum.kick, drumGain, 1)
+    if (pos === 4 || pos === 12) add(kit, drum.snare, drumGain * 0.88, 1)
+    if (fill) add(kit, pos === 14 ? drum.tom : drum.floor, drumGain * 0.82, 1)
+
+    const cymbalEnergy = cymbal.part.energy
+    const cymbalGain = 0.09 + cymbal.part.force * 0.09
+    if (pos === 0 && (lift || cymbalEnergy > 0.6) && bar % 4 === 0) {
+      add(cymbal, drum.crash, cymbalGain, 2)
+    } else if (!fill || second) {
       const offbeat = pos % 4 === 2
-      const extra = cymbal?.part.accent(tick) && pos % 2 === 1
-      if (offbeat || (pos % 4 === 0 && (cymbal || energy > 0.56)) || extra) {
+      const extra = (cymbal.part.entering || cymbal.part.accent(tick)) && pos % 2 === 1
+      if (pos % 2 === 0 || extra) {
         const open = !lift && pos === 14 && cymbalEnergy > 0.55
         const piece = open ? drum.openHat : lift && !extra ? drum.ride : drum.hat
         const weight = extra ? 0.5 : offbeat ? 0.76 : 1
         add(
-          'drums',
+          cymbal,
           piece,
           cymbalGain * weight,
           piece === drum.ride ? 3 : 0.5,
-          cymbal?.player,
           cymbalEnergy * weight,
         )
       }
     }
-    if (backing >= 0.95) step.section = lift ? '副歌' : this.progression === quiet ? '轻奏' : '主歌'
     return step
   }
 }

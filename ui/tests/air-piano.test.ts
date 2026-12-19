@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PianoFingers, pianoFingerKey } from '../src/games/air-piano/piano-fingers.ts'
+import { INSTRUMENTS } from '../src/games/air-piano/band.ts'
 import { LiveComposer, type Step } from '../src/games/air-piano/music.ts'
 import { handFixture } from './air-hand-fixture.ts'
 
@@ -104,19 +105,19 @@ function score(intervals: number[], force: number, direction: number, duet = fal
   return steps
 }
 
-test('任意密集输入只改变编曲，音符按同一十六分音符时钟前进，旋律级进且有终止式', () => {
+test('任意密集输入只改变编曲，音符按同一十六分音符时钟前进，旋律级进且停手只留余音', () => {
   const steps = score([0.021, 0.11, 0.49, 0.03, 0.83, 0.07, 0.073, 0.67], 0.82, -1)
-  let last = 72
+  let last = 67
   steps.forEach((step, i) => {
-    if (step.backing === 0) {
+    if (step.level === 0) {
       assert.equal(i, steps.length - 1)
       assert.deepEqual(step.notes, [])
       return
     }
-    assert.ok(step.bpm >= (step.backing < 1 ? 49 : 76) && step.bpm <= 138)
+    assert.ok(step.bpm >= (step.level < 1 ? 49 : 76) && step.bpm <= 138)
     if (i) {
       const prior = steps[i - 1]!
-      if (prior.backing === 1 && step.backing === 1) assert.ok(Math.abs(prior.bpm - step.bpm) <= 3)
+      if (prior.level === 1 && step.level === 1) assert.ok(Math.abs(prior.bpm - step.bpm) <= 3)
       assert.ok(Math.abs(step.at - prior.at - 15 / prior.bpm) < 1e-8)
     }
     assert.ok(step.notes.filter((n) => n.player === 0).length <= 1)
@@ -130,10 +131,7 @@ test('任意密集输入只改变编曲，音符按同一十六分音符时钟�
   })
   const fade = steps.filter((s) => s.section === '渐弱')
   assert.ok(fade.length >= 3)
-  assert.equal(
-    fade.flatMap((s) => s.notes.filter((n) => n.instrument === 'bass')).at(-1)!.pitch,
-    36,
-  )
+  assert.ok(fade.every((step) => step.notes.length === 0))
   assert.ok(steps.at(-1)!.at < 30.8)
 })
 
@@ -156,16 +154,17 @@ test('独立改变速度、力度和方向都会改变听到的音符', () => {
   assert.notDeepEqual(line(1), line(-1))
 })
 
-test('两人同步不会让速度翻倍，主旋律和回应共用一条低音线', () => {
+test('两人同步不会让速度翻倍，钢琴和小提琴各自演奏自己的声部', () => {
   const solo = score([0.55], 0.64, 0)
   const duet = score([0.55], 0.64, 0, true)
   assert.deepEqual(
-    duet.filter((s) => s.backing === 1).map((s) => s.bpm),
-    solo.filter((s) => s.backing === 1).map((s) => s.bpm),
+    duet.filter((s) => s.level === 1).map((s) => s.bpm),
+    solo.filter((s) => s.level === 1).map((s) => s.bpm),
   )
-  assert.deepEqual(
-    duet.flatMap((s) => s.notes.filter((n) => n.instrument === 'bass').map((n) => n.pitch)),
-    solo.flatMap((s) => s.notes.filter((n) => n.instrument === 'bass').map((n) => n.pitch)),
+  assert.ok(
+    duet.every((step) =>
+      step.notes.every((n) => n.instrument === (n.player === 0 ? 'piano' : 'violin')),
+    ),
   )
   assert.ok(Math.abs(duet.at(-1)!.at - solo.at(-1)!.at) < 0.01)
   assert.ok(duet.some((s) => s.notes.some((n) => n.player === 1 && n.instrument === 'violin')))
@@ -177,16 +176,13 @@ test('单次挥手后自然减速、渐弱并彻底停下，不会继续循环',
   const steps: Step[] = []
   while (Number.isFinite(composer.next) && steps.length < 40)
     steps.push(composer.advance(['drums']))
-  assert.ok(steps[0]!.notes.some((n) => n.instrument === 'piano'))
+  assert.ok(steps[0]!.notes.length > 0)
+  assert.ok(steps.every((s) => s.notes.every((n) => n.instrument === 'drums' && n.player === 0)))
   const fade = steps.filter((s) => s.section === '渐弱')
   assert.ok(fade.length >= 3 && fade[0]!.at < 1)
-  assert.ok(
-    fade.every((s, i) => !i || (s.backing < fade[i - 1]!.backing && s.bpm <= fade[i - 1]!.bpm)),
-  )
-  assert.ok(fade.every((s) => s.notes.every((n) => n.instrument !== 'drums')))
-  const cadence = fade.flatMap((s) => s.notes.filter((n) => n.instrument === 'viola'))
-  assert.equal(cadence.at(-1)!.pitch, 72)
-  assert.equal(steps.at(-1)!.backing, 0)
+  assert.ok(fade.every((s, i) => !i || (s.level < fade[i - 1]!.level && s.bpm <= fade[i - 1]!.bpm)))
+  assert.ok(fade.every((s) => s.notes.length === 0))
+  assert.equal(steps.at(-1)!.level, 0)
   assert.ok(steps.at(-1)!.at < 2.5)
   assert.equal(composer.next, Infinity)
   composer.conduct(0, 10, 0.3, 0)
@@ -201,11 +197,11 @@ test('渐弱中再次挥手会沿已有节拍继续，不叠加另一首曲子',
   composer.conduct(0, 1.26, 0.7, 0)
   const resumed = composer.advance(['piano'])
   assert.equal(resumed.at, next)
-  assert.equal(resumed.backing, 1)
+  assert.equal(resumed.level, 1)
   assert.notEqual(resumed.section, '渐弱')
 })
 
-test('停下的乐器独立淡出，自动伴奏不能接着代奏，另一人保持原速', () => {
+test('停下的乐器独立淡出，另一人保持原速', () => {
   for (const instrument of ['drums', 'piano', 'guitar', 'violin'] as const) {
     const song = new LiveComposer()
     const instruments = [instrument, instrument === 'piano' ? 'drums' : 'kalimba'] as const
@@ -216,7 +212,7 @@ test('停下的乐器独立淡出，自动伴奏不能接着代奏，另一人�
       while (song.next < (i + 1) * 0.6) steps.push(song.advance(instruments))
     }
     assert.ok(steps.some((s) => s.levels[0]! < 1 && s.levels[0]! > 0))
-    assert.ok(steps.every((s) => s.bpm === 100 && s.backing === 1))
+    assert.ok(steps.every((s) => s.bpm === 100 && s.level === 1))
     const alone = steps.filter((s) => s.at >= 2)
     assert.ok(
       alone.every(
@@ -248,7 +244,7 @@ test('左右两人速度分别估计，慢的一人停下后另一人接过旋�
   assert.ok(steps.every((s) => s.section !== '渐弱'))
 })
 
-test('慢弓按已有节奏保留换向空隙，快弓更早渐弱，低音和和弦负责最后的解决', () => {
+test('慢弓按已有节奏保留换向空隙，快弓更早渐弱，停弓后不再追加音符', () => {
   function pause(interval: number) {
     const song = new LiveComposer()
     const steps: Step[] = []
@@ -259,12 +255,8 @@ test('慢弓按已有节奏保留换向空隙，快弓更早渐弱，低音和�
     }
     while (Number.isFinite(song.next)) steps.push(song.advance(['erhu']))
     const tail = steps.filter((s) => s.at > last)
-    assert.ok(tail.filter((s) => s.at <= last + interval).every((s) => s.backing === 1))
-    assert.ok(
-      tail
-        .filter((s) => s.at > last + interval + 0.62)
-        .every((s) => s.notes.every((n) => n.player === null)),
-    )
+    assert.ok(tail.filter((s) => s.at <= last + interval).every((s) => s.level === 1))
+    assert.ok(tail.filter((s) => s.at > last + interval + 0.62).every((s) => s.notes.length === 0))
     return tail.find((s) => s.levels[0]! < 1)!.at - last
   }
   assert.ok(pause(1.15) - pause(0.32) > 0.55)
@@ -286,8 +278,75 @@ test('七种乐器按各自余韵退出，同伴可以持续演奏，已停止�
     const mid = after.find((s) => s.at > 1.05)!
     assert.ok(mid.levels[0]! > 0 && mid.levels[0]! < 1)
     decay.add(mid.levels[0]!)
-    assert.ok(after.every((s) => s.backing === 1))
+    assert.ok(after.every((s) => s.level === 1))
     assert.ok(after.filter((s) => s.at > 2.1).every((s) => s.levels[0] === 0))
   }
   assert.equal(decay.size, 7)
+})
+
+test('七种独奏从第一拍到休止只有选中的音色，包含主歌、副歌和过门', () => {
+  for (const { id } of INSTRUMENTS) {
+    const song = new LiveComposer()
+    const steps: Step[] = []
+    for (let i = 0; i < 72; i++) {
+      song.conduct(0, i * 0.4, 0.97, Math.sin(i))
+      while (song.next < (i + 1) * 0.4) steps.push(song.advance([id]))
+    }
+    while (Number.isFinite(song.next)) steps.push(song.advance([id]))
+    assert.ok(steps.some((s) => s.section === '副歌'))
+    assert.ok(steps.some((s) => s.notes.length))
+    assert.ok(
+      steps.every((s) =>
+        s.notes.every((n) => n.player === 0 && n.instrument === id && Number.isFinite(n.pitch)),
+      ),
+    )
+    assert.ok(steps.filter((s) => s.section === '渐弱').every((s) => !s.notes.length))
+    assert.equal(steps.at(-1)!.level, 0)
+  }
+})
+
+test('全部双人选乐器组合只让演奏者发声，右侧先奏、左侧加入、右侧停下均不串音', () => {
+  for (const left of INSTRUMENTS)
+    for (const right of INSTRUMENTS) {
+      const instruments = [left.id, right.id]
+      const song = new LiveComposer()
+      const steps: Step[] = []
+      for (let i = 0; i < 24; i++) {
+        if (i < 14) song.conduct(1, i * 0.5, 0.82, -0.7)
+        if (i >= 6) song.conduct(0, i * 0.5, 0.9, 0.8)
+        while (song.next < (i + 1) * 0.5) steps.push(song.advance(instruments))
+      }
+      const notes = steps.flatMap((s) => s.notes)
+      assert.ok(
+        notes.every((n) => n.instrument === instruments[n.player] && Number.isFinite(n.pitch)),
+      )
+      const players = (a: number, b: number) =>
+        new Set(
+          steps.filter((s) => s.at >= a && s.at < b).flatMap((s) => s.notes.map((n) => n.player)),
+        )
+      assert.deepEqual(players(0, 3), new Set([1]))
+      assert.deepEqual(players(3, 7), new Set([0, 1]))
+      assert.deepEqual(players(8, 12), new Set([0]))
+    }
+})
+
+test('同伴在小节中间只动一次也能入拍，不能靠其他乐器代奏', () => {
+  for (const { id } of INSTRUMENTS) {
+    for (const other of ['piano', 'drums'] as const) {
+      for (let tick = 1; tick < 16; tick++) {
+        const song = new LiveComposer()
+        song.conduct(0, 0, 0.2, 0)
+        for (let i = 0; i < tick; i++) {
+          if (i % 3 === 0) song.conduct(0, song.next - 0.04, 0.2, 0)
+          song.advance([other, id])
+        }
+        song.conduct(1, song.next - 0.04, 0.25, 0)
+        const step = song.advance([other, id])
+        assert.ok(
+          step.notes.some((n) => n.player === 1 && n.instrument === id),
+          other + ' / ' + id + ' @ ' + tick,
+        )
+      }
+    }
+  }
 })

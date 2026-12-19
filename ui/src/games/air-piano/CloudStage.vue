@@ -5,15 +5,7 @@ const props = defineProps<{ step?: Step }>()
 const energy = computed(() => props.step?.energy ?? 0)
 const strum = computed(() => props.step?.notes.some((n) => n.instrument === 'guitar'))
 const strike = computed(() => props.step?.notes.some((n) => n.instrument === 'drums'))
-const press = computed(() =>
-  props.step?.notes.some(
-    (n) =>
-      n.instrument !== 'drums' &&
-      n.instrument !== 'guitar' &&
-      n.instrument !== 'bass' &&
-      n.instrument !== 'viola',
-  ),
-)
+const press = computed(() => props.step?.notes.some((n) => n.instrument === 'piano'))
 </script>
 <template>
   <svg

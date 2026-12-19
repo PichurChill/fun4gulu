@@ -1,4 +1,4 @@
-import { LiveComposer, LOOK_AHEAD, type Step, type Timbre, type Note } from './music'
+import { LiveComposer, LOOK_AHEAD, type Step, type Note } from './music'
 import type { InstrumentId } from './extra-instruments'
 import { loadRecordings, selectRecording } from './recordings'
 
@@ -7,14 +7,13 @@ export class CloudBand {
   private context?: AudioContext
   private master?: GainNode
   private parts: GainNode[] = []
-  private backing?: GainNode
-  private samples?: Map<Timbre, AudioBuffer>
+  private samples?: Map<InstrumentId, AudioBuffer>
   private loading?: Promise<void>
   private takes: number[] = []
 
   private composer = new LiveComposer()
   private queued: Step[] = []
-  private sources = new Map<AudioBufferSourceNode, { player: number | null; end: number }>()
+  private sources = new Map<AudioBufferSourceNode, { player: number; end: number }>()
   private current?: Step
 
   constructor(private readonly base: string) {}
@@ -52,7 +51,6 @@ export class CloudBand {
         return node
       }
       this.parts = [channel(), channel()]
-      this.backing = channel()
       const compressor = ctx.createDynamicsCompressor()
       compressor.threshold.value = -13
       compressor.knee.value = 10
@@ -71,6 +69,34 @@ export class CloudBand {
     this.composer.conduct(player, this.context!.currentTime, force, contour, pulse)
   }
 
+  releasePlayer(player: number) {
+    this.composer.releasePlayer(player)
+    // Cancel both sounding notes and attacks already scheduled in the look-ahead window.
+    for (const [source, voice] of this.sources) {
+      if (voice.player === player) {
+        source.stop()
+        this.sources.delete(source)
+      }
+    }
+    if (!Number.isFinite(this.composer.next)) {
+      this.queued = []
+      this.current = undefined
+    } else {
+      const withoutPlayer = (step: Step) => {
+        const levels = step.levels.slice()
+        levels[player] = 0
+        return {
+          ...step,
+          levels,
+          level: Math.max(...levels),
+          notes: step.notes.filter((note) => note.player !== player),
+        }
+      }
+      if (this.current) this.current = withoutPlayer(this.current)
+      this.queued = this.queued.map(withoutPlayer)
+    }
+  }
+
   update(instruments: readonly InstrumentId[]) {
     const ctx = this.context
     if (!ctx || !this.running) return
@@ -78,16 +104,15 @@ export class CloudBand {
     while (this.composer.next <= now + LOOK_AHEAD) {
       const step = this.composer.advance(instruments)
       // A stalled main thread must not stack expired steps on the next downbeat.
-      if (step.at < now && step.backing > 0) continue
+      if (step.at < now && step.level > 0) continue
       // The same envelope covers both new notes and already sounding strings.
       const at = Math.max(now, step.at)
-      this.backing!.gain.linearRampToValueAtTime(step.backing, at)
       step.levels.forEach((level, player) =>
         this.parts[player]!.gain.linearRampToValueAtTime(level, at),
       )
       // A later gesture must not bring a muted cymbal or sustained string back to life.
       for (const [source, voice] of this.sources) {
-        const level = voice.player === null ? step.backing : step.levels[voice.player]
+        const level = step.levels[voice.player]
         if (level === 0 && voice.end > at) {
           source.stop(at)
           voice.end = at
@@ -97,7 +122,7 @@ export class CloudBand {
       this.queued.push(step)
     }
     while (this.queued.length && this.queued[0]!.at <= now) this.current = this.queued.shift()
-    if (this.current?.backing === 0) this.current = undefined
+    if (this.current?.level === 0) this.current = undefined
     return this.current
   }
 
@@ -114,11 +139,8 @@ export class CloudBand {
     gain.gain.setValueAtTime(note.gain, Math.max(at, end - release))
     gain.gain.linearRampToValueAtTime(0, end)
     const pan = ctx.createStereoPanner()
-    pan.pan.value = duet && player !== null ? (player === 0 ? -0.36 : 0.36) : 0
-    source
-      .connect(gain)
-      .connect(pan)
-      .connect(player === null ? this.backing! : this.parts[player]!)
+    pan.pan.value = duet ? (player === 0 ? -0.36 : 0.36) : 0
+    source.connect(gain).connect(pan).connect(this.parts[player]!)
     this.sources.set(source, { player, end })
     source.onended = () => {
       this.sources.delete(source)
@@ -138,7 +160,6 @@ export class CloudBand {
     this.sources.clear()
     this.takes = []
     this.parts = []
-    this.backing = undefined
     this.master?.disconnect()
     this.master = undefined
     if (this.context) void this.context.close()

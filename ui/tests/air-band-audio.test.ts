@@ -131,7 +131,7 @@ test('用户开启前、静音后无输出，停止时释放已排程的声源�
     r.band.conduct(0, 0.6, 0)
     assert.equal(ctx.sources.length, 0)
     assert.equal(r.band.update(['piano']), undefined)
-    assert.ok(ctx.sources.length > 5)
+    assert.equal(ctx.sources.length, 1)
     assert.ok(ctx.sources.every((s) => s.starts[0] === 2.075))
     ctx.currentTime += 0.08
     assert.equal(r.band.update(['piano'])!.beat, 1)
@@ -143,7 +143,7 @@ test('用户开启前、静音后无输出，停止时释放已排程的声源�
     assert.equal(r.band.playing, false)
     await r.band.wake()
     assert.equal(r.contexts.length, 2)
-    assert.equal(r.decoded.length, 9)
+    assert.equal(r.decoded.length, 7)
   } finally {
     r.band.stop()
     r.restore()
@@ -175,7 +175,7 @@ test('两个鼓手共用鼓组，一个负责底鼓一个负责镲，卡帧不�
   }
 })
 
-test('七种乐器与伴奏各解码一次，快速双人合奏复用录音且并发声部有限', async () => {
+test('七种乐器各解码一次，快速双人合奏复用录音且并发声部有限', async () => {
   const r = rig()
   try {
     await r.band.wake()
@@ -199,8 +199,8 @@ test('七种乐器与伴奏各解码一次，快速双人合奏复用录音且�
       peakVoices = Math.max(peakVoices, ctx.sources.filter((s) => !s.disconnected).length)
     }
     assert.ok(peakVoices < 32, 'peak voices ' + peakVoices)
-    assert.equal(r.decoded.length, 9)
-    assert.equal(new Set(ctx.sources.map((s) => s.buffer)).size, 9)
+    assert.equal(r.decoded.length, 7)
+    assert.equal(new Set(ctx.sources.map((s) => s.buffer)).size, 7)
     for (const s of ctx.sources) {
       const rate = s.playbackRate.value
       assert.ok(Number.isFinite(rate) && rate > 0)
@@ -214,7 +214,7 @@ test('七种乐器与伴奏各解码一次，快速双人合奏复用录音且�
   }
 })
 
-test('音量包络作用于持续发声的弓弦与伴奏，停手后不再排程', async () => {
+test('单人弓弦只有一个演奏通道，停手后不再排程', async () => {
   const r = rig()
   try {
     await r.band.wake()
@@ -227,7 +227,7 @@ test('音量包络作用于持续发声的弓弦与伴奏，停手后不再排�
     const channels = new Set(
       ctx.sources.map((s) => s.connections[0]!.connections[0]!.connections[0]!),
     )
-    assert.equal(channels.size, 2)
+    assert.equal(channels.size, 1)
     for (const node of channels) {
       const gain = ctx.gains.find((g) => g === node)!
       assert.equal(gain.ramps[0]!.level, 1)
@@ -257,7 +257,7 @@ test('录音准备期间不发声，静音后完成加载也不会重启时钟',
     r.band.stop()
     await Promise.all([preparing, waking])
     assert.equal(r.band.running, false)
-    assert.equal(r.decoded.length, 9)
+    assert.equal(r.decoded.length, 7)
     assert.equal(r.contexts[0]!.sources.length, 0)
   } finally {
     r.band.stop()
@@ -330,6 +330,69 @@ test('停手后已淡出的强音镲即使重新起奏也不会复响', async ()
     r.band.conduct(0, 1, 0)
     r.band.update(['drums'])
     assert.ok(crash.stops.at(-1)! < 4)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('切换乐器撤销旧琴的在响音和预排音，保留同伴的鼓声，等新动作再发声', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    r.band.conduct(0, 1, 0)
+    r.band.conduct(1, 1, 0)
+    r.band.update(['piano', 'drums'])
+    ctx.currentTime += 0.26
+    r.band.update(['piano', 'drums'])
+    const piano = ctx.sources[0]!.buffer
+    const keys = ctx.sources.filter((s) => s.buffer === piano)
+    const kit = ctx.sources.filter((s) => s.buffer !== piano)
+    assert.ok(keys.some((s) => s.starts[0]! > ctx.currentTime))
+    assert.ok(keys.some((s) => s.starts[0]! < ctx.currentTime))
+    r.band.releasePlayer(0)
+    assert.ok(keys.every((s) => s.stops.at(-1) === 0))
+    assert.ok(kit.length && kit.every((s) => s.stops.at(-1)! > 0))
+    const start = ctx.sources.length
+    for (let frame = 0; frame < 60; frame++) {
+      ctx.currentTime += 0.02
+      if (frame % 15 === 0) r.band.conduct(1, 1, 0)
+      const step = r.band.update(['guitar', 'drums'])
+      assert.ok(step!.notes.every((n) => n.instrument === 'drums'))
+    }
+    assert.ok(ctx.sources.length > start)
+    assert.ok(ctx.sources.slice(start).every((s) => s.buffer === kit[0]!.buffer))
+    r.band.conduct(0, 1, 0)
+    for (let frame = 0; frame < 30; frame++) {
+      ctx.currentTime += 0.02
+      r.band.update(['guitar', 'drums'])
+    }
+    assert.ok(
+      ctx.sources.slice(start).some((s) => s.buffer !== kit[0]!.buffer && s.buffer !== piano),
+    )
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('单人换乐器后不沿用上一次动作，下一次动作从新乐器第一拍开始', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    r.band.conduct(0, 1, 0)
+    r.band.update(['guitar'])
+    r.band.releasePlayer(0)
+    assert.equal(r.band.playing, false)
+    assert.equal(r.band.update(['piano']), undefined)
+    assert.equal(ctx.sources.length, 1)
+    assert.equal(ctx.sources[0]!.stops.at(-1), 0)
+    r.band.conduct(0, 0.2, 0)
+    r.band.update(['piano'])
+    assert.equal(ctx.sources.length, 2)
+    assert.notEqual(ctx.sources[0]!.buffer, ctx.sources[1]!.buffer)
   } finally {
     r.band.stop()
     r.restore()

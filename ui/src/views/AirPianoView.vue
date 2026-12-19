@@ -150,8 +150,10 @@ function changePlayers(value: boolean) {
   if (sound.value && cameraOn.value) void wakeAudio()
 }
 function changeInstrument(player: number, id: InstrumentId) {
+  if (instruments.value[player] === id) return
+  band.releasePlayer(player)
   instruments.value[player] = id
-  resetHands()
+  if (timer) pump()
 }
 function toggleSound() {
   sound.value = !sound.value
@@ -420,12 +422,12 @@ onBeforeUnmount(() => {
         </p>
         <p>
           <b>带节奏</b
-          >　轻轻慢摆，音乐变舒缓。快速大幅挥手，鼓点更密，旋律更有力。停手后鼓点先停，琴弦慢慢收声。大家都停下，乐队就慢慢收尾。
+          >　轻轻慢摆，音乐变舒缓。快速大幅挥手，节奏更紧凑，演奏更有力。停手后，最后的声音会自然淡出。
         </p>
         <p>
           <b>一起玩</b
-          >　双人时一左一右，各伸一只手，选好乐器就能合奏。也能直接在舞台或彩色键上滑动，或按键盘 A
-          S D F G 和 J K L ; '。
+          >　只会听到自己演奏的乐器。双人时一左一右，各伸一只手，一起演奏就能合奏。也能直接在舞台或彩色键上滑动，或按键盘
+          A S D F G 和 J K L ; '。
         </p>
         <small
           >摄像头画面仅在本机识别，不录制、不上传。<a

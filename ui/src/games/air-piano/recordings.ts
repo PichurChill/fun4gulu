@@ -1,13 +1,14 @@
-import { drum, type Note, type Timbre } from './music.ts'
+import type { InstrumentId } from './extra-instruments.ts'
+import { drum, type Note } from './music.ts'
 
 // Each row is one local recording. Notes within a velocity layer run low to high.
 // Fractional MIDI roots preserve the measured tuning of the recorded strings and tines.
 const tones = {
-  piano: { seconds: 2.5, roots: [54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84], ring: 0.55 },
+  piano: { seconds: 2.5, roots: [54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84], ring: 1.05 },
   guitar: {
     seconds: 1.8,
     roots: [55, 57, 59, 60, 62, 64, 65, 67, 69, 72, 74, 76, 79, 81, 84],
-    ring: 0.38,
+    ring: 0.68,
   },
   kalimba: {
     seconds: 1.8,
@@ -21,8 +22,6 @@ const tones = {
   },
   violin: { seconds: 2, roots: [55, 57, 60, 64, 67, 69, 72, 76, 79, 81, 84], ring: 0.07 },
   erhu: { seconds: 2, roots: [61.82, 64.09, 67.01, 69.1, 72.13, 74.97, 78.03, 81.2], ring: 0.07 },
-  viola: { seconds: 2, roots: [55, 59, 62, 65, 69, 72, 76, 79, 83], ring: 0.17 },
-  bass: { seconds: 1.8, roots: [33, 36, 38, 39], ring: 0.09 },
 }
 
 // Offsets in the kit recording, with alternate takes inside each dynamic layer.
@@ -68,7 +67,7 @@ export function selectRecording({ instrument, pitch, velocity, duration }: Note,
 
 export async function loadRecordings(base: string) {
   const decoder = new OfflineAudioContext(1, 1, 44100)
-  const names = [...Object.keys(tones), 'drums'] as Timbre[]
+  const names = [...Object.keys(tones), 'drums'] as InstrumentId[]
   const entries = await Promise.all(
     names.map(async (name) => {
       const response = await fetch(base + name + '.mp3')
