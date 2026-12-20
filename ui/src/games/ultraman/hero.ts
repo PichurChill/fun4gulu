@@ -130,7 +130,7 @@ export interface HeroControllerOptions {
 
 export interface StrikeContactInfo {
   active: boolean
-  limb: 'handL' | 'handR' | 'footL' | 'footR' | null
+  limb: 'handL' | 'handR' | 'footL' | 'footR' | 'kneeL' | 'kneeR' | null
   progress: number
 }
 
@@ -202,7 +202,7 @@ export class HeroController {
   private actionInstant = false
   private cameraStrikeRecovery = 0
   private strikeChainTime = 0
-  private punchHeight: StrikeHeight = 'mid'
+  private punchHeight: StrikeHeight | null = null
   private crossPunch = false
   private beamChargeVisual = 0
   private discChargeVisual = 0
@@ -320,6 +320,10 @@ export class HeroController {
       case 'combo-1':
       case 'combo-3':
         return { active, limb: 'handR', progress: p }
+      case 'knee-left':
+        return { active, limb: 'kneeL', progress: p }
+      case 'knee-right':
+        return { active, limb: 'kneeR', progress: p }
       case 'kick-left':
       case 'roundhouse-left':
         return { active, limb: 'footL', progress: p }
@@ -1007,6 +1011,8 @@ export class HeroController {
     this.triggerAction(action, duration, instant)
     const phase = instant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
     this.strikeChainTime = duration * (phase.end + (heavy ? 0.3 : 0.16))
+    // 起手的下潜、引肘、举刀须在接触前看清，不能被整段换姿混合吃掉。
+    this.blendDuration = Math.min(this.blendDuration, duration * phase.start)
     this.punchHeight = height
     this.crossPunch = cross
   }
@@ -1030,7 +1036,7 @@ export class HeroController {
     const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
     // 轻拳的命中停顿已提供触感，打击窗结束即可换手。重拳和腿法需多留回收时间。
     const { limb } = this.getStrikeContactInfo()
-    const kick = limb === 'footL' || limb === 'footR'
+    const kick = limb === 'footL' || limb === 'footR' || limb === 'kneeL' || limb === 'kneeR'
     const retractAt = phase.end + (kick ? 0.20 : heavy ? 0.10 : 0)
     this.strikeChainTime = Math.min(this.strikeChainTime, this.actionDuration * retractAt)
     this.cameraStrikeRecovery = Math.min(this.cameraStrikeRecovery, Math.max(0, this.strikeChainTime - this.actionTime))
@@ -1038,7 +1044,7 @@ export class HeroController {
 
   public triggerAction(action: HeroAction, duration: number, instant = false) {
     this.strikeChainTime = 0
-    this.punchHeight = 'mid'
+    this.punchHeight = null
     this.crossPunch = false
     const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)
     this.beginPoseBlend(blendDur)
@@ -1406,6 +1412,15 @@ export class HeroController {
       const parentInv = footBone.parent.getWorldQuaternion(tmpQ1).invert()
       footBone.quaternion.copy(parentInv.multiply(tmpQ5))
     }
+    if (this.action === 'knee-left' || this.action === 'knee-right') {
+      // 支撑脚蹬地提踵，攻击脚随屈膝绷直脚背。接地仍使用实际鞋底。
+      const left = this.action === 'knee-left'
+      const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
+      const p = this.actionTime / this.actionDuration
+      const drive = THREE.MathUtils.smoothstep(p, 0, phase.peak) * (1 - THREE.MathUtils.smoothstep(p, phase.end, 0.8))
+      this.applyArenaEulerDelta(this.profile.bones.footL, 0, (left ? 0.95 : 0.38) * drive, 0)
+      this.applyArenaEulerDelta(this.profile.bones.footR, 0, (left ? 0.38 : 0.95) * drive, 0)
+    }
 
     if (extraJumpY > 0.05) {
       this.model.position.y = this.modelBaseY
@@ -1536,6 +1551,13 @@ export class HeroController {
   public getKnucklePosition(side: 'left' | 'right'): THREE.Vector3 {
     const hand = this.logical.get(side === 'left' ? 'handL' : 'handR')!
     return hand.localToWorld(this.boneTips.get(hand)!.clone())
+  }
+
+  public getLegStrikeOrigin(side: 'left' | 'right'): THREE.Vector3 {
+    if (this.action === 'knee-left' || this.action === 'knee-right') {
+      return this.logical.get(side === 'left' ? 'shinL' : 'shinR')!.getWorldPosition(new THREE.Vector3())
+    }
+    return this.getFootOrigin(side)
   }
 
   public getFootOrigin(side: 'left' | 'right'): THREE.Vector3 {
@@ -1710,14 +1732,18 @@ export class HeroController {
         this.blendDuration = 0
       }
     }
-    this.currentPoseFrame = finalPose
-
-    const motion = this.motionBinding ? getHumanoidMotion(this.action, effectiveStance) : undefined
+    const straightPunch = this.punchHeight !== null && this.action.startsWith('punch-')
+    const motion = this.motionBinding ? getHumanoidMotion(this.action, effectiveStance, straightPunch) : undefined
     const motionWeight = !motion ? 0 : this.action === 'idle'
       ? 0.42 * (1 - THREE.MathUtils.smoothstep(Math.abs(this.lateralSpeed), 0.35, 2.8))
       : THREE.MathUtils.smoothstep(progress, 0, this.actionInstant ? 0.07 : 0.15)
         * (1 - THREE.MathUtils.smoothstep(progress, 0.78, 1))
         * (motion.legsOnly ? 0.42 : 1)
+    if (motion && straightPunch) {
+      // 直拳由步法、转胯和送肩提供前伸距离，避免根节点再次突进穿过胸甲。
+      finalPose = { ...finalPose, lungeZ: 0 }
+    }
+    this.currentPoseFrame = finalPose
     if (motion && !motion.legsOnly && (motion.name === 'kick-front' || motion.name === 'kick-roundhouse')) {
       // 腰胯位移来自动画。根节点不再叠加一次正弦突进或旋转。
       finalPose = { ...finalPose, rootYaw: finalPose.rootYaw * (1 - motionWeight), lungeZ: finalPose.lungeZ * (1 - motionWeight) }
@@ -1745,7 +1771,7 @@ export class HeroController {
 
   private applyEndingMotion(action: 'victory' | 'defeat', time: number) {
     if (!this.motionBinding) return
-    const motion = getHumanoidMotion(action, 'combat')
+    const motion = getHumanoidMotion(action, 'combat')!
     const timeToSettle = action === 'defeat' ? 0.55 : 0.85
     const progress = THREE.MathUtils.clamp(time / timeToSettle, 0, 1)
     this.motionBinding.apply(motion, progress, false, 0.6 * Math.sqrt(progress), false)
@@ -2070,9 +2096,8 @@ export class HeroController {
       if (authoredL) this.drivePoseArm('L', pose.armL)
       if (authoredR) this.drivePoseArm('R', pose.armR)
       const straight = this.action.startsWith('punch-')
-      if (straight || (this.action.startsWith('hook-') && this.punchHeight !== 'mid')) {
-        this.aimPunch(progress, straight)
-      }
+      const angledHook = this.action.startsWith('hook-') && (this.punchHeight === 'high' || this.punchHeight === 'low')
+      if (straight || angledHook) this.aimPunch(progress, straight)
     } finally {
       this.arenaYawOffset = 0
     }

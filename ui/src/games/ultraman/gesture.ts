@@ -1,3 +1,4 @@
+import { canTrackFeet } from './jump.ts'
 import type {
   DistanceHint,
   GestureActiveCue,
@@ -63,6 +64,7 @@ interface WristKinematics {
 }
 
 interface KickKinematics {
+  chamber: { start: number; outside: number } | null
   prevAnkleRelY: number | null
   prevKneeRelY: number | null
   upVel: number
@@ -87,6 +89,7 @@ function createWristKinematics(): WristKinematics {
 
 function createKickKinematics(): KickKinematics {
   return {
+    chamber: null,
     prevAnkleRelY: null,
     prevKneeRelY: null,
     upVel: 0,
@@ -103,7 +106,7 @@ function isVisible(p: Vec3 | undefined, threshold = 0.35): p is Vec3 {
   return !!p && p.v > threshold && Number.isFinite(p.x) && Number.isFinite(p.y)
 }
 
-function elbowAngleDeg(s: Vec3, e: Vec3, w: Vec3): number {
+function jointAngleDeg(s: Vec3, e: Vec3, w: Vec3): number {
   const ax = s.x - e.x
   const ay = s.y - e.y
   const az = s.z - e.z
@@ -288,6 +291,12 @@ class SmoothHold {
  * - 完整输出横移速度、深蹲、起跳、客厅站距提示与雷达实时高亮反馈
  */
 export class UltraGestureRecognizer {
+  private readonly distinguishKicks: boolean
+
+  constructor(options?: { distinguishKicks: boolean }) {
+    this.distinguishKicks = options?.distinguishKicks === true
+  }
+
   private frameWidth = 0
   private frameHeight = 0
   private centerOffset = 0
@@ -471,6 +480,7 @@ export class UltraGestureRecognizer {
       punchPower: 0.7,
       punchHeight: 'mid',
       kick: null,
+      kickStyle: 'frontKick',
       discCharge: 0,
       discSide: null,
       discTrigger: null,
@@ -720,9 +730,11 @@ export class UltraGestureRecognizer {
     out.hintKey = 'hintReady'
 
     // 3. 抬腿飞踢检测
-    if (livePose.coverage === 'full') {
-      this.detectKick(rawPts, now, deltaSeconds, scale, out)
+    if (livePose.coverage === 'full' && (!this.distinguishKicks || canTrackFeet(landmarks))) {
+      this.detectKick(rawPts, worldPts, now, deltaSeconds, scale, out)
       if (out.kick) this.holdCue('kick', now, 260)
+    } else if (this.distinguishKicks && this.kickKin.some(leg => leg.prevKneeRelY !== null)) {
+      this.kickKin = [createKickKinematics(), createKickKinematics()]
     }
 
     // 4. 双肩水平校正 2D 坐标用于手势几何判定
@@ -1144,11 +1156,11 @@ export class UltraGestureRecognizer {
     const waistRelaxMargin = wasRelaxed ? 0.22 : 0.08
     const leftElbowDeg =
       isVisible(worldPts[11], 0.3) && isVisible(worldPts[13], 0.25) && isVisible(worldPts[15], 0.2)
-        ? elbowAngleDeg(worldPts[11]!, worldPts[13]!, worldPts[15]!)
+        ? jointAngleDeg(worldPts[11]!, worldPts[13]!, worldPts[15]!)
         : 150
     const rightElbowDeg =
       isVisible(worldPts[12], 0.3) && isVisible(worldPts[14], 0.25) && isVisible(worldPts[16], 0.2)
-        ? elbowAngleDeg(worldPts[12]!, worldPts[14]!, worldPts[16]!)
+        ? jointAngleDeg(worldPts[12]!, worldPts[14]!, worldPts[16]!)
         : 150
 
     const leftHanging =
@@ -1285,7 +1297,7 @@ export class UltraGestureRecognizer {
     }
   }
 
-  private detectKick(pts: Vec3[], now: number, dt: number, scale: number, out: GestureSnapshot) {
+  private detectKick(pts: Vec3[], world: Vec3[], now: number, dt: number, scale: number, out: GestureSnapshot) {
     const velAlpha = 1 - Math.exp(-dt / 0.025)
     for (let side = 0; side < 2; side++) {
       const hip = pts[side === 0 ? 23 : 24]
@@ -1293,10 +1305,7 @@ export class UltraGestureRecognizer {
       const ankle = pts[side === 0 ? 27 : 28]
       const kin = this.kickKin[side]!
       if (!isVisible(hip, 0.4) || !isVisible(knee, 0.4) || !isVisible(ankle, 0.35)) {
-        kin.prevAnkleRelY = null
-        kin.prevKneeRelY = null
-        kin.upVel = 0
-        kin.wasHigh = false
+        this.kickKin[side] = createKickKinematics()
         continue
       }
 
@@ -1318,16 +1327,45 @@ export class UltraGestureRecognizer {
 
       const kneeRaised = kneeRelY > -0.74
       const ankleRaised = ankleRelY > -1.42
-      const isKickHigh = kneeRaised && ankleRaised
+      const support = pts[28 - side]!
+      const unilateral = !out.jumping && support.y - ankle.y >= scale * 0.35
+      const isKickHigh = kneeRaised && ankleRaised && (!this.distinguishKicks || unilateral)
       const hasKickBurst =
         kin.upVel > 1.55 && now - kin.peakUpAccelAt <= 190 && kin.peakUpAccel > 9.0
 
-      if (isKickHigh && !kin.wasHigh && hasKickBurst && now - this.kickLast[side]! > 440) {
-        this.kickLast[side] = now
-        out.kick = side === 0 ? 'left' : 'right'
-        out.hintKey = 'hintKick'
-      }
+      const rising = isKickHigh && !kin.wasHigh && hasKickBurst && now - this.kickLast[side]! > 440
       kin.wasHigh = isKickHigh
+      if (this.distinguishKicks) {
+        // 提膝是三种腿法的共同起势。等小腿展开或屈膝到顶再出招，一次抬腿只消费一次。
+        if (!isKickHigh) {
+          kin.chamber = null
+          continue
+        }
+        const outward = Math.sign(hip.x - pts[24 - side]!.x)
+        const lateral = (ankle.x - hip.x) * outward / scale
+        if (rising) kin.chamber = { start: now, outside: lateral }
+        const chamber = kin.chamber
+        if (!chamber) continue
+        const age = now - chamber.start
+        if (age > 360) {
+          kin.chamber = null
+          continue
+        }
+        chamber.outside = Math.max(chamber.outside, lateral)
+        const angle = jointAngleDeg(world[23 + side]!, world[25 + side]!, world[27 + side]!)
+        const extended = angle >= 125 && ankleRelY > -0.85
+        if (extended) {
+          const sweep = chamber.outside - lateral
+          out.kickStyle = sweep >= 0.35 || lateral >= 0.75 ? 'roundhouse' : 'frontKick'
+        } else if (angle > 0 && angle <= 100 && kneeRelY > -0.22 && age >= 120) {
+          out.kickStyle = 'knee'
+        } else continue
+        kin.chamber = null
+      } else if (!rising) continue
+
+      this.kickLast[side] = now
+      out.kick = side === 0 ? 'left' : 'right'
+      out.hintKey = 'hintKick'
     }
   }
 
@@ -1371,7 +1409,7 @@ export class UltraGestureRecognizer {
         x3: (w3.x - s3.x) / scale3D,
         y3: (w3.y - s3.y) / scale3D,
         z3: (w3.z - s3.z) / scale3D,
-        elbowDeg: elbowAngleDeg(s3, e3, w3),
+        elbowDeg: jointAngleDeg(s3, e3, w3),
       }
       const prev = kin.trail[kin.trail.length - 1]
       if (prev && now - prev.t <= STROKE_WINDOW_MS) {

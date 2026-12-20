@@ -1,4 +1,4 @@
-import type { MonsterAttackKind, MonsterSpec, PunchStyle } from './types'
+import type { KickStyle, MonsterAttackKind, MonsterSpec, PunchStyle } from './types'
 
 export type MonsterState =
   | 'entering'
@@ -32,6 +32,8 @@ export type Impact = 'light' | 'heavy' | 'bolt' | 'beam' | 'disc'
 export const WINDUP_TIME = 1.25
 export const STRIKE_CONTACT_TIME = 0.28
 const STRIKE_DURATION = 0.72
+const PRACTICE_RECOVERY = 1.35
+const RECOVERY_DURATION = { staggered: 1.95, recovering: 0.85 }
 
 /** 前探在命中时达到最大，随后平滑回收。 */
 export function strikeExtension(time: number): number {
@@ -81,6 +83,10 @@ export class KaijuEncounter {
   private specialCycle = 0
   private practice = false
 
+  recoveryDuration(state: keyof typeof RECOVERY_DURATION) {
+    return this.practice ? PRACTICE_RECOVERY : RECOVERY_DURATION[state]
+  }
+
   get windupDuration() {
     return WINDUP_TIME * (this.practice ? 1.2 : this.attack === 'charge' ? 1.15 : 1)
   }
@@ -129,7 +135,7 @@ export class KaijuEncounter {
     base: number,
     kind: Impact,
     spec: MonsterSpec,
-    punchStyle?: PunchStyle,
+    strikeStyle?: PunchStyle | KickStyle,
   ): HitResolution {
     const state = this.state
     const isEnergyShot = kind === 'bolt' || kind === 'beam' || kind === 'disc'
@@ -149,7 +155,7 @@ export class KaijuEncounter {
     if (
       state === 'windup' &&
       this.attack !== 'charge' &&
-      (punchStyle === 'uppercut' || kind === 'heavy' || kind === 'disc')
+      (strikeStyle === 'uppercut' || kind === 'heavy' || kind === 'disc')
     ) {
       this.specialHintKey = null
       this.lightHits = 0
@@ -205,7 +211,7 @@ export class KaijuEncounter {
           counterInterrupted: false,
         }
       }
-      if (kind === 'heavy' || punchStyle === 'uppercut' || punchStyle === 'chop') {
+      if (kind === 'heavy' || strikeStyle === 'uppercut' || strikeStyle === 'chop') {
         this.absorbedCharge = 0
         this.specialHintKey = null
         this.enter('staggered')
@@ -254,7 +260,7 @@ export class KaijuEncounter {
           counterInterrupted: false,
         }
       }
-      if (isLight && punchStyle !== 'chop') {
+      if (isLight && strikeStyle !== 'chop') {
         this.specialHintKey =
           spec.id === 'zetton' ? 'zettonShield' : 'breakGuard'
         return {
@@ -270,7 +276,7 @@ export class KaijuEncounter {
       this.specialHintKey = null
       this.enter('staggered')
       return {
-        damage: Math.round(base * (punchStyle === 'chop' ? 1.34 : 1.26)),
+        damage: Math.round(base * (strikeStyle === 'chop' ? 1.34 : 1.26)),
         absorbed: false,
         guardBroken: true,
         illusionBroken: false,
@@ -292,14 +298,14 @@ export class KaijuEncounter {
 
     // 奥特手刀对重甲怪兽自带 1.22x 穿甲；摆拳不叠加轻击格挡计数
     const chopArmorBonus =
-      punchStyle === 'chop' && (spec.armorMaterial === 'metal' || spec.armorMaterial === 'chitin')
+      strikeStyle === 'chop' && (spec.armorMaterial === 'metal' || spec.armorMaterial === 'chitin')
         ? 1.22
         : 1.0
 
     // 常规态：带甲怪兽（机械哥莫拉/海帕杰顿）连续吃 4 轻直拳触发护盾反制
     if (state === 'idle' || state === 'hit') {
       const armored = spec.id === 'gomora-mecha' || spec.id === 'zetton'
-      const countsAsLight = isLight && punchStyle !== 'hook' && punchStyle !== 'chop'
+      const countsAsLight = isLight && strikeStyle !== 'hook' && strikeStyle !== 'chop'
       this.lightHits = countsAsLight ? this.lightHits + 1 : 0
       if (armored && this.lightHits >= 4) {
         this.lightHits = 0
@@ -352,7 +358,7 @@ export class KaijuEncounter {
         this.state === 'recovering' ||
         this.state === 'stunned'
       ) {
-        if (this.time >= 1.35) this.enter('idle')
+        if (this.time >= PRACTICE_RECOVERY) this.enter('idle')
       }
       if (this.state === 'idle') {
         this.cooldown -= dt
@@ -464,8 +470,7 @@ export class KaijuEncounter {
         const durationMap: Record<string, number> = {
           roaring: 1.15,
           guarding: spec.id === 'zetton' ? 2.45 : 1.65,
-          staggered: 1.95,
-          recovering: 0.85,
+          ...RECOVERY_DURATION,
           stunned: 3.4,
         }
         const duration = durationMap[this.state] ?? 1.0

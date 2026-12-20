@@ -80,3 +80,19 @@ test('silhouette fit restores actual wide extremities without swinging the camer
   assert.ok(look.clone().sub(pos).normalize().distanceTo(direction) < 1e-10)
   assert.ok(project().every(p => Math.abs(p.x) <= 0.95 && Math.abs(p.y) <= 0.861), JSON.stringify(project()))
 })
+
+test('贴身格斗镜头露出胸甲接触面，普通退步不会让镜头左右摇摆', () => {
+  for (const aspect of [16 / 9, 393 / 852]) {
+    const pos = new Vector3(), look = new Vector3()
+    const fov = frameGroundFight(pos, look, aspect, 0, 7.6, 0, -0.6, 3.6, 16.8)
+    const cam = new PerspectiveCamera(fov + Math.max(0, (1.18 - aspect) * 14), aspect, 0.5, 450)
+    cam.position.copy(pos)
+    cam.lookAt(look)
+    cam.updateMatrixWorld()
+    const separation = new Vector3(0, 8, 3).project(cam).x - new Vector3(0, 8, 7.6).project(cam).x
+    assert.ok(separation > (aspect > 1 ? 0.14 : 0.32))
+    const shoulderAngle = Math.atan2(pos.x, pos.z - 7.6)
+    frameGroundFight(pos, look, aspect, 0, 7.6, 0, -3.35, 3.6, 16.8)
+    assert.ok(Math.abs(shoulderAngle - Math.atan2(pos.x, pos.z - 7.6)) < 0.01)
+  }
+})

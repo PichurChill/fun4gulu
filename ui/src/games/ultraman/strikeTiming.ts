@@ -14,6 +14,7 @@ const UPPERCUT = { keyboard: 0.88, camera: 0.75, chain: 0.80 }
 const HEAVY = { keyboard: 0.83, camera: 0.72, chain: 0.80 }
 const PALM = { keyboard: 0.66, camera: 0.57, chain: 0.75 }
 const FRONT_KICK = { keyboard: 0.84, camera: 0.71, chain: 0.83 }
+const KNEE = { keyboard: 0.71, camera: 0.62, chain: 0.78 }
 const ROUNDHOUSE = { keyboard: 0.98, camera: 0.84, chain: 0.87 }
 
 export const STRIKE_TIMING = {
@@ -31,6 +32,8 @@ export const STRIKE_TIMING = {
   'palm-right': PALM,
   'kick-left': FRONT_KICK,
   'kick-right': FRONT_KICK,
+  'knee-left': KNEE,
+  'knee-right': KNEE,
   'roundhouse-left': ROUNDHOUSE,
   'roundhouse-right': ROUNDHOUSE,
 } satisfies Partial<Record<HeroAction, StrikeTiming>>

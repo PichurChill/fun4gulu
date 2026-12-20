@@ -133,7 +133,7 @@ function fixture() {
     e.pendingMeleeStrike = {
       punchLink: link, damage: 30, impact: isFinisher ? 'heavy' : 'light',
       style: opts.style ?? 'jab', color: '#fff', isCritical: isFinisher, isFinisher,
-      isKick: false, action, previousPoint: new Vector3(0, 2, 3), previousProgress: 0.17,
+      isKick: false, strength: isFinisher ? 1 : 0.68, action, previousPoint: new Vector3(0, 2, 3), previousProgress: 0.17,
     }
     e.resolveMeleeContact() // Simulate a slow frame spanning the entire contact window.
     e.resolveMeleeContact() // Only one result is allowed per swing.
@@ -302,7 +302,7 @@ test('kick buffer follows the last input, and defensive actions cancel it', () =
     hero: { isRecoveringFromCameraStrike: () => locked, triggerAction() {} },
     executeKick: (...args) => kicks.push(args),
   })
-  const punch = { punch: 'left', punchStyle: 'jab', punchPower: 1, punchHeight: 'high' }
+  const punch = { punch: 'left', punchStyle: 'jab', punchPower: 1, punchHeight: 'high', kickStyle: 'roundhouse' }
   for (const cancel of [() => e.setManualGuard(true), () => e.setManualLean(-1), () => {}]) {
     locked = true
     e.dispatchCameraStrike(punch, null)
@@ -313,7 +313,7 @@ test('kick buffer follows the last input, and defensive actions cancel it', () =
     e.flushCombatInput(true)
     e.setManualGuard(false)
   }
-  assert.deepEqual(kicks, [['right', true]])
+  assert.deepEqual(kicks, [['right', 'roundhouse', true]])
 })
 
 test('lateral recoil follows the striking hand, respects the strongest hit and returns to center', () => {
@@ -362,4 +362,32 @@ test('knuckle trail duration follows time at different refresh rates and resets 
     effects.updateLimbTrails(hero, 0, 1 / hz)
     assert.ok(trail.history.every(p => p.x === 0.01))
   }
+})
+
+test('体感腿法直接驱动招式，键盘单独轮换，顶膝与回旋踢按真实招式结算', () => {
+  const { e, hero, calls } = fixture()
+  Object.assign(e, {
+    gameMode: 'practice', battleStage: 'melee', practiceMasteredSet: new Set(),
+    manualKickCycle: 0, lastMoveSeq: 0, heroProfile: { baseDamageMul: 1 }, counterBonusTimer: 0,
+    effects: { ...e.effects, isHeroBeamActive: () => false, spawnBurst() {}, spawnImpactRing() {} },
+    deflectNearbyFireballs: () => false,
+  })
+  hero.getLegStrikeOrigin = () => new Vector3(0, 6, 0)
+  for (const [camera, style, action] of [
+    [true, 'roundhouse', 'roundhouse-left'], [true, 'roundhouse', 'roundhouse-left'],
+    [true, 'knee', 'knee-left'], [false, 'frontKick', 'kick-right'],
+    [false, 'roundhouse', 'roundhouse-right'], [false, 'knee', 'knee-right'],
+  ]) {
+    hero.actionTime = 1
+    hero.cameraStrikeRecovery = 0
+    if (camera) e.dispatchCameraStrike({ kickStyle: style }, 'left')
+    else e.triggerManualKick()
+    assert.equal(hero.getAction(), action)
+    assert.equal(e.lastMoveKey, style)
+    hero.actionTime = hero.actionDuration * 0.3
+    e.resolveMeleeContact()
+    assert.equal(calls.filter(c => c[0] === 'triggerHitReaction').at(-1)[4], style)
+  }
+  assert.equal(e.combo, 6)
+  assert.deepEqual([...e.practiceMasteredSet], ['roundhouse', 'knee', 'frontKick'])
 })

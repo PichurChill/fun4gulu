@@ -175,7 +175,7 @@ function heroStats(id: HeroId) {
 }
 
 const practiceMoves = computed(() => {
-  const moves = ['jab', 'hook', 'uppercut', 'kick', 'guard']
+  const moves = ['jab', 'hook', 'uppercut', 'chop', 'palm', 'frontKick', 'roundhouse', 'knee', 'guard']
   if (hud.combatStyle === 'full') moves.push('disc', 'beam')
   return moves
 })

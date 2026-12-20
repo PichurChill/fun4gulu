@@ -23,7 +23,7 @@ async function model(spec) {
   return { ...spec, modelUrl: 'data:model/gltf-binary;base64,' + data.toString('base64') }
 }
 
-test('real rigs: close-range punches reach the torso across horns, narrow bodies and tentacles', async () => {
+test('real rigs: close-range punches, kicks and knees reach the torso across horns, narrow bodies and tentacles', async () => {
   const scene = new Scene()
   const hero = new HeroController(scene, { motionLibrary })
   const kaiju = new KaijuController(scene, true)
@@ -39,7 +39,8 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
       for (const [action, height, cross] of [
         ['punch-left', 'mid'], ['punch-heavy', 'mid'], ['uppercut-left', 'high'],
         ['punch-left', 'low'], ['punch-right', 'high'], ['punch-right', 'mid', true],
-        ['hook-left', 'low'], ['hook-right', 'high'],
+        ['hook-left', 'low'], ['hook-right', 'high'], ['chop-right', 'high'], ['palm-left', 'mid'],
+        ['kick-left'], ['kick-right'], ['roundhouse-left'], ['roundhouse-right'], ['knee-left'], ['knee-right'],
       ]) {
         hero.setSideConfig(1, 0, 7.6)
         hero.resetPose()
@@ -52,11 +53,13 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
           hero.update(1 / 60, time, false, time * 1000, 1 / 60)
         }
         for (let i = 0; i < 30; i++) step()
-        hero.triggerBattlePunch(action, instant, height, cross)
+        const isKick = !height
+        if (isKick) hero.triggerBattleKick(action, instant)
+        else hero.triggerBattlePunch(action, instant, height, cross)
         const side = action.endsWith('left') ? 'left' : 'right'
         engine.pendingMeleeStrike = {
-          action, isKick: false, previousProgress: 0,
-          previousPoint: kaiju.root.worldToLocal(hero.getKnucklePosition(side)),
+          action, isKick, previousProgress: 0,
+          previousPoint: kaiju.root.worldToLocal(isKick ? hero.getLegStrikeOrigin(side) : hero.getKnucklePosition(side)),
         }
         let contacts = 0
         engine.applyDamageToMonster = () => contacts++
@@ -71,6 +74,45 @@ test('real rigs: close-range punches reach the torso across horns, narrow bodies
   hero.dispose()
   kaiju.clearCurrentModel()
 })
+
+test('机械哥莫拉破防会低头偏转，头角不越过英雄站位，实战与靶场均在硬直结束前起身', async () => {
+  const k = new KaijuController(new Scene(), true)
+  await k.spawn(loader, await model(MONSTER_WAVES.find(w => w.id === 'gomora-mecha')))
+  const heroZ = 7.6
+  const z = k.getMeleeStageZ(heroZ)
+  k.snapToPosition(0, z)
+  k.setStageAnchor(z, heroZ, 0)
+  const p = new Vector3()
+  const body = k.model.getObjectByName('body')
+  for (const practice of [false, true]) {
+    k.encounter.reset()
+    k.encounter.forceAttack('melee-high', 0)
+    assert.equal(k.encounter.receiveHit(52, 'heavy', k.spec, 'frontKick').counterInterrupted, true)
+    k.triggerHitReaction(1, 'left', 'mid', 'frontKick')
+    const frames = practice ? 81 : 117
+    for (let frame = 1; frame < frames; frame++) {
+      k.encounter.advance(1 / 60, true, 1, 0, k.spec, undefined, 1, practice)
+      k.update(1 / 60, frame / 60, 0)
+      assert.equal(k.state, 'staggered')
+      if (frame === 12) assert.ok(k.currentZ < z - 2)
+      if (frame === Math.floor(frames / 2)) {
+        const head = k.rig.head.getWorldPosition(p)
+        assert.ok(head.y < 14 && Math.abs(head.x) > 1.5)
+      }
+      if (frame % 4 !== 0) continue
+      k.root.updateMatrixWorld(true)
+      for (let i = 0; i < body.geometry.attributes.position.count; i++) {
+        body.getVertexPosition(i, p).applyMatrix4(body.matrixWorld)
+        if (Math.abs(p.x) < 2 && p.y > 9) assert.ok(p.z < heroZ, 'frame ' + frame)
+      }
+    }
+    assert.ok(Math.abs(k.root.position.y) < 0.02 && Math.abs(k.root.rotation.x) < 0.01)
+    k.encounter.advance(1 / 60 + 1e-8, true, 1, 0, k.spec, undefined, 1, practice)
+    assert.equal(k.state, 'idle')
+  }
+  k.clearCurrentModel()
+})
+
 function lowestMeshPoint(model) {
   const v = new Vector3()
   let min = Infinity
@@ -175,7 +217,7 @@ test('successive triples preserve alternating input through impact stops and rec
         hits.push([side, strike.punchLink])
         hero.confirmStrikeContact(strike.isFinisher)
         this.punchChain.confirm(strike.punchLink, side, this.elapsedTime, strike.isFinisher)
-        this.addHitStop(strike.isFinisher ? 0.068 : 0.014, side)
+        this.addHitStop(strike.isFinisher ? 0.068 : 0.036 * strike.strength, side)
       },
     })
     const expected = Array.from({length: 12}, (_, i) => [i % 2 ? 'right' : 'left', i % 3 + 1])
@@ -258,4 +300,37 @@ test('changing kaiju releases the shared bone texture exactly once', async () =>
   k.clearCurrentModel()
   assert.equal(released, 1)
   assert.equal(skeleton.boneTexture, null)
+})
+
+test('单人直拳贴近肩线，顶膝取膝关节且支撑脚贴地', async () => {
+  const hero = new HeroController(new Scene(), { motionLibrary })
+  await hero.load(loader, await model(HERO_PROFILES.tiga))
+  for (const instant of [true, false]) for (const side of ['left', 'right']) {
+    const suffix = side === 'left' ? 'L' : 'R'
+    let t = 0
+    const step = () => hero.update(1 / 60, t += 1 / 60, false)
+    const settle = () => {
+      hero.resetPose()
+      for (let i = 0; i < 30; i++) step()
+    }
+    settle()
+    hero.triggerBattlePunch('punch-' + side, instant, 'mid')
+    do {
+      step()
+      const fist = hero.getKnucklePosition(side)
+      const shoulder = hero.logical.get('upperArm' + suffix).getWorldPosition(new Vector3())
+      assert.ok(fist.y > shoulder.y - 1.25)
+      assert.ok(fist.x * (side === 'left' ? -1 : 1) > 0)
+    } while (hero.getStrikeContactInfo().progress < hero.getStrikeWindow()[1])
+
+    settle()
+    hero.triggerBattleKick('knee-' + side, instant)
+    while (hero.getStrikeContactInfo().progress < hero.getStrikeWindow()[1]) step()
+    const knee = hero.getLegStrikeOrigin(side)
+    const ankle = hero.getFootOrigin(side)
+    assert.equal(hero.getStrikeContactInfo().limb, 'knee' + suffix)
+    assert.ok(knee.y > ankle.y + 1 && knee.z < ankle.z - 0.5)
+    assert.ok(Math.abs(lowestMeshPoint(hero.model)) < 0.085)
+  }
+  hero.dispose()
 })

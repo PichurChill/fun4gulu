@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three'
 import { strikeExtension, STRIKE_CONTACT_TIME, WINDUP_TIME } from './encounter'
 import type { MonsterState } from './encounter'
-import type { MonsterAttackKind } from './types'
+import type { KickStyle, MonsterAttackKind, PunchStyle, StrikeHeight } from './types'
 
 type ArmFrame = readonly [number, number, number, number, number, number]
 
@@ -76,7 +76,7 @@ export function kaijuBodyMotion(state: MonsterState, time: number, attack: Monst
     return time < STRIKE_CONTACT_TIME ? extension * 2 - 1 : extension
   }
   if (state === 'roaring') return Math.sin(Math.PI * Math.min(1, time / 1.05))
-  if (state === 'staggered' || state === 'stunned') return -0.65
+  if (state === 'stunned') return -0.65
   if (state === 'absorbing' || state === 'guarding' || state === 'grapple') return -0.35
   if (state === 'finisher-hit' || state === 'hit') return -Math.exp(-time * 5)
   if (state === 'thrown' || state === 'dying') return MathUtils.smoothstep(time, 0, 0.65)
@@ -90,4 +90,65 @@ export function impactEnvelope(age: number, strength: number, guard = false): nu
   const settle = guard ? 0.21 : 0.23 + strength * 0.12
   return strength * MathUtils.smoothstep(age, 0, rise)
     * (1 - MathUtils.smoothstep(age, rise, settle))
+}
+
+// 角度用弧度，退步用场景单位。受力方向由招式决定，实际接触高度决定受力部位。
+const IMPULSES = {
+  jab:        { retreat: 1.05, pitch: -0.14, twist: 0.18, fold: 0.10, spread: 0.44 },
+  palm:       { retreat: 1.85, pitch: -0.20, twist: 0.04, fold: 0.10, spread: 0.76 },
+  hook:       { retreat: 0.95, pitch: -0.06, twist: 0.55, fold: 0.14, spread: 0.74 },
+  uppercut:   { retreat: 1.45, pitch: -0.32, twist: 0.14, fold: 0.05, spread: 0.95 },
+  chop:       { retreat: 1.15, pitch:  0.02, twist: 0.20, fold: 0.62, spread: 0.15 },
+  frontKick:  { retreat: 2.75, pitch: -0.21, twist: 0.05, fold: 0.24, spread: 0.92 },
+  roundhouse: { retreat: 1.65, pitch: -0.12, twist: 0.62, fold: 0.18, spread: 1.00 },
+  knee:       { retreat: 1.85, pitch: -0.06, twist: 0.08, fold: 0.52, spread: 0.08 },
+} satisfies Record<PunchStyle | KickStyle, { retreat: number; pitch: number; twist: number; fold: number; spread: number }>
+
+export const REST_REACTION = {
+  retreat: 0, pitch: 0, yaw: 0, roll: 0, chest: 0, twist: 0, head: 0, face: 0,
+  bend: 0, step: 0, arms: 0, clutch: 0,
+}
+
+const REACTION_KEYS = Object.keys(REST_REACTION) as (keyof typeof REST_REACTION)[]
+
+export function sampleMeleeReaction(
+  style: PunchStyle | KickStyle, height: StrikeHeight, side: number, strength: number, age: number,
+  previous: typeof REST_REACTION,
+) {
+  const duration = 0.24 + 0.32 * strength
+  const t = age / duration
+  if (t >= 1) return REST_REACTION
+  const force = IMPULSES[style]
+  const pulse = (start: number, peak: number, end: number) =>
+    strength * MathUtils.smoothstep(t, start, peak) * (1 - MathUtils.smoothstep(t, peak, end))
+  // 头肩先偏转，重心随后退出，支撑腿在回正之前接住重量。
+  const snap = pulse(0, 0.13, 0.55)
+  const torso = pulse(0, 0.24, 0.78)
+  const travel = pulse(0.04, 0.38, 1)
+  const catchWeight = pulse(0.22, 0.53, 1)
+  const low = height === 'low'
+  const high = height === 'high'
+  const lift = style === 'uppercut'
+  const fold = low ? Math.max(0.48, force.fold) : force.fold
+  const turn = force.twist * side
+  const pose = {
+    retreat: force.retreat * travel,
+    pitch: (force.pitch + (low ? 0.06 : 0)) * torso + 0.06 * catchWeight,
+    yaw: turn * torso * 0.53,
+    roll: -side * (low ? 0.15 : 0.04 + force.twist * 0.18) * torso,
+    chest: (force.pitch + fold * 0.54) * snap + fold * 0.2 * catchWeight,
+    twist: turn * (snap * 0.52 + torso * 0.28),
+    head: (lift ? -0.55 : style === 'chop' ? 0.38 : high ? -0.4 : -0.12) * snap + 0.16 * catchWeight,
+    face: (turn * 0.66 + side * (high ? 0.27 : 0.06)) * snap,
+    bend: fold * torso + (0.14 + strength * 0.16) * catchWeight,
+    step: side * force.retreat * (pulse(0.08, 0.31, 0.64) - 0.46 * pulse(0.52, 0.72, 1)),
+    arms: force.spread * pulse(0.02, 0.26, 0.76),
+    clutch: fold * pulse(0.13, 0.4, 0.95),
+  }
+  // 连打从上一击尚未收完的姿态衔接，避免命中帧跳回直立。
+  if (previous !== REST_REACTION && t < 0.24) {
+    const remaining = 1 - MathUtils.smoothstep(t, 0, 0.24)
+    for (const key of REACTION_KEYS) pose[key] += previous[key] * remaining
+  }
+  return pose
 }

@@ -18,13 +18,15 @@ export function frameGroundFight(
   const tall = 1 - MathUtils.smoothstep(aspect, 0.46, 0.93)
   const depth = Math.max(0, stageHeroZ - kaijuZ)
   const giant = MathUtils.clamp((kaijuExtent - 6) * 0.48, 0, 6.2)
-  // Bias to one side of the hero so both limbs and the kaiju windup are readable.
-  // 近距离沿同一轴站立时，向外绕肩以保证双方的手臂与起手动作可读。
+  // 贴身时沿原镜距绕肩，给膝肘和怪兽的受击面留出侧向视角。
   const shoulder = MathUtils.lerp(12, 19, wide)
+  const behind = 21.1 + tall * 4.4 + giant * 0.5 + Math.min(depth * 0.15, 4)
+  const angle = (1 - MathUtils.smoothstep(depth - kaijuExtent, 8, 16)) * MathUtils.degToRad(15)
+  const sin = Math.sin(angle), cos = Math.cos(angle)
   camera.set(
-    heroX * 0.58 + kaijuX * 0.10 + shoulder,
+    heroX * 0.58 + kaijuX * 0.10 + shoulder * cos + behind * sin,
     8.7 + tall * 1.4 + giant * 0.20,
-    stageHeroZ + 21.1 + tall * 4.4 + giant * 0.5 + Math.min(depth * 0.15, 4),
+    stageHeroZ + behind * cos - shoulder * sin,
   )
   look.set(
     heroX * 0.40 + kaijuX * 0.32,

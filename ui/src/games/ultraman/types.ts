@@ -57,6 +57,7 @@ export type ConcreteSceneTheme = 'seaside' | 'city' | 'mountain' | 'volcano'
 export type SceneTheme = 'auto' | ConcreteSceneTheme
 
 export type PunchStyle = 'jab' | 'hook' | 'uppercut' | 'palm' | 'chop'
+export type KickStyle = 'frontKick' | 'roundhouse' | 'knee'
 export type StrikeHeight = 'high' | 'mid' | 'low'
 
 export type DistanceHint = 'ok' | 'too-close' | 'too-far' | 'off-center'
@@ -114,6 +115,8 @@ export type HeroAction =
   | 'crouch-dodge'
   | 'jump'
   | 'jump-kick'
+  | 'knee-left'
+  | 'knee-right'
   | 'kick-left'
   | 'kick-right'
   | 'roundhouse-left'
@@ -270,6 +273,7 @@ export interface GestureSnapshot {
   punchHeight: StrikeHeight
   /** 本帧触发的抬腿飞踢 */
   kick: 'left' | 'right' | null
+  kickStyle: KickStyle
   /** 举手蓄力光轮进度 [0, 1] */
   discCharge: number
   discSide: 'left' | 'right' | null

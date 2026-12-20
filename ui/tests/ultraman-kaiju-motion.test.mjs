@@ -87,3 +87,48 @@ test('beam impact follows animated body-space anchor rather than gameplay front 
   chest.position.z -= 0.8
   assert.ok(Math.abs(k.getBeamImpactPoint(out).z - (-4.8)) < 0.0001)
 })
+
+test('同一落点的横扫、前蹬、上勾和顶膝带动不同部位，破防追击仍有退步', () => {
+  function sample(style, side = 'left', state = 'hit') {
+    const { k, step } = fixture(state)
+    k.triggerHitReaction(1, side, 'mid', style)
+    step(0.075)
+    const early = k.reaction
+    step(0.14)
+    const late = k.reaction
+    step(0.4)
+    assert.equal(k.root.position.z, -6)
+    assert.equal(k.reaction.bend, 0)
+    return { early, late }
+  }
+  const kick = sample('frontKick')
+  const sweep = sample('roundhouse')
+  assert.ok(kick.late.retreat > 2.5 && kick.late.retreat > kick.early.retreat)
+  assert.ok(sweep.early.twist > kick.early.twist * 5)
+  assert.equal(sweep.early.twist, -sample('roundhouse', 'right').early.twist)
+  assert.ok(sample('uppercut').early.head < -0.45)
+  assert.ok(sample('chop').early.head > 0.3)
+  assert.ok(sample('knee').late.clutch > 0.45)
+  for (const state of ['staggered', 'recovering', 'stunned']) {
+    assert.equal(sample('frontKick', 'left', state).late.retreat, kick.late.retreat)
+  }
+})
+
+test('连打从当前姿态衔接，光线和倒地接管动作', () => {
+  const { k, step } = fixture()
+  k.triggerHitReaction(1, 'left', 'high', 'hook')
+  step(0.14)
+  const pose = k.root.rotation.clone()
+  const z = k.root.position.z
+  k.triggerHitReaction(1, 'right', 'mid', 'uppercut')
+  step(0)
+  assert.ok(k.root.rotation.equals(pose))
+  assert.equal(k.root.position.z, z)
+  k.receiveBeamPulse()
+  step(0.04)
+  assert.equal(k.reaction.retreat, 0)
+  k.triggerHitReaction(1, 'left', 'mid', 'frontKick')
+  k.encounter.enter('dying')
+  step(0.12)
+  assert.equal(k.reaction.retreat, 0)
+})

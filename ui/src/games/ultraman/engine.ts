@@ -46,6 +46,7 @@ import type {
   GestureSnapshot,
   HeroAction,
   HeroStance,
+  KickStyle,
   MenuStagePreset,
   MonsterAttackKind,
   PoseLandmark,
@@ -63,11 +64,12 @@ interface PendingMeleeStrike {
   punchLink?: number
   damage: number
   impact: Impact
-  style: PunchStyle
+  style: PunchStyle | KickStyle
   color: string
   isCritical: boolean
   isFinisher: boolean
   isKick: boolean
+  strength: number
   action: HeroAction
   previousPoint: THREE.Vector3
   previousProgress: number
@@ -79,7 +81,8 @@ type BufferedCombatInput = {
 } & (
   | { kind: 'punch'; camera: true; punchStyle: PunchStyle; power: number; height: StrikeHeight }
   | { kind: 'punch'; camera?: false; punchStyle?: PunchStyle }
-  | { kind: 'kick'; camera?: boolean }
+  | { kind: 'kick'; camera: true; style: KickStyle }
+  | { kind: 'kick'; camera?: false }
   | { kind: 'disc' | 'beam'; camera?: false }
 )
 
@@ -93,6 +96,7 @@ const INPUT_BUFFER_WINDOW = 0.22
 const CAMERA_STRIKE_WINDOW = 0.15
 const SIDE_DODGE_DURATION = 0.52
 const MANUAL_DODGE_STEP_TIME = 0.18
+const MANUAL_KICKS = ['frontKick', 'roundhouse', 'knee'] as const
 const MANUAL_PUNCHES = [
   ['jab', 'mid'], ['hook', 'low'], ['jab', 'high'],
   ['palm', 'mid'], ['chop', 'high'], ['uppercut', 'high'],
@@ -125,7 +129,7 @@ export class UltramanGameEngine {
 
   public readonly audio = new UltraAudio()
   private feetTracked = false
-  private readonly gesture = new UltraGestureRecognizer()
+  private readonly gesture = new UltraGestureRecognizer({ distinguishKicks: true })
   private readonly arena: ArenaManager
   private readonly hero: HeroController
   private readonly previewHero2: HeroController
@@ -241,7 +245,7 @@ export class UltramanGameEngine {
   private manualJumpTimer = 0
   private manualSpreadHeld = false
   private manualStanceOverride: HeroStance | null = null
-  private kickAltCount = 0
+  private manualKickCycle = 0
   private guardStartedAt = -Infinity
   private wasGuarding = false
 
@@ -773,11 +777,7 @@ export class UltramanGameEngine {
     this.lastMoveKey = moveKey
     this.lastMoveSeq++
     if (this.gameMode === 'practice') {
-      const checklistKey =
-        moveKey === 'parry' ? 'guard' : moveKey === 'palm' || moveKey === 'chop' ? 'jab' : moveKey
-      if (['jab', 'hook', 'uppercut', 'kick', 'guard', 'disc', 'beam'].includes(checklistKey)) {
-        this.practiceMasteredSet.add(checklistKey)
-      }
+      this.practiceMasteredSet.add(moveKey === 'parry' ? 'guard' : moveKey)
     }
   }
 
@@ -969,7 +969,7 @@ export class UltramanGameEngine {
     this.manualJumpTimer = 0
     this.manualSpreadHeld = false
     this.manualStanceOverride = null
-    this.kickAltCount = 0
+    this.manualKickCycle = 0
     this.wasGuarding = false
     this.guardStartedAt = -Infinity
     this.beamCooldown = 0
@@ -1579,7 +1579,7 @@ export class UltramanGameEngine {
     if (snap.beamTrigger || snap.discTrigger) return false
     const expiresAt = this.elapsedTime + CAMERA_STRIKE_WINDOW
     if (kick) {
-      this.dispatchCombatAction({ kind: 'kick', side: kick, camera: true, expiresAt })
+      this.dispatchCombatAction({ kind: 'kick', side: kick, style: snap.kickStyle, camera: true, expiresAt })
     } else if (snap.punch) {
       this.dispatchCombatAction({
         kind: 'punch', side: snap.punch, camera: true, expiresAt,
@@ -1634,7 +1634,8 @@ export class UltramanGameEngine {
       return true
     }
     if (input.kind === 'kick') {
-      this.executeKick(input.side, input.camera)
+      const style = input.camera ? input.style : MANUAL_KICKS[this.manualKickCycle++ % MANUAL_KICKS.length]!
+      this.executeKick(input.side, style, input.camera)
       return true
     }
     if (input.kind === 'disc') {
@@ -1808,6 +1809,7 @@ export class UltramanGameEngine {
       isCritical: isFinisher || this.counterBonusTimer > 0,
       isFinisher,
       isKick: false,
+      strength: isFinisher ? 1 : 0.42 + power * 0.36,
       action: mapped.action,
       previousPoint: this.kaiju.root.worldToLocal(this.hero.getKnucklePosition(side)),
       previousProgress: 0,
@@ -1815,28 +1817,26 @@ export class UltramanGameEngine {
     this.emitHud()
   }
 
-  private executeKick(side: 'left' | 'right', instant = false) {
+  private executeKick(side: 'left' | 'right', style: KickStyle, instant = false) {
     if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return
     this.punchChain.reset()
-    const useRoundhouse = this.kickAltCount++ % 2 === 1
-    const action: TimedStrike = useRoundhouse
-      ? side === 'left' ? 'roundhouse-left' : 'roundhouse-right'
-      : side === 'left' ? 'kick-left' : 'kick-right'
+    const action: TimedStrike = `${style === 'frontKick' ? 'kick' : style}-${side}`
     this.hero.triggerBattleKick(action, instant)
-    this.recordPlayerMove('kick')
+    this.recordPlayerMove(style)
     if (this.gameMode === 'mocap-test') {
       this.queueSwing(action, instant, () => this.audio.playSwing(side, true))
       this.emitHud()
       return
     }
     this.deflectNearbyFireballs(6.6)
-    this.showBanner('bannerKick', 0.85)
 
     const ranged = this.battleStage === 'ranged'
     const waveDamage = Math.round(48 * this.totalDamageMul)
     this.queueSwing(action, instant, () => {
-      const origin = this.hero.getFootOrigin(side)
-      this.effects.spawnMeleeSlash(origin, 0xf97316, [1.18, 0.15, 0], 1.5, -1.6)
+      const origin = this.hero.getLegStrikeOrigin(side)
+      const sweep = style === 'roundhouse'
+      this.effects.spawnMeleeSlash(origin, 0xf97316, sweep ? [1.45, 0, 0] : [0, 1.57, 0],
+        style === 'knee' ? 0.72 : 1.35, sweep && side === 'left' ? 1.6 : -1.6)
       this.audio.playSwing(side, true)
       if (ranged) this.effects.spawnKickWave(origin, this.kaiju.getTargetCenter('mid'), waveDamage)
     }, ranged)
@@ -1844,13 +1844,14 @@ export class UltramanGameEngine {
       this.pendingMeleeStrike = {
         damage: Math.round(52 * this.totalDamageMul),
         impact: 'heavy',
-        style: 'uppercut',
+        style,
         color: '#fb923c',
         isCritical: true,
         isFinisher: true,
         isKick: true,
+        strength: 1,
         action,
-        previousPoint: this.kaiju.root.worldToLocal(this.hero.getFootOrigin(side)),
+        previousPoint: this.kaiju.root.worldToLocal(this.hero.getLegStrikeOrigin(side)),
         previousProgress: 0,
       }
     }
@@ -2345,12 +2346,10 @@ export class UltramanGameEngine {
       }
     }
 
+    const strength = res.guardBroken || isCritical ? 1
+      : melee ? melee.strength : hardImpact ? 0.88 : impact === 'bolt' ? 0.42 : 0.62
     if (impact === 'beam' && !res.guardBroken) this.kaiju.receiveBeamPulse()
-    else this.kaiju.triggerHitReaction(
-      res.guardBroken || isCritical ? 1 : hardImpact ? 0.88 : impact === 'bolt' ? 0.42 : 0.62,
-      punchSide,
-      hitHeight,
-    )
+    else this.kaiju.triggerHitReaction(strength, punchSide, hitHeight, melee?.style)
 
     const sparkHex =
       spec.armorMaterial === 'metal'
@@ -2376,7 +2375,7 @@ export class UltramanGameEngine {
       this.counterBonusTimer = Math.max(this.counterBonusTimer, 2.2)
       this.audio.playParry()
       this.showBanner('bannerInterrupt', 1.25)
-      this.effects.spawnImpactRing(hitPos, 0xfacc15, 10.5)
+      this.effects.spawnImpactRing(hitPos, 0xfacc15, melee ? 3.6 : 10.5)
     } else if (res.illusionBroken) {
       this.showBanner('bannerIllusionBreak', 1.2)
       this.effects.spawnImpactRing(hitPos, 0x38bdf8, 11)
@@ -2392,10 +2391,10 @@ export class UltramanGameEngine {
         this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 4.2)
       }
       if (!res.counterInterrupted && !res.illusionBroken) {
-        this.effects.spawnImpactRing(hitPos, sparkHex, 5.2)
+        this.effects.spawnImpactRing(hitPos, sparkHex, melee ? 2.4 : 5.2)
       }
     } else if (impact === 'light') {
-      this.addHitStop(0.014, punchSide)
+      this.addHitStop(melee ? strength * 0.036 : 0.014, punchSide)
     }
 
     this.spawnFloatingAtWorld(
@@ -3035,9 +3034,9 @@ export class UltramanGameEngine {
       return
     }
 
-    const side = limb === 'handL' || limb === 'footL' ? 'left' : 'right'
+    const side = limb.endsWith('L') ? 'left' : 'right'
     const current = this.kaiju.root.worldToLocal(st.isKick
-      ? this.hero.getFootOrigin(side) : this.hero.getKnucklePosition(side))
+      ? this.hero.getLegStrikeOrigin(side) : this.hero.getKnucklePosition(side))
     const [start, end] = this.hero.getStrikeWindow()
     const previous = st.previousProgress
     if (progress >= start && previous <= end && progress > previous) {

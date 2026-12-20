@@ -36,7 +36,9 @@ const RIGHT_FRONT: MotionCue = { ...LEFT_FRONT, mirror: true }
 const LEFT_ROUNDHOUSE: MotionCue = { name: 'kick-roundhouse', contact: 0.423, authoredArms: 'both' }
 const RIGHT_ROUNDHOUSE: MotionCue = { ...LEFT_ROUNDHOUSE, mirror: true }
 
-const MOTIONS: Record<Exclude<HeroAction, 'idle'>, MotionCue> = {
+const MOTIONS = {
+  'knee-left': undefined,
+  'knee-right': undefined,
   'pose-intro': FIGHTING_IDLE,
   transform: BRACE,
   'punch-left': { name: LEFT_DRIVE.name, contact: LEFT_DRIVE.contact, authoredArms: 'R' },
@@ -82,7 +84,7 @@ const MOTIONS: Record<Exclude<HeroAction, 'idle'>, MotionCue> = {
   'hit-heavy': BRACE,
   defeat: { name: 'kneel', legsOnly: true },
   victory: { name: 'victory-fist-pump', legsOnly: true },
-}
+} satisfies Record<Exclude<HeroAction, 'idle'>, MotionCue | undefined>
 
 const STANCES: Record<HeroStance, MotionCue> = {
   relaxed: FIGHTING_IDLE,
@@ -105,7 +107,13 @@ export function usesAuthoredArm(cue: MotionCue | undefined, side: 'L' | 'R'): bo
   return cue?.legsOnly === true || cue?.authoredArms === 'both' || cue?.authoredArms === side
 }
 
-export function getHumanoidMotion(action: HeroAction, stance: HeroStance) {
+export function getHumanoidMotion(action: HeroAction, stance: HeroStance, battlePunch = false): MotionCue | undefined {
+  if (battlePunch) {
+    if (action === 'punch-left') return LEFT_DRIVE
+    if (action === 'punch-right') return RIGHT_DRIVE
+    if (action === 'punch-heavy-left') return LEFT_HEAVY_DRIVE
+    if (action === 'punch-heavy') return RIGHT_HEAVY_DRIVE
+  }
   return action === 'idle' ? STANCES[stance] : MOTIONS[action]
 }
 

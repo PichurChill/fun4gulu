@@ -247,3 +247,35 @@ test('转屏后按新画面重新定心，不把尺寸变化识别为闪避或�
   for (let t = 480; t <= 800; t += 40) recognizer.update(landscape, t, 640, 480)
   assert.ok(recognizer.update(portrait, 840, 640, 480).lean < 0)
 })
+
+function legTrial(style: 'frontKick' | 'roundhouse' | 'knee', right: boolean, mirrored: boolean, lost = false) {
+  const rec = new UltraGestureRecognizer({ distinguishKicks: true })
+  return Array.from({ length: 18 }, (_, frame) => {
+    const points = guardPose()
+    for (const offset of [0, 1]) {
+      const x = offset ? 0.57 : 0.43
+      const active = offset === Number(right) && frame >= 3
+      const extended = active && frame >= 5 && style !== 'knee'
+      const sweep = style === 'roundhouse' && active && !extended
+      const dx = sweep ? (right ? 0.11 : -0.11) : 0
+      points[23 + offset] = { x, y: 0.59, z: 0, visibility: 1 }
+      points[25 + offset] = { x: x + dx, y: active ? 0.58 : 0.76, z: active ? -0.17 : 0, visibility: 1 }
+      points[27 + offset] = {
+        x: x + dx, y: extended ? 0.57 : active ? 0.75 : 0.94,
+        z: extended ? -0.35 : active ? -0.13 : 0, visibility: 1,
+      }
+      points[31 + offset] = { ...points[27 + offset]!, visibility: lost && frame === 4 ? 0 : 1 }
+    }
+    if (mirrored) for (const p of points) p.x = 1 - p.x
+    return rec.update(points, frame * 50, 1000, 1000, points, false)
+  }).filter(f => f.kick).map(f => [f.kick, f.kickStyle])
+}
+
+test('单人腿法按屈膝、向前伸展与横扫轨迹区分，左右镜像和持续抬腿只触发一次', () => {
+  for (const style of ['frontKick', 'roundhouse', 'knee'] as const) {
+    for (const right of [false, true]) for (const mirrored of [false, true]) {
+      assert.deepEqual(legTrial(style, right, mirrored), [[right ? 'right' : 'left', style]])
+    }
+    assert.deepEqual(legTrial(style, true, false, true), [])
+  }
+})

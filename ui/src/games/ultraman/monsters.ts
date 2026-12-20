@@ -1,10 +1,10 @@
-import { impactEnvelope, kaijuBodyMotion, sampleKaijuStrike } from './kaijuMotion'
+import { impactEnvelope, kaijuBodyMotion, REST_REACTION, sampleKaijuStrike, sampleMeleeReaction } from './kaijuMotion'
 import * as THREE from 'three'
 import { loadGltfCached } from './assetCache'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KaijuEncounter, strikeExtension, STRIKE_CONTACT_TIME } from './encounter'
-import type { MonsterSpec, StrikeHeight } from './types'
+import type { KickStyle, MonsterSpec, PunchStyle, StrikeHeight } from './types'
 
 function opponent(
   id: string, maxHp: number, targetHeight: number, defaultTheme: MonsterSpec['defaultTheme'],
@@ -204,6 +204,9 @@ export class KaijuController {
   private beamPressure = 0
   private recoilSide = 0
   private recoilHeight: StrikeHeight = 'mid'
+  private meleeStyle?: PunchStyle | KickStyle
+  private reaction = REST_REACTION
+  private previousReaction = REST_REACTION
   private impactAge = 1
   private impactStrength = 0
   private guardContact = false
@@ -514,6 +517,8 @@ export class KaijuController {
     this.lungeOffsetZ = 0
     this.beamPressure = 0
     this.impactStrength = 0
+    this.meleeStyle = undefined
+    this.reaction = REST_REACTION
     this.guardContact = false
     this.recoilSide = 0
     this.hitFlash = 0
@@ -597,6 +602,8 @@ export class KaijuController {
   /** Beam pressure is sustained; it must not reuse the direction of the previous punch. */
   public receiveBeamPulse() {
     this.impactStrength = 0
+    this.meleeStyle = undefined
+    this.reaction = REST_REACTION
     this.beamPressure = Math.min(1, this.beamPressure + 0.32)
     this.hitFlash = Math.max(this.hitFlash, 0.3)
   }
@@ -605,7 +612,10 @@ export class KaijuController {
     strength = 1,
     side?: 'left' | 'right',
     height: StrikeHeight = 'mid',
+    style?: PunchStyle | KickStyle,
   ) {
+    this.previousReaction = this.reaction
+    this.meleeStyle = style
     this.beamPressure = 0
     this.recoilSide = side === 'left' ? 1 : side === 'right' ? -1 : 0
     this.recoilHeight = height
@@ -617,6 +627,7 @@ export class KaijuController {
 
   /** A blocked swing compresses the forearms without spending the body-hit flash or stagger. */
   public receiveGuardContact(side?: 'left' | 'right') {
+    this.meleeStyle = undefined
     this.guardContact = true
     this.impactAge = 0
     this.impactStrength = 0.64
@@ -712,7 +723,13 @@ export class KaijuController {
 
     this.impactAge += dt
     const impact = impactEnvelope(this.impactAge, this.impactStrength, this.guardContact)
-    const bodyHit = this.guardContact ? 0 : impact
+    const directed = this.state === 'dying' || this.state === 'grapple' || this.state === 'thrown' || this.state === 'finisher-hit'
+    const bodyHit = this.guardContact || this.meleeStyle ? 0 : impact
+    this.reaction = this.meleeStyle && !directed
+      ? sampleMeleeReaction(this.meleeStyle, this.recoilHeight, this.recoilSide, this.impactStrength,
+          this.impactAge, this.previousReaction)
+      : REST_REACTION
+    const reaction = this.reaction
     const brace = this.guardContact && this.state === 'guarding' ? impact : 0
     this.hitFlash = Math.max(0, this.hitFlash - dt * 4.8)
     this.uHitFlash.value = this.hitFlash
@@ -782,6 +799,7 @@ export class KaijuController {
     this.smoothStageZ += (desiredBaseZ - this.smoothStageZ) * (1 - Math.exp(-dt * 5.5))
     const baseZ = this.smoothStageZ
 
+    let slump = 0
     let chargeStep = 0
     let stride = 0
     let posY = 0
@@ -873,11 +891,21 @@ export class KaijuController {
         rollZ = this.recoilSide * 0.14 * p
       } else if (this.state === 'staggered' || this.state === 'recovering') {
         const broken = this.state === 'staggered'
-        const duration = broken ? 1.85 : 0.8
-        const bend = Math.sin(Math.PI * Math.min(1, this.stateTime / duration)) ** 0.55
-        pitchX = (broken ? 0.52 : 0.22) * bend
-        rollZ = (broken ? 0.18 : -0.08) * bend
-        posY -= bend * (broken ? 1.5 : 0.45)
+        if (this.useActingMotion) {
+          // 先承受冲量，再屈膝折腰。髋部后坐，让长角随低头偏向身侧。
+          const t = this.stateTime / this.encounter.recoveryDuration(this.state)
+          slump = (broken ? 1 : 0.4) * THREE.MathUtils.smoothstep(t, broken ? 0.1 : 0, 0.36)
+            * (1 - THREE.MathUtils.smoothstep(t, 0.56, 1))
+          pitchX = -0.08 * slump
+          rollZ = -0.07 * slump
+          posY -= 1.4 * slump
+        } else {
+          const duration = broken ? 1.85 : 0.8
+          const bend = Math.sin(Math.PI * Math.min(1, this.stateTime / duration)) ** 0.55
+          pitchX = (broken ? 0.52 : 0.22) * bend
+          rollZ = (broken ? 0.18 : -0.08) * bend
+          posY -= bend * (broken ? 1.5 : 0.45)
+        }
         this.lungeOffsetZ *= Math.exp(-7 * dt)
       } else if (this.state === 'roaring' || this.state === 'guarding' || this.state === 'absorbing') {
         const roar = this.state === 'roaring'
@@ -915,11 +943,14 @@ export class KaijuController {
       this.currentZ = baseZ - this.beamPressure * 2.8
       this.lungeOffsetZ = this.currentZ - baseZ
     }
+    // 受击位移叠加在战斗站位上，破防和收招期间的追击同样能传到重心。
+    this.currentZ -= reaction.retreat
+    posY -= reaction.bend * 1.45
     this.root.position.set(this.currentX, posY, this.currentZ)
     this.root.rotation.set(
-      pitchX,
-      yawY + this.recoilSide * bodyHit * (this.recoilHeight === 'high' ? 0.17 : 0.1),
-      rollZ + this.recoilSide * bodyHit * 0.06,
+      pitchX + reaction.pitch,
+      yawY + reaction.yaw + this.recoilSide * bodyHit * (this.recoilHeight === 'high' ? 0.17 : 0.1),
+      rollZ + reaction.roll + this.recoilSide * bodyHit * 0.06,
     )
 
     if (this.rig) {
@@ -928,22 +959,22 @@ export class KaijuController {
       const breath = Math.sin(elapsedTime * 2.4)
       const rig = this.rig
       this.turn(rig.chest,
-        breath * 0.045 + (this.recoilHeight === 'mid' ? -bodyHit * 0.26 : 0) + brace * 0.13,
-        sweep * bodyMotion, -this.recoilSide * bodyHit * 0.09)
+        breath * 0.045 + slump * 0.23 + reaction.chest + (this.recoilHeight === 'mid' ? -bodyHit * 0.26 : 0) + brace * 0.13,
+        sweep * bodyMotion + slump * 0.32 + reaction.twist, -this.recoilSide * bodyHit * 0.09)
       const snap = this.recoilHeight === 'high' ? bodyHit * 0.55 : bodyHit * 0.16
-      this.turn(rig.head, -snap * 0.65 - bodyMotion * 0.12,
-        Math.sin(elapsedTime * 1.4) * 0.09 + this.recoilSide * snap - sweep * bodyMotion * 0.52)
+      this.turn(rig.head, slump * 0.29 + reaction.head - snap * 0.65 - bodyMotion * 0.12,
+        Math.sin(elapsedTime * 1.4) * 0.09 + reaction.face + this.recoilSide * snap - sweep * bodyMotion * 0.52)
 
-      const step = Math.sin(this.stepPhase) * stride + chargeStep
+      const step = Math.sin(this.stepPhase) * stride + chargeStep + reaction.step * 0.44
       const crouch =
-        this.state === 'staggered' || this.state === 'stunned'
+        (this.state === 'staggered' && !this.useActingMotion) || this.state === 'stunned'
           ? 0.48
           : this.state === 'guarding' || this.state === 'grapple' || ((this.state === 'windup' || this.state === 'attack') && this.currentAttack === 'melee-low')
             ? 0.32
-            : 0.12
+            : 0.12 + slump * 0.36
       const buckle = this.recoilHeight === 'low' ? bodyHit * 0.36 : 0
-      const leftBuckle = buckle * (this.recoilSide < 0 ? 0.3 : 1)
-      const rightBuckle = buckle * (this.recoilSide > 0 ? 0.3 : 1)
+      const leftBuckle = buckle * (this.recoilSide < 0 ? 0.3 : 1) + reaction.bend * (this.recoilSide === this.leftSign ? 1 : 0.45)
+      const rightBuckle = buckle * (this.recoilSide > 0 ? 0.3 : 1) + reaction.bend * (this.recoilSide === -this.leftSign ? 1 : 0.45)
       const weightTransfer = bodyMotion * (this.currentAttack === 'charge' ? 0.24 : 0.12)
       this.turn(rig.thighL, -crouch - leftBuckle - step * 0.28 - weightTransfer)
       this.turn(rig.thighR, -crouch - rightBuckle + step * 0.28 + weightTransfer)
@@ -959,8 +990,8 @@ export class KaijuController {
         this.turn(rig.frontKneeL, -fold - leftBuckle - Math.max(0, -step) * 0.38)
         this.turn(rig.frontKneeR, -fold - rightBuckle - Math.max(0, step) * 0.38)
       } else {
-        this.poseArm(rig.armL, rig.foreL, rig.handL, this.leftSign, breath, brace)
-        this.poseArm(rig.armR, rig.foreR, rig.handR, -this.leftSign, breath, brace)
+        this.poseArm(rig.armL, rig.foreL, rig.handL, this.leftSign, breath, brace, slump)
+        this.poseArm(rig.armR, rig.foreR, rig.handR, -this.leftSign, breath, brace, slump)
       }
 
       const open =
@@ -1024,6 +1055,7 @@ export class KaijuController {
     side: number,
     breath: number,
     brace: number,
+    slump: number,
   ) {
     if (!arm || !fore || !hand) return
     const upper = this.upperDirection.set(side * 0.58, -0.72, 0.34)
@@ -1072,9 +1104,20 @@ export class KaijuController {
       const p = Math.sin((Math.PI * this.stateTime) / 1.05)
       upper.y += p * 1.35
       lower.set(side * 0.6, 0.86, 0.35)
+    } else if (this.useActingMotion && (this.state === 'staggered' || this.state === 'recovering')) {
+      lower.x += side * 0.5 * slump
+      lower.y -= 1.15 * slump
+      lower.z -= 0.59 * slump
     } else if (this.state === 'staggered' || this.state === 'stunned' || this.state === 'dying') {
       lower.set(side * 0.28, -0.8, 0.37)
     }
+    const { arms, clutch } = this.reaction
+    const fling = arms * (side === this.recoilSide ? 1 : 0.65)
+    upper.x += side * (fling * 0.48 - clutch * 0.55)
+    upper.y += fling * 0.95
+    upper.z += clutch * 0.68 - fling * 0.94
+    lower.x += side * (fling * 0.62 - clutch * 0.96)
+    lower.y += fling * 0.32 - clutch * 0.85
     this.aimSegment(arm, fore, upper)
     this.aimSegment(fore, hand, lower)
   }

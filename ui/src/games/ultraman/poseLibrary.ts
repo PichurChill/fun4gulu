@@ -747,6 +747,8 @@ export function getPoseBlendDuration(action: HeroAction, stance: HeroStance, ins
       return instant ? 0.055 : 0.08
     }
     if (
+      action === 'knee-left' ||
+      action === 'knee-right' ||
       action === 'kick-left' ||
       action === 'kick-right' ||
       action === 'roundhouse-left' ||
@@ -1287,6 +1289,40 @@ export function evaluateActionPose(ctx: ActionEvalContext): HeroPoseFrame {
       { t: 1, ease: 'smooth', pose: stanceBase },
     ]
     return sampleKeyframes(combatBase, frames, progress)
+  }
+
+  // 顶膝时保持小腿折叠，重心越过支撑脚，双肘从高位向肋侧拉回。
+  if (action === 'knee-left' || action === 'knee-right') {
+    const left = action === 'knee-left'
+    const side = left ? -1 : 1
+    const legs = (lift: number, fold: number): CustomLegsPose => {
+      const pose = defaultStandingLegs(0.18)
+      pose[left ? 'thighR' : 'thighL'] = [-side * 0.04, -1, -0.12]
+      pose[left ? 'shinR' : 'shinL'] = [side * 0.08, -1, 0.14]
+      pose[left ? 'thighL' : 'thighR'] = [side * 0.06, lift, -1]
+      pose[left ? 'shinL' : 'shinR'] = [side * 0.1, -0.76, fold]
+      pose[left ? 'normL' : 'normR'] = [side * 0.08, 0.96, -0.3]
+      return pose
+    }
+    const pull = (s: number, raised: boolean): ArmPose => ({
+      upper: [s * 0.45, raised ? 0.12 : -0.78, raised ? -0.9 : -0.28],
+      lower: [-s * 0.34, raised ? 0.74 : 0.56, -0.68],
+      palm: s < 0 ? GUARD_PALM_L : GUARD_PALM_R, curl: 1, splay: 0,
+    })
+    const drive: PartialPosePatch = {
+      legMode: 'custom', customLegs: legs(0.62, 0.65), lungeZ: 2.45,
+      hipYaw: side * 0.46, spineYaw: -side * 0.46, spinePitch: -0.13, spineRoll: side * 0.16,
+      armL: pull(-1, false), armR: pull(1, false),
+    }
+    return sampleKeyframes(combatBase, [
+      { t: 0, pose: { crouchFlex: 0.38, spinePitch: 0.2, armL: pull(-1, true), armR: pull(1, true) } },
+      { t: 0.16, pose: { legMode: 'custom', customLegs: legs(-0.68, 0.6), lungeZ: 0.82,
+        spinePitch: 0.14, armL: pull(-1, true), armR: pull(1, true) } },
+      { t: 0.32, ease: 'snap', pose: drive },
+      { t: 0.46, pose: { ...drive, customLegs: legs(0.7, 0.65), spinePitch: 0.02 } },
+      { t: 0.72, pose: { legMode: 'custom', customLegs: legs(-0.76, 0.45), lungeZ: 0.65, spinePitch: 0.1 } },
+      { t: 1, pose: stanceBase },
+    ], mapActionProgress(progress, instant, 0.18))
   }
 
   // ---- 7. 左右前蹬高踢（提膝折叠 → 爆发弹踹 → 收膝轻盈落脚） ----
