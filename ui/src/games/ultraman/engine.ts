@@ -83,6 +83,7 @@ type BufferedCombatInput = {
   | { kind: 'disc' | 'beam'; camera?: false }
 )
 
+export const SOLO_HERO_MAX_HP = 125
 const DISC_MAX_COOLDOWN = 1.65
 const BEAM_MAX_COOLDOWN = 1.6
 const HERO_BEAM_WINDUP = 0.12
@@ -170,8 +171,8 @@ export class UltramanGameEngine {
   private waveIndex = 0
   private monsterHp = MONSTER_WAVES[0]!.maxHp
   private monsterMaxHp = MONSTER_WAVES[0]!.maxHp
-  private heroHp = 100
-  private readonly heroMaxHp = 100
+  private readonly heroMaxHp = SOLO_HERO_MAX_HP
+  private heroHp = this.heroMaxHp
   private guardStamina = 100
   private guardBrokenCooldown = 0
   private energy = 100

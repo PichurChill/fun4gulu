@@ -4,7 +4,7 @@ import { createJiti } from 'jiti'
 import { Vector3 } from 'three'
 
 const load = createJiti(import.meta.url)
-const { UltramanGameEngine } = load('../src/games/ultraman/engine.ts')
+const { SOLO_HERO_MAX_HP, UltramanGameEngine } = load('../src/games/ultraman/engine.ts')
 const { KaijuEncounter } = load('../src/games/ultraman/encounter.ts')
 const { MONSTER_WAVES } = load('../src/games/ultraman/monsters.ts')
 const { UltraAudio } = load('../src/games/ultraman/audio.ts')
@@ -13,7 +13,7 @@ function fixture(waveIndex) {
   const noop = () => {}
   const engine = Object.create(UltramanGameEngine.prototype)
   Object.assign(engine, {
-    waveIndex, heroHp: 70, heroMaxHp: 100, monsterHp: 0, monsterMaxHp: 180,
+    waveIndex, heroHp: 90, heroMaxHp: SOLO_HERO_MAX_HP, monsterHp: 0, monsterMaxHp: 180,
     score: 0, defeatedCount: 0, finisherKillCount: 0, phase: 'fighting',
     hero: { currentX: 0, triggerAction: noop },
     kaiju: {
@@ -52,7 +52,7 @@ for (const last of [false, true]) {
     assert.equal(engine.phase, 'wave-clear')
     assert.equal(engine.kaiju.root.visible, true)
     assert.equal(engine.nextWave, undefined)
-    assert.equal(engine.heroHp, 70)
+    assert.equal(engine.heroHp, 90)
     engine.stepWaveClear(0.11)
     if (last) {
       assert.equal(engine.phase, 'victory')
@@ -60,7 +60,7 @@ for (const last of [false, true]) {
       assert.equal(engine.nextWave, undefined)
     } else {
       assert.equal(engine.nextWave, 1)
-      assert.equal(engine.heroHp, 100)
+      assert.equal(engine.heroHp, 125)
     }
   })
 }

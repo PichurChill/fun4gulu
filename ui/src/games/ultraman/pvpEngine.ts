@@ -173,7 +173,7 @@ interface FighterRuntime {
 }
 
 const PVP_MAX_HP = 300
-const COOP_HERO_MAX_HP = 220
+const COOP_HERO_MAX_HP = 275
 export const COOP_MONSTER_HP_MUL = 1.85
 const PVP_ROUND_SECONDS = 90
 const DISC_BASE_CD = 1.45

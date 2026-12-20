@@ -3,7 +3,7 @@ import { HeldControls, holdKeys, type HeldControl } from '../games/ultraman/held
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { UltramanGameEngine } from '@/games/ultraman/engine'
+import { SOLO_HERO_MAX_HP, UltramanGameEngine } from '@/games/ultraman/engine'
 import UltraSoundtrack, { randomUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, HERO_PROFILES } from '@/games/ultraman/heroes'
@@ -113,8 +113,8 @@ const hud = reactive<BattleHudState>({
   monsterHp: MONSTER_WAVES[0]!.maxHp,
   monsterMaxHp: MONSTER_WAVES[0]!.maxHp,
   monsterSpecialHintKey: null,
-  heroHp: 100,
-  heroMaxHp: 100,
+  heroHp: SOLO_HERO_MAX_HP,
+  heroMaxHp: SOLO_HERO_MAX_HP,
   guardStamina: 100,
   energy: 100,
   score: 0,
