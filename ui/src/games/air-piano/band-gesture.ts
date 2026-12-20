@@ -25,7 +25,6 @@ export interface BandStrike {
 type HandState = {
   cue: BandHandCue
   instrument: InstrumentId
-  source: 'arm' | 'palm' | 'relativePalm'
   motion: HandRhythm
   piano: PianoFingers
   guitar: GuitarStrum
@@ -162,8 +161,7 @@ export class BandGestures {
     for (const { hand, arm, player } of assigned) {
       const instrument = instruments[player]!
       const body = owners[player]
-      const source = arm ? 'arm' : body ? 'relativePalm' : 'palm'
-      const handedness = arm ? arm.side : hand!.handedness
+      const handedness = hand ? hand.handedness : arm!.side
       const x = hand ? palmX(hand) : arm!.wrist.x
       const y = hand ? (hand.points[0]!.y + hand.points[9]!.y) / 2 : arm!.wrist.y
       const distance = (other: HandState) => Math.hypot(other.cue.x - x, other.cue.y - y)
@@ -172,7 +170,6 @@ export class BandGestures {
           (other) =>
             other.cue.player === player &&
             other.instrument === instrument &&
-            other.source === source &&
             other.cue.handedness === handedness,
         )
         .sort((a, b) => distance(a) - distance(b))[0]
@@ -182,7 +179,6 @@ export class BandGestures {
           : {
               cue: { id: this.nextId++, player, handedness, x, y, fingers: !!hand },
               instrument,
-              source,
               motion: new HandRhythm(),
               piano: new PianoFingers(),
               guitar: new GuitarStrum(),
@@ -199,14 +195,15 @@ export class BandGestures {
       state.cue = { ...state.cue, x, y, fingers: !!hand }
       states.push(state)
       cues.push(state.cue)
-      // Keep a continuous forearm trajectory even when the fingers come in and out of view.
-      const point = arm ? { ...arm.position, scale: 0.4 } : measurePalm(hand!)
-      if (!arm && point && body) {
-        point.x = (point.x - body.center.x * body.aspect) / body.width
-        point.y = (point.y - body.center.y) / body.width
-        point.scale /= body.width
-      }
-      const motion = state.motion.update(point, time, instrument)
+      const motion = state.motion.update(
+        {
+          palm: hand ? measurePalm(hand) : null,
+          arm: arm?.position,
+          center: body && { x: body.center.x * body.aspect, y: body.center.y },
+        },
+        time,
+        instrument,
+      )
       const firstStrike = strikes.length
       if (
         hand &&

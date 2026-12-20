@@ -27,6 +27,9 @@ test('按画幅还原肩宽和镜像腕位，遮挡肩、肘、腕时不臆测�
     assert.deepEqual(readBody(points, 1)?.arms, [])
     points[i]!.visibility = 1
   }
+  points[16]!.x = -0.1
+  assert.deepEqual(readBody(points, 1)?.arms, [])
+  points[16]!.x = 0.72
   points[11]!.visibility = 0.2
   assert.equal(readBody(points, 1), undefined)
 })

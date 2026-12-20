@@ -64,7 +64,7 @@ function readFingers(points: readonly Landmark[], aspect: number): FingerPose[] 
       forward: dot(axis, forward),
       normal: dot(axis, normal),
       side: dot(axis, side),
-      curl: 1 - dot(unit(proximal), unit(distal)),
+      curl: Math.atan2(length(cross(proximal, distal)), dot(proximal, distal)),
     }
   })
 }
@@ -124,20 +124,18 @@ export class PianoFingers {
       const state = this.fingers[finger]!
       const { rest } = state
       const curl = pose.curl - rest.curl
-      const forwardLoss = rest.forward - pose.forward
-      // A straight fingertip can also fall via its knuckle. Measure pitch in the palm plane;
-      // the thumb naturally rotates across that plane when it plays (opposition).
-      const motion = Math.hypot(
+      // A press needs both joint flexion and fingertip travel. A change in the
+      // estimated palm plane alone can rotate all five tips without a key press.
+      const travel = Math.hypot(
         pose.normal - rest.normal,
-        forwardLoss,
-        finger === 0 ? (pose.side - rest.side) * 0.55 : 0,
+        rest.forward - pose.forward,
+        finger === 0 ? pose.side - rest.side : 0,
       )
-      const extended = curl < -0.08 || (finger > 0 && forwardLoss < -0.04 && curl < 0.04)
-      const amount = extended ? 0 : Math.max(motion, curl * 0.6)
+      const amount = Math.max(0, Math.min(travel, curl))
       const old = state.value
       state.value += (amount - state.value) * (1 - Math.exp(-dt / 27))
       const speed = ((state.value - old) / dt) * 1000
-      if (!state.pressed && amount > 0.085 && state.value > 0.074) {
+      if (!state.pressed && amount > 0.2) {
         state.moving++
         state.speed = Math.max(state.speed, speed)
         if (
@@ -150,11 +148,11 @@ export class PianoFingers {
           state.lastHit = time
           hits.push({ finger, velocity: Math.min(1, 0.23 + state.speed / 6) })
         }
-      } else if (amount < 0.055) {
+      } else {
         state.moving = 0
         state.speed = 0
       }
-      state.lows = amount < 0.053 && state.value < 0.064 ? state.lows + 1 : 0
+      state.lows = amount < 0.1 && state.value < 0.12 ? state.lows + 1 : 0
       if (state.lows >= 2) {
         state.pressed = false
         // Follow a slowly drifting rest, never chase an active tap or held finger.

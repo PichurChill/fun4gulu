@@ -35,6 +35,8 @@ export function readBody(points: readonly Joint[], aspect: number): Body | undef
       elbow = points[13 + i],
       wrist = points[15 + i]
     if (!visible(elbow) || !visible(wrist)) continue
+    // Pose estimates can extend beyond the camera crop, including the arm holding the phone.
+    if (wrist.x < 0 || wrist.x > 1 || wrist.y < 0 || wrist.y > 1) continue
     // The forearm midpoint relative to the shoulder separates a stroke from whole-body sway.
     arms.push({
       side: i === 0 ? 'Left' : 'Right',

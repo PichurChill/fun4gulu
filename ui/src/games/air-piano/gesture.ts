@@ -47,6 +47,30 @@ export class Motion {
   }
 }
 
+type Position = { x: number; y: number }
+type Limb = {
+  palm: (Position & { scale: number }) | null
+  arm?: Position
+  center?: Position
+}
+
+// Compare the same joint in consecutive frames, in units of palm length.
+// Use shoulder translation only when it is observed in both frames.
+function displacement(before: Limb, after: Limb) {
+  if (before.palm && after.palm) {
+    const size = (before.palm.scale + after.palm.scale) / 2
+    const delta = (axis: 'x' | 'y') => {
+      const shift = before.center && after.center ? after.center[axis] - before.center[axis] : 0
+      return (after.palm![axis] - before.palm![axis] - shift) / size
+    }
+    return { x: delta('x'), y: delta('y') }
+  }
+  if (before.arm && after.arm) {
+    // The forearm coordinates are already in shoulder widths.
+    return { x: (after.arm.x - before.arm.x) / 0.4, y: (after.arm.y - before.arm.y) / 0.4 }
+  }
+}
+
 // Instrument strokes can start directly. A free-form wave must first change direction.
 export class HandRhythm {
   private anchor?: MotionPoint
@@ -54,28 +78,37 @@ export class HandRhythm {
   private axis?: { x: number; y: number }
   private engaged = false
   private previous?: MotionPoint
-  private lastTravel = -Infinity
+  private lastMotion = -Infinity
+  private previousLimb?: Limb
 
-  update(
-    palm: { x: number; y: number; scale: number } | null,
-    time: number,
-    instrument: InstrumentId,
-  ) {
-    if (!palm) {
-      this.previous = undefined
-      return
-    }
-    const point = { x: palm.x, y: palm.y, time }
+  update(limb: Limb, time: number, instrument: InstrumentId) {
     const previous = this.previous
-    this.previous = point
-    if (!previous || !this.anchor || !this.extreme || time - this.lastTravel > 650) {
-      this.anchor = this.extreme = point
+    const delta = this.previousLimb && displacement(this.previousLimb, limb)
+    this.previousLimb = limb
+    if (!previous || !delta || !this.anchor || !this.extreme) {
+      this.previous = this.anchor = this.extreme = { x: 0, y: 0, time }
       this.axis = undefined
       this.engaged = false
-      this.lastTravel = time
+      this.lastMotion = time
       return
     }
-    const threshold = palm.scale * 0.32
+    // Start a new phrase at the last resting position, keeping the first
+    // moving frame even when it happens to coincide with the idle boundary.
+    if (time - this.lastMotion > 650) {
+      this.anchor = this.extreme = previous
+      this.axis = undefined
+      this.engaged = false
+    }
+    const minSpeed = 0.46
+    if (Math.hypot(delta.x, delta.y) * 1000 >= minSpeed * (time - previous.time))
+      this.lastMotion = time
+    const point = { x: previous.x + delta.x, y: previous.y + delta.y, time }
+    this.previous = point
+    // Finger instruments also accept deliberate broad waves, distinct from a fine tap.
+    const threshold =
+      instrument === 'guitar' || instrument === 'drums' || isBowedInstrument(instrument)
+        ? 0.4
+        : 0.62
     if (this.axis) {
       const forward =
         (point.x - this.extreme.x) * this.axis.x + (point.y - this.extreme.y) * this.axis.y
@@ -104,15 +137,19 @@ export class HandRhythm {
     }
     // Measure the stroke itself. Waiting in a ready position adds no travel time.
     const speedAlongStroke = ((point.x - previous.x) * x + (point.y - previous.y) * y) / travel
-    const velocity = (Math.max(0, speedAlongStroke) * 1000) / ((time - previous.time) * palm.scale)
+    const velocity = (Math.max(0, speedAlongStroke) * 1000) / (time - previous.time)
     this.anchor = point
-    this.lastTravel = time
     const vertical = Math.abs(y) > Math.abs(x) * 1.25
     const downbeat = instrument === 'drums' && vertical
     const strum = instrument === 'guitar' && vertical
     const bow = isBowedInstrument(instrument) && Math.abs(x) > Math.abs(y) * 1.25
-    if (downbeat && y < 0) return
-    if (!this.engaged && !(bow || ((strum || downbeat) && velocity >= 1.1))) return
+    // A drum stroke is percussive. Its follow-through cannot sustain the part.
+    if (downbeat && (y < 0 || !pulse)) return
+    if (
+      velocity < minSpeed ||
+      (!this.engaged && !(bow || ((strum || downbeat) && velocity >= 1.1)))
+    )
+      return
     return {
       pulse,
       velocity: Math.min(1, 0.13 + velocity / 10),

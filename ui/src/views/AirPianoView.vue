@@ -29,11 +29,11 @@ const previewReady = computed(
 )
 const actionHints: Record<InstrumentId, string> = {
   piano: '弯曲再伸开手指，像按琴键',
-  guitar: '上下挥动小臂，像扫吉他弦',
+  guitar: '一只手上下扫弦',
   drums: '抬起手，往下敲鼓',
   guzheng: '用手指向掌心拨弦',
-  erhu: '左右拉动小臂，像拉二胡',
-  violin: '左右拉动小臂，像拉琴弓',
+  erhu: '单手左右拉弓，另一只手可以拿手机',
+  violin: '单手左右拉动琴弓',
   kalimba: '弯一弯拇指，轻拨琴片',
 }
 const cameraStatus = computed(() => {
@@ -44,7 +44,8 @@ const cameraStatus = computed(() => {
       model: '正在加载动作识别，先点乐器也能玩',
       'first-frame': '模型已加载，正在读取第一帧…',
     }[cameraStage.value]
-  if (!hands.value.length) return '请让肩膀、手肘和手一起入镜'
+  if (!hands.value.length)
+    return duet.value ? '一左一右，每人伸出一只手' : '伸出一只手就能演奏，左右手都行'
   if (duet.value) return '一左一右，跟着节拍挥动手臂'
   const id = instruments.value[0]!
   if (['piano', 'guzheng', 'kalimba'].includes(id) && !hands.value.some((h) => h.fingers))
@@ -437,7 +438,7 @@ onBeforeUnmount(() => {
         <h2>怎么玩？</h2>
         <p>
           <b>挥一挥</b
-          >　请大人开启摄像头，尽量让肩膀、手肘和手一起入镜。来回挥手或画圈就能演奏。试试上下扫弦、向下敲鼓、左右拉弓，或对着镜头弹指。
+          >　请大人开启摄像头。每种乐器都能单手玩，另一只手可以拿手机。试试上下扫弦、向下敲鼓、左右拉弓，或弯曲手指再松开。大幅来回挥手或画圈也能演奏。
         </p>
         <p>
           <b>带节奏</b
