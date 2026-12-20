@@ -143,12 +143,10 @@ export class HandRhythm {
     const downbeat = instrument === 'drums' && vertical
     const strum = instrument === 'guitar' && vertical
     const bow = isBowedInstrument(instrument) && Math.abs(x) > Math.abs(y) * 1.25
-    // A drum stroke is percussive. Its follow-through cannot sustain the part.
+    // Each pass of the pick produces just one strum.
+    if (instrument === 'guitar' && !pulse) return
     if (downbeat && (y < 0 || !pulse)) return
-    if (
-      velocity < minSpeed ||
-      (!this.engaged && !(bow || ((strum || downbeat) && velocity >= 1.1)))
-    )
+    if (velocity < minSpeed || (!this.engaged && !(bow || strum || (downbeat && velocity >= 1.1))))
       return
     return {
       pulse,

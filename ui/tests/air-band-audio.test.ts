@@ -195,7 +195,7 @@ test('七种乐器各解码一次，快速双人合奏复用录音且并发声�
       if (frame % 7 === 0) r.band.conduct(0, 1, frame % 2 ? 1 : -1)
       if (frame % 13 === 0) r.band.conduct(1, 0.95, -1)
       r.band.update([instruments[Math.floor(frame / 145)]!, 'drums'])
-      for (const s of ctx.sources) if (s.stops[0]! <= ctx.currentTime) s.finish()
+      for (const s of ctx.sources) if (s.stops.at(-1)! <= ctx.currentTime) s.finish()
       peakVoices = Math.max(peakVoices, ctx.sources.filter((s) => !s.disconnected).length)
     }
     assert.ok(peakVoices < 32, 'peak voices ' + peakVoices)
@@ -387,12 +387,47 @@ test('单人换乐器后不沿用上一次动作，下一次动作从新乐器�
     r.band.releasePlayer(0)
     assert.equal(r.band.playing, false)
     assert.equal(r.band.update(['piano']), undefined)
-    assert.equal(ctx.sources.length, 1)
-    assert.equal(ctx.sources[0]!.stops.at(-1), 0)
+    assert.equal(ctx.sources.length, 5)
+    assert.ok(ctx.sources.every((s) => s.stops.at(-1) === 0))
     r.band.conduct(0, 0.2, 0)
     r.band.update(['piano'])
-    assert.equal(ctx.sources.length, 2)
-    assert.notEqual(ctx.sources[0]!.buffer, ctx.sources[1]!.buffer)
+    assert.equal(ctx.sources.length, 6)
+    assert.notEqual(ctx.sources[0]!.buffer, ctx.sources.at(-1)!.buffer)
+  } finally {
+    r.band.stop()
+    r.restore()
+  }
+})
+
+test('吉他逐弦排程，再扫只收住本人的同一根弦，换乐器撤销尚未起音的弦', async () => {
+  const r = rig()
+  try {
+    await r.band.wake()
+    const ctx = r.contexts[0]!
+    r.band.conduct(0, 1, -1)
+    r.band.conduct(1, 1, 1)
+    r.band.update(['guitar', 'guitar'])
+    const left = ctx.sources.slice(0, 5)
+    const right = ctx.sources.slice(5)
+    assert.equal(right.length, 5)
+    assert.deepEqual(
+      left.map((s) => s.offset),
+      right.map((s) => s.offset).reverse(),
+    )
+    assert.ok(left.slice(1).every((s, i) => s.starts[0]! > left[i]!.starts[0]!))
+    ctx.currentTime += 0.16
+    r.band.conduct(0, 0.1, 1)
+    r.band.update(['guitar', 'guitar'])
+    assert.equal(ctx.sources.length, 12)
+    assert.ok(right.every((s) => s.stops.length === 1))
+    assert.ok(left.slice(0, 3).every((s) => s.stops.length === 1))
+    for (const [i, string] of left.slice(-2).reverse().entries()) {
+      assert.equal(string.stops.length, 2)
+      assert.ok(Math.abs(string.stops[1]! - ctx.sources[10 + i]!.starts[0]! - 0.012) < 1e-6)
+    }
+    r.band.releasePlayer(0)
+    assert.ok(ctx.sources.slice(10).every((s) => s.stops.at(-1) === 0))
+    assert.ok(right.every((s) => s.stops.length === 1))
   } finally {
     r.band.stop()
     r.restore()

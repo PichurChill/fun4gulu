@@ -1,4 +1,4 @@
-import { LiveComposer, LOOK_AHEAD, type Step, type Note } from './music'
+import { LiveComposer, ATTACK_LEAD, LOOK_AHEAD, type Step, type Note } from './music'
 import type { InstrumentId } from './extra-instruments'
 import { loadRecordings, selectRecording } from './recordings'
 
@@ -13,7 +13,14 @@ export class CloudBand {
 
   private composer = new LiveComposer()
   private queued: Step[] = []
-  private sources = new Map<AudioBufferSourceNode, { player: number; end: number }>()
+  private sources = new Map<
+    AudioBufferSourceNode,
+    {
+      player: number
+      end: number
+      string?: { stroke: NonNullable<Note['strum']>; gain: GainNode }
+    }
+  >()
   private current?: Step
 
   constructor(private readonly base: string) {}
@@ -101,7 +108,10 @@ export class CloudBand {
     const ctx = this.context
     if (!ctx || !this.running) return
     const now = ctx.currentTime
-    while (this.composer.next <= now + LOOK_AHEAD) {
+    // The strings extend beyond the grid onset. Leave that time free for
+    // direction changes instead of committing the next whole stroke early.
+    const horizon = instruments.includes('guitar') ? ATTACK_LEAD : LOOK_AHEAD
+    while (this.composer.next <= now + horizon) {
       const step = this.composer.advance(instruments)
       // A stalled main thread must not stack expired steps on the next downbeat.
       if (step.at < now && step.level > 0) continue
@@ -118,7 +128,8 @@ export class CloudBand {
           voice.end = at
         }
       }
-      for (const note of step.notes) this.schedule(note, step.at, instruments.length > 1)
+      for (const note of step.notes)
+        this.schedule(note, step.at + (note.strum?.delay ?? 0), instruments.length > 1)
       this.queued.push(step)
     }
     while (this.queued.length && this.queued[0]!.at <= now) this.current = this.queued.shift()
@@ -129,6 +140,20 @@ export class CloudBand {
   private schedule(note: Note, at: number, duet: boolean) {
     const ctx = this.context!
     const { instrument, player } = note
+    if (note.strum) {
+      for (const [source, voice] of this.sources) {
+        if (voice.player !== player || !voice.string || voice.end <= at) continue
+        const { stroke, gain } = voice.string
+        if (stroke.chord === note.strum.chord && stroke.string !== note.strum.string) continue
+        // The pick stops this string before it vibrates again. Changing the
+        // fretting hand releases the previous chord, including unswept bass strings.
+        voice.end = Math.min(voice.end, at + 0.012)
+        gain.gain.setValueAtTime(gain.gain.value, at)
+        gain.gain.linearRampToValueAtTime(0, voice.end)
+        source.stop(voice.end)
+        voice.string = undefined
+      }
+    }
     const { offset, rate, length, release } = selectRecording(note, this.takes)
     const source = ctx.createBufferSource()
     source.buffer = this.samples!.get(instrument)!
@@ -136,12 +161,14 @@ export class CloudBand {
     const gain = ctx.createGain()
     gain.gain.value = note.gain
     const end = at + length
-    gain.gain.setValueAtTime(note.gain, Math.max(at, end - release))
-    gain.gain.linearRampToValueAtTime(0, end)
+    if (release) {
+      gain.gain.setValueAtTime(note.gain, Math.max(at, end - release))
+      gain.gain.linearRampToValueAtTime(0, end)
+    }
     const pan = ctx.createStereoPanner()
     pan.pan.value = duet ? (player === 0 ? -0.36 : 0.36) : 0
     source.connect(gain).connect(pan).connect(this.parts[player]!)
-    this.sources.set(source, { player, end })
+    this.sources.set(source, { player, end, string: note.strum && { stroke: note.strum, gain } })
     source.onended = () => {
       this.sources.delete(source)
       source.disconnect()

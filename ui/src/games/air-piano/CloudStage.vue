@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { Step } from './music'
 const props = defineProps<{ step?: Step }>()
 const energy = computed(() => props.step?.energy ?? 0)
-const strum = computed(() => props.step?.notes.some((n) => n.instrument === 'guitar'))
+const strum = computed(() => props.step?.notes.find((n) => n.strum)?.strum)
 const strike = computed(() => props.step?.notes.some((n) => n.instrument === 'drums'))
 const press = computed(() => props.step?.notes.some((n) => n.instrument === 'piano'))
 </script>
@@ -145,7 +145,7 @@ const press = computed(() => props.step?.notes.some((n) => n.instrument === 'pia
       </g>
       <ellipse
         cx="206"
-        :cy="strum ? 210 : 222"
+        :cy="strum ? (strum.string === 1 ? 210 : 238) : 222"
         rx="16"
         ry="12"
         transform="rotate(24 206 216)"

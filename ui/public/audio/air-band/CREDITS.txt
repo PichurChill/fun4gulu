@@ -21,6 +21,7 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 guitar.mp3
 Spanish Classical Guitar (2019-06-18) — Roberto, FreePats
+取自 E2 至 G4 的 17 个原始单音，按起音对齐，保留琴弦自然衰减。
 https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
 
 bass.mp3

@@ -29,7 +29,7 @@ const previewReady = computed(
 )
 const actionHints: Record<InstrumentId, string> = {
   piano: '弯曲再伸开手指，像按琴键',
-  guitar: '一只手上下扫弦',
+  guitar: '单手上下扫弦，扫得越快越响亮',
   drums: '抬起手，往下敲鼓',
   guzheng: '用手指向掌心拨弦',
   erhu: '单手左右拉弓，另一只手可以拿手机',
@@ -66,7 +66,10 @@ const heights = [0.4, 1, 1.6, 2.3, 1.4, 1, 0.45]
 const pads = ['轻柔', '舒缓', '轻快', '活泼', '热烈']
 const active = ref([-1, -1])
 const released = [0, 0]
-const pointers = new Map<number, Motion>()
+const pointers = new Map<
+  number,
+  { player: number; motion: Motion; tap?: () => void; up?: boolean }
+>()
 let mounted = true
 let cameraAttempt = 0
 let session = 0
@@ -126,19 +129,29 @@ function tap(player: number, i: number) {
 }
 function touch(event: PointerEvent, player: number, index?: number) {
   const area = event.currentTarget as HTMLElement
+  const guitar = instruments.value[player] === 'guitar'
   if (event.type === 'pointerdown') {
     area.setPointerCapture(event.pointerId)
-    pointers.set(event.pointerId, new Motion())
-    if (index !== undefined) tap(player, index)
-    else void conduct(player, 0.55, 0)
+    const press = () => (index !== undefined ? tap(player, index) : void conduct(player, 0.55, 0))
+    // A guitar tap plays on release. A swipe needs its direction before the first attack.
+    pointers.set(event.pointerId, { player, motion: new Motion(), tap: guitar ? press : undefined })
+    if (!guitar) press()
+    else if (sound.value && !band.running) void wakeAudio()
   }
   const tracker = pointers.get(event.pointerId)
   if (!tracker) return
-  const move = tracker.update(
+  const move = tracker.motion.update(
     { x: event.clientX, y: event.clientY, time: event.timeStamp },
     Math.min(90, area.clientWidth * 0.24),
   )
-  if (move) void conduct(player, move.velocity, move.contour, false, move.pulse)
+  if (!move) return
+  if (guitar) {
+    const up = move.contour > 0
+    if (tracker.up === up) return
+    tracker.up = up
+    tracker.tap = undefined
+  }
+  void conduct(player, move.velocity, move.contour, false, guitar || move.pulse)
 }
 function stopMusic() {
   session++
@@ -165,6 +178,8 @@ function changePlayers(value: boolean) {
 }
 function changeInstrument(player: number, id: InstrumentId) {
   if (instruments.value[player] === id) return
+  for (const [pointerId, pointer] of pointers)
+    if (pointer.player === player) pointers.delete(pointerId)
   band.releasePlayer(player)
   instruments.value[player] = id
   if (timer) pump()
@@ -342,6 +357,7 @@ onBeforeUnmount(() => {
           aria-hidden="true"
           @pointerdown="touch($event, p)"
           @pointermove="touch($event, p)"
+          @pointerup="pointers.get($event.pointerId)?.tap?.()"
           @lostpointercapture="pointers.delete($event.pointerId)"
         ></div>
       </div>
@@ -409,10 +425,17 @@ onBeforeUnmount(() => {
               <InstrumentIcon :name="instrument.id" />{{ instrument.name }}
             </button>
           </div>
-          <div class="pad-hint"><span>轻</span><b>点按或滑动，改变演奏力度</b><span>重</span></div>
+          <div class="pad-hint">
+            <span>轻</span
+            ><b>{{
+              instruments[p] === 'guitar' ? '上下滑动扫弦，点按弹和弦' : '点按或滑动，改变演奏力度'
+            }}</b
+            ><span>重</span>
+          </div>
           <div
             class="pads"
             @pointermove="touch($event, p)"
+            @pointerup="pointers.get($event.pointerId)?.tap?.()"
             @lostpointercapture="pointers.delete($event.pointerId)"
           >
             <button

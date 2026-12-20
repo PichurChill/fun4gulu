@@ -1,6 +1,7 @@
 import { isBowedInstrument, type InstrumentId } from './extra-instruments.ts'
 
 export const LOOK_AHEAD = 0.12
+export const ATTACK_LEAD = 0.075
 export const drum = { kick: 0, snare: 1, hat: 2, tom: 3, floor: 4, crash: 5, ride: 6, openHat: 7 }
 export interface Note {
   instrument: InstrumentId
@@ -9,6 +10,7 @@ export interface Note {
   velocity: number
   duration: number
   player: number
+  strum?: { chord: Chord; string: number; delay: number }
 }
 export interface Step {
   at: number
@@ -31,16 +33,25 @@ const chords = {
   Dm: [57, 62, 65, 69],
 }
 type Chord = keyof typeof chords
+// Playable shapes from the lowest sounding string to the first (high E).
+// C and Am omit the sixth string, Dm omits both bass strings.
+const guitarShapes: Record<Chord, number[]> = {
+  C: [48, 52, 55, 60, 64],
+  Am: [45, 52, 57, 60, 64],
+  F: [41, 48, 53, 57, 60, 65],
+  G: [43, 47, 50, 55, 59, 67],
+  Em: [40, 47, 52, 55, 59, 64],
+  Dm: [50, 57, 62, 65],
+}
 // Two four-bar sentences. The second answers the first, with a lift into the refrain.
 const verse: Chord[] = ['C', 'Em', 'F', 'G', 'Am', 'Em', 'Dm', 'G']
 const refrain: Chord[] = ['F', 'G', 'Em', 'Am', 'F', 'G', 'C', 'C']
 const quiet: Chord[] = ['C', 'Am', 'F', 'G', 'C', 'F', 'G', 'C']
 const scale = [55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81]
-type MelodyInstrument = Exclude<InstrumentId, 'drums'>
+type MelodyInstrument = Exclude<InstrumentId, 'drums' | 'guitar'>
 // Keep the melody in the acoustic register of each set of recordings.
 const registers: Record<MelodyInstrument, { low: number; center: number; high: number }> = {
   piano: { low: 55, center: 5, high: 81 },
-  guitar: { low: 55, center: 4, high: 74 },
   kalimba: { low: 55, center: 5, high: 74 },
   guzheng: { low: 55, center: 5, high: 74 },
   erhu: { low: 62, center: 7, high: 81 },
@@ -75,6 +86,9 @@ class Part {
   private onset = -Infinity
   private intervals: number[] = []
   private accents = new Map<number, number>()
+  // Preserve individual attacks. The smoothed contour used for melodies would
+  // erase the direction of a quick return stroke.
+  attacks: { time: number; force: number; up: boolean }[] = []
 
   move(
     time: number,
@@ -85,6 +99,12 @@ class Part {
     bodyPeriod?: number,
   ) {
     this.bodyPeriod = bodyPeriod
+    if (pulse) {
+      const attack = { time, force, up: contour > 0 }
+      const prior = this.attacks.at(-1)
+      if (!prior || prior.time !== time) this.attacks.push(attack)
+      else if (force > prior.force) this.attacks[this.attacks.length - 1] = attack
+    }
     if (!pulse && this.last !== -Infinity) {
       this.last = time
       this.force += (force - this.force) * 0.3
@@ -134,6 +154,35 @@ class Part {
     const last = this.accents.get(tick % 16)
     return last !== undefined && last <= tick && tick - last <= 16
   }
+}
+
+function strumGuitar(
+  step: Step,
+  player: number,
+  chord: Chord,
+  attacks: Part['attacks'],
+  beat: number,
+) {
+  const shape = guitarShapes[chord]
+  // Split a sixteenth for fast alternating strokes instead of stacking them.
+  const slot = beat / 4 / attacks.length
+  attacks.forEach(({ force, up }, stroke) => {
+    const count = 2 + Math.round((shape.length - 2) * force)
+    const spacing = Math.min(0.031 - 0.022 * force, slot / count)
+    const gain = ((0.19 + force * 0.19) * (up ? 0.88 : 1)) / Math.sqrt(count)
+    for (let i = 0; i < count; i++) {
+      const string = up ? i + 1 : count - i
+      step.notes.push({
+        player,
+        instrument: 'guitar',
+        pitch: shape[shape.length - string]!,
+        gain: gain * (1 - (0.18 * i) / (count - 1)),
+        velocity: force,
+        duration: 1.6 * beat,
+        strum: { chord, string, delay: stroke * slot + i * spacing },
+      })
+    }
+  })
 }
 
 // A motif is a contour in pentatonic steps. Strong beats land on chord tones.
@@ -189,7 +238,7 @@ export class LiveComposer {
     )
       throw new TypeError('无效的律动数据')
     if (this.next === Infinity) {
-      this.next = time + 0.075
+      this.next = time + ATTACK_LEAD
       this.tick = 0
       this.tempo = 100
       this.parts = [new Part(), new Part()]
@@ -218,7 +267,9 @@ export class LiveComposer {
     const bar = Math.floor(tick / 16)
     const voices = instruments.map((instrument, player) => {
       const part = this.parts[player]!
-      return { instrument, player, part, ...part.expression(at, instrument) }
+      const attacks = part.attacks
+      part.attacks = []
+      return { instrument, player, part, attacks, ...part.expression(at, instrument) }
     })
     const levels = voices.map((voice) => voice.level)
     const level = Math.max(...levels)
@@ -280,8 +331,13 @@ export class LiveComposer {
         duration: beats * beat,
       })
     }
+    for (const voice of playing) {
+      if (voice.instrument === 'guitar' && voice.attacks.length)
+        strumGuitar(step, voice.player, chord, voice.attacks, beat)
+    }
     const [lead, reply] = playing.filter(
-      (voice): voice is Voice & { instrument: MelodyInstrument } => voice.instrument !== 'drums',
+      (voice): voice is Voice & { instrument: MelodyInstrument } =>
+        voice.instrument !== 'drums' && voice.instrument !== 'guitar',
     )
     const phraseEnd = bar % 4 === 3
     const line = (lead ?? playing[0]!).part

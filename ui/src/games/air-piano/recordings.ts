@@ -7,8 +7,8 @@ const tones = {
   piano: { seconds: 2.5, roots: [54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84], ring: 1.05 },
   guitar: {
     seconds: 1.8,
-    roots: [55, 57, 59, 60, 62, 64, 65, 67, 69, 72, 74, 76, 79, 81, 84],
-    ring: 0.68,
+    roots: [40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67],
+    ring: 0,
   },
   kalimba: {
     seconds: 1.8,
@@ -61,6 +61,9 @@ export function selectRecording({ instrument, pitch, velocity, duration }: Note,
   )
   const slot = index + (instrument === 'piano' ? layer(velocity, 3) * roots.length : 0)
   const rate = 2 ** ((pitch - roots[index]!) / 12)
+  // Each guitar string has a recorded decay. Re-plucking damps it at the new attack.
+  if (instrument === 'guitar')
+    return { offset: slot * seconds, rate, length: (seconds - 0.04) / rate, release: 0 }
   const length = Math.min(duration + ring, (seconds - 0.04) / rate)
   return { offset: slot * seconds, rate, length, release: Math.min(length / 2, ring + 0.08) }
 }
