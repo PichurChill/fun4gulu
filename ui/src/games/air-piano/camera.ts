@@ -136,7 +136,7 @@ export class PianoCamera {
       const [, detector] = await Promise.all([videoReady, modelReady])
       signal.throwIfAborted()
       onStage('first-frame')
-      let lastVideo = -1
+      let lastFrame = -1
       let lastFreshFrame = 0
       let first = true
       let reportedStall = false
@@ -145,7 +145,7 @@ export class PianoCamera {
           const now = performance.now()
           if (signal.aborted) return
           if (now - lastFreshFrame > deadlines['first-frame']) {
-            fail(new CameraStartError(timeouts['first-frame']))
+            fail(new CameraStartError('摄像头画面已停止更新，请重新开启摄像头。'))
             return
           }
           if (!reportedStall && now - lastFreshFrame >= 250) {
@@ -154,16 +154,16 @@ export class PianoCamera {
           }
           if (!signal.aborted) this.watchdog = setTimeout(checkStall, 250)
         }
-        const detect = (now: number, videoTime: number) => {
+        const detect = (now: number, frameId: number) => {
           if (signal.aborted) return
           try {
             if (
               video.readyState >= 2 &&
               video.videoWidth > 0 &&
               video.videoHeight > 0 &&
-              videoTime !== lastVideo
+              frameId !== lastFrame
             ) {
-              lastVideo = videoTime
+              lastFrame = frameId
               lastFreshFrame = performance.now()
               reportedStall = false
               const result = detector.detectForVideo(video, now)
@@ -202,7 +202,10 @@ export class PianoCamera {
         // rAF is the existing path for browsers without a video-frame callback.
         const schedule = () => {
           if (typeof video.requestVideoFrameCallback === 'function') {
-            const id = video.requestVideoFrameCallback((now, frame) => detect(now, frame.mediaTime))
+            // Live streams can keep mediaTime at zero while presenting new camera frames.
+            const id = video.requestVideoFrameCallback((now, frame) =>
+              detect(now, frame.presentedFrames),
+            )
             this.cancelFrame = () => video.cancelVideoFrameCallback(id)
           } else {
             const id = requestAnimationFrame((now) => detect(now, video.currentTime))

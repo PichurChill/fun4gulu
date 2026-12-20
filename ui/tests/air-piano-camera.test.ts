@@ -3,6 +3,9 @@ import test from 'node:test'
 import { createJiti } from 'jiti'
 import type { CameraStage, HandFrame } from '../src/games/air-piano/camera.ts'
 import type { HandDetector } from '../src/games/air-piano/runtime.ts'
+import { BandGestures } from '../src/games/air-piano/band-gesture.ts'
+import { LiveComposer } from '../src/games/air-piano/music.ts'
+import { handFixture } from './air-hand-fixture.ts'
 
 const { PianoCamera } = createJiti(import.meta.url)(
   '../src/games/air-piano/camera.ts',
@@ -71,7 +74,7 @@ function rig(videoFrameCallbacks = false) {
         }
       : {}),
   }
-  const detector = {
+  const detector: HandDetector = {
     detectForVideo: () => ({ landmarks: [], handedness: [] }),
     close() {
       detectorClosed++
@@ -147,11 +150,11 @@ function rig(videoFrameCallbacks = false) {
     setClock(time: number) {
       clock = time
     },
-    present(now: number, mediaTime: number) {
+    present(now: number, presentedFrames: number, mediaTime: number) {
       clock = now
       for (const [id, cb] of [...videoFrames]) {
         videoFrames.delete(id)
-        cb(now, { mediaTime } as VideoFrameCallbackMetadata)
+        cb(now, { presentedFrames, mediaTime } as VideoFrameCallbackMetadata)
       }
     },
     async flush() {
@@ -309,15 +312,62 @@ test('processes each distinct presented frame at 30 FPS, not every other frame',
     r.video.readyState = 4
     for (let i = 0; i < 30; i++) {
       assert.equal(r.queuedVideoFrames, 1)
-      r.present(100 + (1000 * i) / 30, i / 30)
+      r.present(100 + (1000 * i) / 30, i + 1, i / 30)
     }
     assert.equal(await started, true)
     assert.equal(r.frames.length, 30)
-    r.present(1100, 29 / 30)
-    assert.equal(r.frames.length, 30, 'unchanged video timestamp must not be analyzed twice')
+    r.present(1100, 30, 29 / 30)
+    assert.equal(r.frames.length, 30, 'the same presented frame must not be analyzed twice')
     r.camera.stop()
     assert.equal(r.queuedVideoFrames, 0)
     assert.equal(r.detectorClosed, 1)
+  } finally {
+    r.dispose()
+  }
+})
+
+test('实时视频时间戳固定时持续识别，手离开超过七秒再挥动仍能演奏吉他', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const r = rig(true)
+  try {
+    const started = r.start()
+    r.media.resolve(r.stream)
+    r.playback.resolve()
+    r.model.resolve(r.detector)
+    await r.flush()
+    r.video.readyState = 4
+    r.detector.detectForVideo = (_, time) => {
+      if (time >= 2000 && time < 10000) return { landmarks: [], handedness: [] }
+      const x = 0.5 + 0.09 * Math.sin((time * Math.PI) / 400)
+      return {
+        landmarks: [[...handFixture('Right', undefined, x).points]],
+        handedness: [[{ categoryName: 'Right', score: 0.98 }]],
+      }
+    }
+    for (let i = 1; i <= 300; i++) {
+      r.setClock(i * 40)
+      t.mock.timers.tick(40)
+      r.present(i * 40, i, 0)
+      if (i === 1) assert.equal(await started, true)
+    }
+    assert.deepEqual(r.errors, [])
+    assert.equal(r.track.readyState, 'live')
+    assert.equal(r.frames.length, 300)
+    const gestures = new BandGestures()
+    const composer = new LiveComposer()
+    const attacks: number[] = []
+    for (const { hands, time } of r.frames) {
+      const { moves } = gestures.update(hands, time, ['guitar'], false)
+      for (const move of moves)
+        composer.conduct(move.player, time / 1000, move.velocity, move.contour, move.pulse)
+      while (composer.next <= time / 1000) {
+        const step = composer.advance(['guitar'])
+        if (step.notes.some((n) => n.instrument === 'guitar')) attacks.push(step.at)
+      }
+    }
+    assert.ok(attacks.some((at) => at < 2))
+    assert.ok(attacks.every((at) => at < 3 || at >= 10))
+    assert.ok(attacks.some((at) => at >= 10))
   } finally {
     r.dispose()
   }
@@ -333,7 +383,7 @@ test('video callback stalls clear hand state once and disconnect after seven sec
     r.model.resolve(r.detector)
     await r.flush()
     r.video.readyState = 4
-    r.present(30, 0)
+    r.present(30, 1, 0)
     assert.equal(await started, true)
     r.setClock(310)
     t.mock.timers.tick(250)
@@ -348,7 +398,7 @@ test('video callback stalls clear hand state once and disconnect after seven sec
     t.mock.timers.tick(250)
     assert.equal(r.queuedVideoFrames, 0)
     assert.equal(r.track.readyState, 'ended')
-    assert.match(String(r.errors[0]), /没有可识别的视频帧/)
+    assert.match(String(r.errors[0]), /画面已停止更新/)
   } finally {
     r.dispose()
   }
