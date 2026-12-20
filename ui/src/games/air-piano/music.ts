@@ -71,11 +71,20 @@ class Part {
   last = -Infinity
   force = 0
   contour = 0
+  private bodyPeriod?: number
   private onset = -Infinity
   private intervals: number[] = []
   private accents = new Map<number, number>()
 
-  move(time: number, force: number, contour: number, tick: number, pulse: boolean) {
+  move(
+    time: number,
+    force: number,
+    contour: number,
+    tick: number,
+    pulse: boolean,
+    bodyPeriod?: number,
+  ) {
+    this.bodyPeriod = bodyPeriod
     if (!pulse && this.last !== -Infinity) {
       this.last = time
       this.force += (force - this.force) * 0.3
@@ -116,7 +125,7 @@ class Part {
     }
   }
   get bpm() {
-    return clamp(60 / this.period, 76, 138)
+    return clamp(60 / (this.bodyPeriod ?? this.period), 76, 138)
   }
   get energy() {
     return this.force * 0.65 + 0.35 * clamp((0.85 - this.period) / 0.65, 0, 1)
@@ -164,8 +173,20 @@ export class LiveComposer {
   private rhythm: number[] = []
   next = Infinity
 
-  conduct(player: number, time: number, force: number, contour: number, pulse = true) {
-    if (!Number.isFinite(time) || !Number.isFinite(force) || !Number.isFinite(contour))
+  conduct(
+    player: number,
+    time: number,
+    force: number,
+    contour: number,
+    pulse = true,
+    bodyPeriod?: number,
+  ) {
+    if (
+      !Number.isFinite(time) ||
+      !Number.isFinite(force) ||
+      !Number.isFinite(contour) ||
+      (bodyPeriod !== undefined && (!Number.isFinite(bodyPeriod) || bodyPeriod <= 0))
+    )
       throw new TypeError('无效的律动数据')
     if (this.next === Infinity) {
       this.next = time + 0.075
@@ -173,7 +194,14 @@ export class LiveComposer {
       this.tempo = 100
       this.parts = [new Part(), new Part()]
     }
-    this.parts[player]!.move(time, clamp(force, 0, 1), clamp(contour, -1, 1), this.tick, pulse)
+    this.parts[player]!.move(
+      time,
+      clamp(force, 0, 1),
+      clamp(contour, -1, 1),
+      this.tick,
+      pulse,
+      bodyPeriod,
+    )
   }
 
   releasePlayer(player: number) {

@@ -1,7 +1,9 @@
-import { createPianoHandTracker, type HandDetector } from './runtime'
+import { createBandTracker, type BandDetector } from './runtime'
 import type { TrackedHand } from './piano-fingers'
+import { readBody, type Body } from './body'
 
-export interface HandFrame {
+export interface BandFrame {
+  bodies: Body[]
   hands: TrackedHand[]
   time: number
 }
@@ -11,7 +13,7 @@ const deadlines = { permission: 45_000, video: 10_000, model: 45_000, 'first-fra
 const timeouts: Record<CameraStage, string> = {
   permission: '还没有收到摄像头权限。请在浏览器允许后重试。',
   video: '摄像头没有输出画面。请关闭占用它的应用后重试。',
-  model: '手部识别模型加载超时。请检查网络后重试，仍卡住可刷新页面。',
+  model: '动作识别模型加载超时。请检查网络后重试，仍卡住可刷新页面。',
   'first-frame': '摄像头没有可识别的视频帧。请重新开启摄像头。',
 }
 export class CameraStartError extends Error {
@@ -67,17 +69,17 @@ const closeStream = (stream: MediaStream) => {
 /** The existing same-origin MediaPipe runtime runs inference on the device. No upload/recording. */
 export class PianoCamera {
   private stream?: MediaStream
-  private detector?: HandDetector
+  private detector?: BandDetector
   private cancelFrame?: () => void
   private watchdog?: ReturnType<typeof setTimeout>
   private attempt?: AbortController
   private video?: HTMLVideoElement
 
-  constructor(private readonly loadDetector = createPianoHandTracker) {}
+  constructor(private readonly loadDetector = createBandTracker) {}
 
   async start(
     video: HTMLVideoElement,
-    onFrame: (frame: HandFrame) => void,
+    onFrame: (frame: BandFrame) => void,
     onError: (error: unknown) => void,
     onStage: (stage: CameraStage) => void,
   ) {
@@ -150,7 +152,7 @@ export class PianoCamera {
           }
           if (!reportedStall && now - lastFreshFrame >= 250) {
             reportedStall = true
-            onFrame({ hands: [], time: now })
+            onFrame({ hands: [], bodies: [], time: now })
           }
           if (!signal.aborted) this.watchdog = setTimeout(checkStall, 250)
         }
@@ -167,6 +169,10 @@ export class PianoCamera {
               lastFreshFrame = performance.now()
               reportedStall = false
               const result = detector.detectForVideo(video, now)
+              const aspect = video.videoWidth / video.videoHeight
+              const bodies = result.poses
+                .map((points) => readBody(points, aspect))
+                .filter((body) => body !== undefined)
               const hands: TrackedHand[] = []
               result.landmarks.forEach((points, i) => {
                 const label = result.handedness[i]?.[0]
@@ -181,10 +187,10 @@ export class PianoCamera {
                   handedness: label.categoryName,
                   points: points.map(({ x, y, z }) => ({ x: 1 - x, y, z })),
                   world: result.worldLandmarks?.[i],
-                  aspect: video.videoWidth / video.videoHeight,
+                  aspect,
                 })
               })
-              onFrame({ hands, time: now })
+              onFrame({ hands, bodies, time: now })
               if (first) {
                 first = false
                 resolve()

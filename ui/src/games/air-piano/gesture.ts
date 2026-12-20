@@ -1,5 +1,4 @@
-import { measurePalm } from './free-swing.ts'
-import type { TrackedHand } from './piano-fingers.ts'
+import { isBowedInstrument, type InstrumentId } from './extra-instruments.ts'
 
 export interface MotionPoint {
   x: number
@@ -48,8 +47,7 @@ export class Motion {
   }
 }
 
-// A camera sees incidental movement as well as deliberate strokes. A reach alone
-// establishes an axis. Returning along it or rounding a curve confirms the rhythm.
+// Instrument strokes can start directly. A free-form wave must first change direction.
 export class HandRhythm {
   private anchor?: MotionPoint
   private extreme?: MotionPoint
@@ -58,8 +56,11 @@ export class HandRhythm {
   private previous?: MotionPoint
   private lastTravel = -Infinity
 
-  update(hand: TrackedHand, time: number) {
-    const palm = measurePalm(hand)
+  update(
+    palm: { x: number; y: number; scale: number } | null,
+    time: number,
+    instrument: InstrumentId,
+  ) {
     if (!palm) {
       this.previous = undefined
       return
@@ -94,17 +95,24 @@ export class HandRhythm {
     if (!this.axis && !this.engaged) {
       const projected =
         ((previous.x - this.anchor.x) * x + (previous.y - this.anchor.y) * y) / travel
-      if (projected < threshold / 2) return
+      if (projected < threshold / 2 || projected >= travel) return
     }
     const pulse = !this.axis
     if (pulse) {
       this.axis = { x: x / travel, y: y / travel }
       this.extreme = point
     }
-    const velocity = (travel * 1000) / ((time - this.anchor.time) * palm.scale)
+    // Measure the stroke itself. Waiting in a ready position adds no travel time.
+    const speedAlongStroke = ((point.x - previous.x) * x + (point.y - previous.y) * y) / travel
+    const velocity = (Math.max(0, speedAlongStroke) * 1000) / ((time - previous.time) * palm.scale)
     this.anchor = point
     this.lastTravel = time
-    if (!this.engaged) return
+    const vertical = Math.abs(y) > Math.abs(x) * 1.25
+    const downbeat = instrument === 'drums' && vertical
+    const strum = instrument === 'guitar' && vertical
+    const bow = isBowedInstrument(instrument) && Math.abs(x) > Math.abs(y) * 1.25
+    if (downbeat && y < 0) return
+    if (!this.engaged && !(bow || ((strum || downbeat) && velocity >= 1.1))) return
     return {
       pulse,
       velocity: Math.min(1, 0.13 + velocity / 10),

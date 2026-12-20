@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createJiti } from 'jiti'
-import type { CameraStage, HandFrame } from '../src/games/air-piano/camera.ts'
-import type { HandDetector } from '../src/games/air-piano/runtime.ts'
+import type { CameraStage, BandFrame } from '../src/games/air-piano/camera.ts'
+import type { BandDetector } from '../src/games/air-piano/runtime.ts'
 import { BandGestures } from '../src/games/air-piano/band-gesture.ts'
 import { LiveComposer } from '../src/games/air-piano/music.ts'
 import { handFixture } from './air-hand-fixture.ts'
@@ -30,10 +30,10 @@ function rig(videoFrameCallbacks = false) {
     Object.defineProperty(globalThis, key, { configurable: true, value })
   }
   const media = deferred<MediaStream>()
-  const model = deferred<HandDetector>()
+  const model = deferred<BandDetector>()
   const playback = deferred<void>()
   const errors: unknown[] = []
-  const frames: HandFrame[] = []
+  const frames: BandFrame[] = []
   const stages: CameraStage[] = []
   let detectorClosed = 0
   let detectorStarted = 0
@@ -74,8 +74,8 @@ function rig(videoFrameCallbacks = false) {
         }
       : {}),
   }
-  const detector: HandDetector = {
-    detectForVideo: () => ({ landmarks: [], handedness: [] }),
+  const detector: BandDetector = {
+    detectForVideo: () => ({ landmarks: [], handedness: [], poses: [] }),
     close() {
       detectorClosed++
     },
@@ -337,9 +337,10 @@ test('实时视频时间戳固定时持续识别，手离开超过七秒再挥�
     await r.flush()
     r.video.readyState = 4
     r.detector.detectForVideo = (_, time) => {
-      if (time >= 2000 && time < 10000) return { landmarks: [], handedness: [] }
+      if (time >= 2000 && time < 10000) return { landmarks: [], handedness: [], poses: [] }
       const x = 0.5 + 0.09 * Math.sin((time * Math.PI) / 400)
       return {
+        poses: [],
         landmarks: [[...handFixture('Right', undefined, x).points]],
         handedness: [[{ categoryName: 'Right', score: 0.98 }]],
       }
@@ -356,8 +357,8 @@ test('实时视频时间戳固定时持续识别，手离开超过七秒再挥�
     const gestures = new BandGestures()
     const composer = new LiveComposer()
     const attacks: number[] = []
-    for (const { hands, time } of r.frames) {
-      const { moves } = gestures.update(hands, time, ['guitar'], false)
+    for (const { hands, time, bodies } of r.frames) {
+      const { moves } = gestures.update(hands, time, ['guitar'], false, bodies)
       for (const move of moves)
         composer.conduct(move.player, time / 1000, move.velocity, move.contour, move.pulse)
       while (composer.next <= time / 1000) {
@@ -388,8 +389,8 @@ test('video callback stalls clear hand state once and disconnect after seven sec
     r.setClock(310)
     t.mock.timers.tick(250)
     assert.deepEqual(r.frames, [
-      { hands: [], time: 30 },
-      { hands: [], time: 310 },
+      { hands: [], bodies: [], time: 30 },
+      { hands: [], bodies: [], time: 310 },
     ])
     r.setClock(580)
     t.mock.timers.tick(250)
@@ -399,6 +400,45 @@ test('video callback stalls clear hand state once and disconnect after seven sec
     assert.equal(r.queuedVideoFrames, 0)
     assert.equal(r.track.readyState, 'ended')
     assert.match(String(r.errors[0]), /画面已停止更新/)
+  } finally {
+    r.dispose()
+  }
+})
+
+test('实时流只有肩肘腕时也能下击，腕部被遮挡后清空轨迹，预览继续', async () => {
+  const r = rig(true)
+  try {
+    const started = r.start()
+    r.media.resolve(r.stream)
+    r.playback.resolve()
+    r.model.resolve(r.detector)
+    await r.flush()
+    r.video.readyState = 4
+    r.detector.detectForVideo = (_, time) => {
+      const joint = (x: number, y: number, visibility = 1) => ({ x, y, z: 0, visibility })
+      const points = Array.from({ length: 33 }, () => joint(0, 0, 0))
+      const dy = time <= 120 ? (time - 40) / 1000 : 0
+      points[11] = joint(0.8, 0.3)
+      points[12] = joint(0.6, 0.3)
+      points[14] = joint(0.63, 0.5 + dy)
+      points[16] = joint(0.64, 0.56 + dy, time === 160 ? 0 : 1)
+      return { landmarks: [], handedness: [], poses: [points] }
+    }
+    for (let i = 1; i <= 6; i++) r.present(i * 40, i, 0)
+    assert.equal(await started, true)
+    const gestures = new BandGestures()
+    const results = r.frames.map((frame) =>
+      gestures.update(frame.hands, frame.time, ['drums'], false, frame.bodies),
+    )
+    assert.equal(results[0]!.cues[0]!.x, 0.36)
+    assert.equal(results[0]!.cues[0]!.fingers, false)
+    assert.deepEqual(
+      results.map((r) => r.moves.length),
+      [0, 0, 1, 0, 0, 0],
+    )
+    assert.equal(results[3]!.cues.length, 0)
+    assert.equal(r.track.readyState, 'live')
+    assert.deepEqual(r.errors, [])
   } finally {
     r.dispose()
   }

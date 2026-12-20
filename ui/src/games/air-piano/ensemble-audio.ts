@@ -64,9 +64,9 @@ export class CloudBand {
     if (ctx === this.context && ctx.state !== 'running') throw new Error('无法开启声音')
   }
 
-  conduct(player: number, force: number, contour: number, pulse = true) {
+  conduct(player: number, force: number, contour: number, pulse = true, bodyPeriod?: number) {
     if (!this.running) return
-    this.composer.conduct(player, this.context!.currentTime, force, contour, pulse)
+    this.composer.conduct(player, this.context!.currentTime, force, contour, pulse, bodyPeriod)
   }
 
   releasePlayer(player: number) {

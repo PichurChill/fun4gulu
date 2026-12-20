@@ -27,18 +27,30 @@ const previewReady = computed(
     state.value === 'ready' ||
     (state.value === 'loading' && ['model', 'first-frame'].includes(cameraStage.value)),
 )
-const cameraStatus = computed(() =>
-  state.value === 'ready'
-    ? hands.value.length
-      ? '看到 ' + hands.value.length + ' 只手 · 试试来回挥手或画圈'
-      : '摄像头已开启 · 请把手放进画面'
-    : {
-        permission: '等待浏览器允许摄像头…',
-        video: '正在连接摄像头画面…',
-        model: '正在加载手部识别，先点乐器也能玩',
-        'first-frame': '模型已加载，正在读取第一帧…',
-      }[cameraStage.value],
-)
+const actionHints: Record<InstrumentId, string> = {
+  piano: '弯曲再伸开手指，像按琴键',
+  guitar: '上下挥动小臂，像扫吉他弦',
+  drums: '抬起手，往下敲鼓',
+  guzheng: '用手指向掌心拨弦',
+  erhu: '左右拉动小臂，像拉二胡',
+  violin: '左右拉动小臂，像拉琴弓',
+  kalimba: '弯一弯拇指，轻拨琴片',
+}
+const cameraStatus = computed(() => {
+  if (state.value !== 'ready')
+    return {
+      permission: '等待浏览器允许摄像头…',
+      video: '正在连接摄像头画面…',
+      model: '正在加载动作识别，先点乐器也能玩',
+      'first-frame': '模型已加载，正在读取第一帧…',
+    }[cameraStage.value]
+  if (!hands.value.length) return '请让肩膀、手肘和手一起入镜'
+  if (duet.value) return '一左一右，跟着节拍挥动手臂'
+  const id = instruments.value[0]!
+  if (['piano', 'guzheng', 'kalimba'].includes(id) && !hands.value.some((h) => h.fingers))
+    return '来回挥手，或让镜头看清手指'
+  return actionHints[id]
+})
 const hands = ref<BandHandCue[]>([])
 const duet = ref(false)
 const instruments = ref<InstrumentId[]>(['piano', 'drums'])
@@ -85,6 +97,7 @@ async function conduct(
   contour: number,
   fromCamera = false,
   pulse = true,
+  bodyPeriod?: number,
 ) {
   active.value[player] = Math.round(force * 4)
   clearTimeout(released[player])
@@ -101,7 +114,7 @@ async function conduct(
     if (!ready || instruments.value[player] !== instrument) return
   }
   if (!mounted || document.hidden || !sound.value) return
-  band.conduct(player, force, contour, pulse)
+  band.conduct(player, force, contour, pulse, bodyPeriod)
   if (!timer) {
     timer = window.setInterval(pump, 24)
     queueMicrotask(pump)
@@ -175,7 +188,7 @@ function cameraError(error: unknown) {
           ? '摄像头正忙，请关闭占用它的应用后重试。'
           : error instanceof CameraStartError
             ? error.message
-            : '手部识别暂时没有准备好。点乐器继续玩，或重新开启摄像头。'
+            : '动作识别暂时没有准备好。点乐器继续玩，或重新开启摄像头。'
 }
 function stopCamera() {
   cameraAttempt++
@@ -198,10 +211,16 @@ async function openCamera() {
     const started = await camera.start(
       video.value!,
       (frame) => {
-        const result = gestures.update(frame.hands, frame.time, instruments.value, duet.value)
+        const result = gestures.update(
+          frame.hands,
+          frame.time,
+          instruments.value,
+          duet.value,
+          frame.bodies,
+        )
         hands.value = result.cues
         for (const move of result.moves)
-          void conduct(move.player, move.velocity, move.contour, true, move.pulse)
+          void conduct(move.player, move.velocity, move.contour, true, move.pulse, move.bodyPeriod)
       },
       (error) => {
         if (isCurrent()) cameraError(error)
@@ -418,15 +437,15 @@ onBeforeUnmount(() => {
         <h2>怎么玩？</h2>
         <p>
           <b>挥一挥</b
-          >　请大人开启摄像头，让手留在画面里。来回挥一挥、画个圈就能起奏，弹指类乐器也能直接动手指。手向上或向右，旋律也会跟着扬起来。
+          >　请大人开启摄像头，尽量让肩膀、手肘和手一起入镜。来回挥手或画圈就能演奏。试试上下扫弦、向下敲鼓、左右拉弓，或对着镜头弹指。
         </p>
         <p>
           <b>带节奏</b
-          >　轻轻慢摆，音乐变舒缓。快速大幅挥手，节奏更紧凑，演奏更有力。停手后，最后的声音会自然淡出。
+          >　演奏时，跟着拍子左右摇摆或上下起伏，乐曲会跟着变快变慢。挥得越快越有力。手停下来，身体还在摇也会渐渐收音。
         </p>
         <p>
           <b>一起玩</b
-          >　只会听到自己演奏的乐器。双人时一左一右，各伸一只手，一起演奏就能合奏。也能直接在舞台或彩色键上滑动，或按键盘
+          >　只会听到自己演奏的乐器。双人时一左一右，一起演奏就能合奏。也能直接在舞台或彩色键上滑动，或按键盘
           A S D F G 和 J K L ; '。
         </p>
         <small
