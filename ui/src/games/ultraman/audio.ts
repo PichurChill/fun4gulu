@@ -529,6 +529,12 @@ export class UltraAudio {
     }
   }
 
+  public playHeroSelection(id: HeroId) {
+    this.unlock()
+    const key = id === 'tiga' ? 'voice-tiga' : id === 'taro' ? 'voice-taro' : 'voice-shuwat'
+    this.playSample(key, { volume: 0.78 })
+  }
+
   private playHeroVoice(style: 'light' | 'heavy' | 'signature', delay = 0, minGapMs = 380) {
     const now = performance.now()
     if (now - this.lastVoiceAt < minGapMs) return

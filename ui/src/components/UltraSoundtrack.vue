@@ -47,7 +47,7 @@ const panel = ref(false)
 const player = ref<HTMLAudioElement>()
 const blocked = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
-let playPromise: Promise<void> | null = null
+let playbackRequest = 0
 
 const BASE_VOLUME = 0.26
 let duckRestoreTimer: number | null = null
@@ -84,33 +84,30 @@ function trackLabel(key: string): string {
 async function syncAudioPlayback() {
   const audio = player.value
   if (!audio) return
-  const src = TRACK_SRCS[track.value]
-  const shouldPlay = Boolean(props.playing && !props.muted && src)
-  if (shouldPlay) {
-    audio.volume = BASE_VOLUME
-    try {
-      playPromise = audio.play()
-      await playPromise
-      blocked.value = false
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
-      blocked.value = true
-    } finally {
-      playPromise = null
-    }
-  } else {
-    if (playPromise) {
-      try {
-        await playPromise
-      } catch {
-        // 忽略挂起播放承诺的拦截异常
-      }
-    }
-    if (!audio.paused) {
-      audio.pause()
-    }
-    blocked.value = false
+  const request = ++playbackRequest
+  blocked.value = false
+  if (!props.playing || props.muted || track.value === 'off') {
+    audio.pause()
+    return
   }
+
+  audio.volume = BASE_VOLUME
+  try {
+    await audio.play()
+  } catch (error) {
+    if (request !== playbackRequest) return
+    if (!(error instanceof DOMException && error.name === 'NotAllowedError')) throw error
+    blocked.value = true
+  }
+}
+
+function unlockPlayback() {
+  if (blocked.value) void syncAudioPlayback()
+}
+
+function selectTrack(key: string) {
+  track.value = key
+  panel.value = false
 }
 
 function handleBgmDuck(e: Event) {
@@ -136,41 +133,30 @@ function handleOutsideClick(e: MouseEvent) {
   }
 }
 
-watch(
-  () => [props.playing, props.muted, track.value],
-  () => {
-    void syncAudioPlayback()
-  },
-)
-
-// 切歌后重置播放位置再按当前状态恢复播放（flush: post 保证 src 已写入 DOM）
-watch(
-  () => track.value,
-  () => {
-    player.value?.load()
-    void syncAudioPlayback()
-  },
-  { flush: 'post' },
-)
+// 等新音源写入后再播放，避免旧曲的播放请求与切歌竞争。
+watch([() => props.playing, () => props.muted, track], syncAudioPlayback, { flush: 'post' })
 
 onMounted(() => {
   void syncAudioPlayback()
   document.addEventListener('pointerdown', handleOutsideClick)
+  document.addEventListener('click', unlockPlayback, true)
+  document.addEventListener('keydown', unlockPlayback, true)
   window.addEventListener('ultra-bgm-duck', handleBgmDuck)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', handleOutsideClick)
+  document.removeEventListener('click', unlockPlayback, true)
+  document.removeEventListener('keydown', unlockPlayback, true)
   window.removeEventListener('ultra-bgm-duck', handleBgmDuck)
   if (duckRestoreTimer !== null) window.clearTimeout(duckRestoreTimer)
-  if (player.value && !player.value.paused) {
-    player.value.pause()
-  }
+  playbackRequest++
+  player.value?.pause()
 })
 </script>
 
 <template>
-  <div ref="rootRef" class="soundtrack" :class="{ inline }">
+  <div ref="rootRef" class="soundtrack" :class="{ inline }" @keydown.esc.stop="panel = false">
     <button
       type="button"
       class="music-toggle"
@@ -186,19 +172,18 @@ onBeforeUnmount(() => {
       <span>{{ t('message.ultramanView.music') }}</span>
     </button>
     <div
-      v-show="panel || blocked"
+      v-if="panel"
       class="music-panel"
       @click.stop
     >
-      <select v-show="panel" v-model="track" :aria-label="t('message.ultramanView.music')">
-        <option v-for="key in ULTRA_TRACK_KEYS" :key="key" :value="key">{{ trackLabel(key) }}</option>
-        <option value="off">{{ t('message.ultramanView.mute') }}</option>
-      </select>
-      <button v-if="blocked" type="button" class="unlock-btn" @click="syncAudioPlayback">
-        <svg class="play-svg" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
-        </svg>
-        <span>{{ t('message.ultramanView.music') }}</span>
+      <button
+        v-for="key in [...ULTRA_TRACK_KEYS, 'off']"
+        :key="key"
+        type="button"
+        :aria-pressed="track === key"
+        @click="selectTrack(key)"
+      >
+        {{ key === 'off' ? t('message.ultramanView.mute') : trackLabel(key) }}
       </button>
     </div>
     <audio
@@ -254,17 +239,14 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.play-svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-}
-
 .music-panel {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 196px;
+  width: min(260px, 68vw);
+  max-height: min(52dvh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   gap: 6px;
   padding: 8px;
@@ -280,28 +262,25 @@ onBeforeUnmount(() => {
   bottom: calc(100% + 6px);
 }
 
-.music-panel select,
-.unlock-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: #27241e;
-  background: #fff2cf;
-  padding: 6px 10px;
-  border: 1px solid #27241e;
-  font-size: 12px;
+.music-panel button {
+  padding: 9px 10px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font-size: 13px;
   font-weight: 800;
+  text-align: left;
+  white-space: normal;
   cursor: pointer;
 }
 
-.unlock-btn {
-  background: #a32718;
-  border: 2px double #f4e3ba;
-  color: #f4e3ba;
+.music-panel button:hover,
+.music-panel button:focus-visible {
+  background: #fff2cf;
 }
 
-.unlock-btn:hover {
-  background: #772014;
+.music-panel button[aria-pressed="true"] {
+  background: #a32718;
+  color: #fff2cf;
 }
 </style>

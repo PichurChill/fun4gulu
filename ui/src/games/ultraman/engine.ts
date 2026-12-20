@@ -87,6 +87,7 @@ const DISC_MAX_COOLDOWN = 1.65
 const BEAM_MAX_COOLDOWN = 1.6
 const HERO_BEAM_WINDUP = 0.12
 const FINISHER_CONTACT_DURATION = 1.76
+const WAVE_RESULT_DURATION = 2.6
 const INPUT_BUFFER_WINDOW = 0.22
 const CAMERA_STRIKE_WINDOW = 0.15
 const SIDE_DODGE_DURATION = 0.52
@@ -2434,21 +2435,34 @@ export class UltramanGameEngine {
     this.effects.spawnHitFlash(center, 0xffffff, 2.8)
     this.effects.flashDynamicLight(center, 0xff7b29, 64, 0.55)
 
-    if (this.waveIndex + 1 >= MONSTER_WAVES.length) {
-      this.phase = 'victory'
-      this.audio.setDangerAlarm(false)
-      this.audio.setChargeHum(0)
-      this.audio.setAmbience(this.arena.getTheme(), false)
-      this.kaiju.root.visible = false
-      this.arena.setCosmicMode(true)
-      this.hero.triggerAction('victory', 10)
-      this.audio.playVictory()
-      this.showBanner('bannerVictory', 3.5)
-    } else {
-      this.phase = 'wave-clear'
-      this.waveTransitionTimer = 2.6
-      this.showBanner('bannerWaveClear', 2.2)
+    this.phase = 'wave-clear'
+    this.battleStage = 'melee'
+    this.waveTransitionTimer = 0
+    this.audio.setDangerAlarm(false)
+    this.audio.setChargeHum(0)
+    this.emitHud()
+  }
+
+  private stepWaveClear(dt: number) {
+    // 倒地事件开始计时，保证击破展示完整播放后才切换场景。
+    if (this.waveTransitionTimer <= 0) return
+    this.waveTransitionTimer -= dt
+    if (this.waveTransitionTimer > 0) return
+
+
+    if (this.waveIndex + 1 < MONSTER_WAVES.length) {
+      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45)
+      void this.loadWave(this.waveIndex + 1)
+      return
     }
+
+    this.phase = 'victory'
+    this.audio.setAmbience(this.arena.getTheme(), false)
+    this.kaiju.root.visible = false
+    this.arena.setCosmicMode(true)
+    this.hero.triggerAction('victory', 10)
+    this.audio.playVictory()
+    this.showBanner('bannerVictory', 3.5)
     this.emitHud()
   }
 
@@ -2889,14 +2903,7 @@ export class UltramanGameEngine {
         this.emitHud()
       }
     } else if (this.phase === 'wave-clear') {
-      this.waveTransitionTimer -= dt
-      if (this.waveTransitionTimer <= 0) {
-        this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45)
-        if (this.heroHp > this.heroMaxHp * 0.3) {
-          this.audio.setDangerAlarm(false)
-        }
-        void this.loadWave(this.waveIndex + 1, false)
-      }
+      this.stepWaveClear(dt)
     } else if (this.phase === 'fighting' && this.gameMode !== 'mocap-test') {
       this.stepCombat(dt, rawDt)
       // Includes shots emitted by advanceEncounter this frame, before effects moves them.
@@ -3328,6 +3335,11 @@ export class UltramanGameEngine {
       this.arena.groundImpact(this.kaiju.currentX, this.kaiju.currentZ, this.elapsedTime, 5.5)
       this.audio.playFootstep(true)
       if (event === 'roar') this.audio.playRoar()
+      if (event === 'collapse') {
+        this.waveTransitionTimer = WAVE_RESULT_DURATION
+        this.showBanner('bannerWaveClear', WAVE_RESULT_DURATION)
+        this.emitHud()
+      }
     } else if (event === 'strike') {
       if (fight.attack === 'fireball') {
         this.effects.spawnKaijuFireball(

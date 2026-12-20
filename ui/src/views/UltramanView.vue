@@ -198,6 +198,7 @@ watch(
   () => hud.phase,
   (p) => {
     poseTracker.setHighIntensityCombat(p === 'fighting')
+    if (p === 'wave-clear') clearHeldControls()
   },
 )
 
@@ -658,16 +659,16 @@ function downloadVictoryPhoto() {
 }
 
 function selectHero(id: HeroId) {
+  engine?.audio.playHeroSelection(id)
   if (selectedHero.value === id) return
   selectedHero.value = id
-  engine?.audio.unlock()
   void engine?.setHero(id)
 }
 
 function selectHero2(id: HeroId) {
+  engine?.audio.playHeroSelection(id)
   if (selectedHero2.value === id) return
   selectedHero2.value = id
-  engine?.audio.unlock()
   void engine?.setPreviewHero2(id)
 }
 
@@ -1372,7 +1373,7 @@ onUnmounted(() => {
             <span class="mini-spinner" />
             {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
-          <UltraSoundtrack v-model:track="soundtrack" inline :playing="false" :muted="muted" />
+          <UltraSoundtrack v-model:track="soundtrack" inline playing :muted="muted" />
           <button type="button" class="tac-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
           </button>
@@ -1958,6 +1959,7 @@ onUnmounted(() => {
         </div>
 
         <div class="hud-top-right">
+          <UltraSoundtrack v-model:track="soundtrack" inline :playing="!showBattleMenu" :muted="muted" />
           <div class="battle-menu-wrap">
             <button
               type="button"
@@ -1983,7 +1985,6 @@ onUnmounted(() => {
                 <strong>{{ t(`message.ultramanView.arenas.${hud.activeTheme}`) }}</strong>
               </button>
               <div class="menu-item-row">
-                <UltraSoundtrack v-model:track="soundtrack" inline :playing="isPlaying && !showBattleMenu" :muted="muted" />
                 <button type="button" class="tac-btn compact-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
                   {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
                 </button>
@@ -2022,7 +2023,14 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="hud-notices">
+      <div v-if="hud.phase === 'wave-clear'" class="wave-result" role="status">
+        <div v-if="hud.activeSkillBannerKey === 'bannerWaveClear'" class="wave-stamp">
+          <span>{{ currentMonsterName }}</span>
+          <strong>K.O.</strong>
+          <span>{{ t('message.ultramanView.banners.bannerWaveClear') }}</span>
+        </div>
+      </div>
+      <div v-else class="hud-notices">
         <div v-if="!hasCenterActionHud && hud.warningTextKey" class="hazard-banner">
           <div class="hazard-text">{{ warningMessage }}</div>
           <div class="hazard-progress-bg">
@@ -2047,7 +2055,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 对波、角力与终结光线引导条 -->
-      <div class="hud-mid-dock">
+      <div v-if="hud.phase !== 'wave-clear'" class="hud-mid-dock">
         <!-- 宿命双光线对波拔河仪 -->
         <div
           v-if="hud.beamClashActive"
@@ -2166,7 +2174,7 @@ onUnmounted(() => {
         </button>
       </div>
       <!-- 底部区域：左下紧凑计时器装甲仪 + 右下动态动作教学引导卡（/键盘操控台） -->
-      <div class="hud-bottom">
+      <div v-if="hud.phase !== 'wave-clear'" class="hud-bottom">
         <div class="hero-cockpit-panel">
           <div class="color-timer" :class="[hud.heroId, { danger: hud.timerDanger }]">
             <div class="color-timer-ring" />

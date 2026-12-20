@@ -47,7 +47,7 @@
 }
 .console-shell .tac-btn:hover, .console-shell :deep(.music-toggle:hover), .step-crumb:hover { color: var(--red); }
 .console-shell :deep(.note-svg) { color: inherit; }
-.console-shell :deep(.music-panel), .console-shell :deep(.music-panel select) {
+.console-shell :deep(.music-panel) {
   background: var(--paper);
   color: var(--ink);
   border: 1px solid var(--ink);
