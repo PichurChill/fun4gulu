@@ -4,12 +4,14 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { SOLO_HERO_MAX_HP, UltramanGameEngine } from '@/games/ultraman/engine'
-import UltraSoundtrack, { randomUltraTrack } from '@/components/UltraSoundtrack.vue'
+import UltraSoundtrack, { randomUltraTrack, rotateUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
+import UltraQualityPicker from '@/components/UltraQualityPicker.vue'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import type { TrackedPose } from '@/games/ultraman/poseTracker'
+import { loadQualityPreset, saveQualityPreset, type QualityPreset } from '@/games/ultraman/renderBudget'
 import type {
   BattleHudState,
   CombatStyle,
@@ -63,6 +65,7 @@ const SCENE_THEMES: SceneTheme[] = ['auto', 'city', 'seaside', 'mountain', 'volc
 const CONCRETE_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'volcano']
 const muted = ref(false)
 const soundtrack = ref(randomUltraTrack())
+const qualityPreset = ref<QualityPreset>(loadQualityPreset())
 const showSkeleton = ref(true)
 const radarExpanded = ref(false)
 const radarMinimized = ref(false)
@@ -293,11 +296,14 @@ const stageArenaChoices = computed<SceneTheme[]>(() =>
   playerCount.value === 2 ? CONCRETE_THEMES : SCENE_THEMES,
 )
 
+const radarCollapsed = computed(() => radarMinimized.value && !showBattleMenu.value)
+
 const camFrameMode = computed(() => {
   if (selectedMode.value !== 'camera') return 'hidden'
   if (hud.phase === 'calibrating' || hud.phase === 'transform') return 'transform-stage'
   if (hud.phase === 'victory' && !photoDataUrl.value) return 'victory-photo'
   if (isPlaying.value) {
+    if (showBattleMenu.value) return 'pause-preview'
     if (radarMinimized.value) return 'battle-minimized'
     return radarExpanded.value ? 'battle-expanded' : 'battle-compact'
   }
@@ -419,7 +425,7 @@ const floatTimers = new Map<number, number>()
 function paintRadar() {
   radarFrame = null
   const canvas = poseCanvasRef.value
-  if (!canvas || !latestRadar || radarMinimized.value || document.hidden) return
+  if (!canvas || !latestRadar || radarCollapsed.value || document.hidden) return
   const { pose, width, height } = latestRadar
   lastRadarPaint = performance.now()
   if (width > 0 && height > 0) {
@@ -441,12 +447,17 @@ function paintRadar() {
 }
 
 function scheduleRadar(force = false) {
-  if (radarMinimized.value || radarFrame !== null || !latestRadar) return
+  if (radarCollapsed.value || radarFrame !== null || !latestRadar) return
   if (!force && compactRadar && performance.now() - lastRadarPaint < 46) return
   radarFrame = requestAnimationFrame(paintRadar)
 }
 
-watch([radarMinimized, showSkeleton], () => scheduleRadar(true))
+watch([radarCollapsed, showSkeleton], () => scheduleRadar(true))
+
+watch(qualityPreset, (preset) => {
+  saveQualityPreset(preset)
+  engine?.setQualityPreset(preset)
+})
 
 poseTracker.onPoses = (poses, now, width, height) => {
   const primary = poses[0] ?? null
@@ -503,13 +514,19 @@ function stopCameraTracking() {
   }
 }
 
-// 进入胜利合影阶段时自动开启 3-2-1 拍照倒计时（摄像头模式）
+// 进入胜利合影阶段时自动开启 3-2-1 拍照倒计时（摄像头模式），并在每次打完后自动换新战斗曲
 watch(
   () => hud.phase,
-  (next) => {
+  (next, prev) => {
     clearPhotoTimers()
     photoDataUrl.value = null
     if (!isPlaying.value) showBattleMenu.value = false
+    const finishedWave =
+      prev === 'wave-clear' &&
+      (next === 'loading' || next === 'intro' || next === 'fighting' || next === 'menu')
+    if (finishedWave || next === 'victory' || next === 'defeat') {
+      soundtrack.value = rotateUltraTrack(soundtrack.value)
+    }
     if (next === 'victory' && selectedMode.value === 'camera') {
       startPhotoCountdown()
     } else if (next === 'defeat') {
@@ -1158,6 +1175,7 @@ function initializeBattleStage() {
     },
   })
 
+  engine.setQualityPreset(qualityPreset.value)
   engine.setMuted(muted.value)
   void engine.preloadBaseAssets()
 }
@@ -1238,7 +1256,7 @@ onUnmounted(() => {
                 : t('message.ultramanView.bodySyncNone')
           }}
         </span>
-        <div class="radar-header-actions">
+        <div v-if="!showBattleMenu" class="radar-header-actions">
           <button
             v-if="!radarMinimized"
             type="button"
@@ -1258,8 +1276,8 @@ onUnmounted(() => {
       </div>
       <div
         class="radar-viewport"
-        :class="{ collapsed: isPlaying && radarMinimized }"
-        :style="isPlaying && !radarMinimized ? { '--radar-aspect': camAspect } : undefined"
+        :class="{ collapsed: isPlaying && radarCollapsed }"
+        :style="isPlaying && !radarCollapsed ? { '--radar-aspect': camAspect } : undefined"
       >
         <video ref="videoRef" autoplay playsinline muted class="radar-video" />
         <canvas ref="poseCanvasRef" width="320" height="240" class="radar-skeleton" />
@@ -1267,9 +1285,15 @@ onUnmounted(() => {
           {{ photoCountdown }}
         </div>
       </div>
-      <div v-if="isPlaying && selectedMode === 'camera' && !radarMinimized" class="radar-footer" :class="{ tracked: hud.tracking }">
+      <div v-if="isPlaying && selectedMode === 'camera' && !radarCollapsed" class="radar-footer" :class="{ tracked: hud.tracking }">
         <span class="radar-dot" />
-        <span class="radar-hint">{{ t(`message.ultramanView.hints.${hud.poseHintKey}`) }}</span>
+        <span class="radar-hint">
+          {{
+            showBattleMenu && hud.tracking
+              ? t(`message.ultramanView.distanceHints.${hud.distanceHint}`)
+              : t(`message.ultramanView.hints.${hud.poseHintKey}`)
+          }}
+        </span>
       </div>
       <div v-if="isPlaying && hud.chargeKind && hud.chargeProgress > 0.05" class="radar-charge-track">
         <div
@@ -1373,6 +1397,7 @@ onUnmounted(() => {
             <span class="mini-spinner" />
             {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
+          <UltraQualityPicker v-model:quality="qualityPreset" />
           <UltraSoundtrack v-model:track="soundtrack" inline playing :muted="muted" />
           <button type="button" class="tac-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
@@ -1837,6 +1862,7 @@ onUnmounted(() => {
           >
             {{ t('message.ultramanView.skeleton') }}
           </button>
+          <UltraQualityPicker v-model:quality="qualityPreset" />
           <button type="button" class="tac-btn danger" @click="handleExitToMenu">
             {{ t('message.ultramanView.stop') }}
           </button>
@@ -1974,51 +2000,6 @@ onUnmounted(() => {
               </svg>
               <span>{{ t('message.ultramanView.pause') }}</span>
             </button>
-            <UltraBattlePause :open="showBattleMenu" @resume="setBattlePaused(false)" @exit="handleExitToMenu">
-              <button type="button" class="menu-item-btn" @click="cycleActiveArena">
-                <span class="inline-svg-label">
-                  <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
-                  </svg>
-                  {{ t('message.ultramanView.selectArena') }}
-                </span>
-                <strong>{{ t(`message.ultramanView.arenas.${hud.activeTheme}`) }}</strong>
-              </button>
-              <div class="menu-item-row">
-                <button type="button" class="tac-btn compact-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
-                  {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
-                </button>
-              </div>
-              <button
-                v-if="selectedMode === 'camera'"
-                type="button"
-                class="menu-item-btn"
-                @click="handleRecenter"
-              >
-                <span class="inline-svg-label">
-                  <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="8" />
-                    <circle cx="12" cy="12" r="2" />
-                  </svg>
-                  {{ t('message.ultramanView.recenter') }}
-                </span>
-              </button>
-              <button
-                v-if="selectedMode === 'camera'"
-                type="button"
-                class="menu-item-btn"
-                :class="{ active: showSkeleton }"
-                @click="showSkeleton = !showSkeleton"
-              >
-                <span class="inline-svg-label">
-                  <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-                  </svg>
-                  {{ t('message.ultramanView.skeleton') }}
-                </span>
-                <strong>{{ showSkeleton ? 'ON' : 'OFF' }}</strong>
-              </button>
-            </UltraBattlePause>
           </div>
         </div>
       </div>
@@ -2414,6 +2395,59 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- ================= 战斗暂停设置（位于顶层，与体感取景窗同级避免被遮罩压暗） ================= -->
+    <UltraBattlePause
+      :open="showBattleMenu"
+      :has-camera="selectedMode === 'camera'"
+      @resume="setBattlePaused(false)"
+      @exit="handleExitToMenu"
+    >
+      <UltraQualityPicker v-model:quality="qualityPreset" variant="inline" />
+      <button type="button" class="menu-item-btn" @click="cycleActiveArena">
+        <span class="inline-svg-label">
+          <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+          </svg>
+          {{ t('message.ultramanView.selectArena') }}
+        </span>
+        <strong>{{ t(`message.ultramanView.arenas.${hud.activeTheme}`) }}</strong>
+      </button>
+      <div class="menu-item-row">
+        <button type="button" class="tac-btn compact-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
+          {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
+        </button>
+      </div>
+      <button
+        v-if="selectedMode === 'camera'"
+        type="button"
+        class="menu-item-btn"
+        @click="handleRecenter"
+      >
+        <span class="inline-svg-label">
+          <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="8" />
+            <circle cx="12" cy="12" r="2" />
+          </svg>
+          {{ t('message.ultramanView.recenter') }}
+        </span>
+      </button>
+      <button
+        v-if="selectedMode === 'camera'"
+        type="button"
+        class="menu-item-btn"
+        :class="{ active: showSkeleton }"
+        @click="showSkeleton = !showSkeleton"
+      >
+        <span class="inline-svg-label">
+          <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+          </svg>
+          {{ t('message.ultramanView.skeleton') }}
+        </span>
+        <strong>{{ showSkeleton ? 'ON' : 'OFF' }}</strong>
+      </button>
+    </UltraBattlePause>
 
     <!-- ================= 幕 5：胜利星海合影 & S/A/B/C 战评勋章 ================= -->
     <div v-if="hud.phase === 'victory'" class="victory-photo-shell">

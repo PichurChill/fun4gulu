@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BattleRenderBudget, renderSettings, shouldRenderBattleFrame } from '../src/games/ultraman/renderBudget.ts'
+import {
+  BattleRenderBudget,
+  renderSettings,
+  resolveQualitySettings,
+  shouldRenderBattleFrame,
+} from '../src/games/ultraman/renderBudget.ts'
 
 test('iPhone 大视口只使用像素预算，台式机保持原渲染配置', () => {
   const pixels = 430 * 932
@@ -52,4 +57,30 @@ test('高速移动端保留约 60 次绘制，60/90Hz 不跳帧，桌面不受�
     assert.equal(shouldRenderBattleFrame('balanced', ms, ms), true)
   }
   assert.equal(shouldRenderBattleFrame('desktop', 8.33, 8.33), true)
+})
+
+test('画质档位：手机超清跑满原生像素，高清均衡清晰，流畅关闭辉光，桌面不降质', () => {
+  const autoPhone = resolveQualitySettings('auto', 'balanced', 932, 430, 3)
+  assert.deepEqual(autoPhone, renderSettings('balanced', 932, 430, 3))
+
+  const smoothPhone = resolveQualitySettings('performance', 'quality', 932, 430, 3)
+  assert.equal(smoothPhone.dpr, 1)
+  assert.equal(smoothPhone.bloom, 0)
+
+  const hdPhone = resolveQualitySettings('high', 'performance', 932, 430, 3)
+  assert.equal(hdPhone.dpr, 2)
+  assert.equal(hdPhone.shadowMs, 0)
+  assert.ok(hdPhone.bloom > 0)
+
+  const ultraPhone = resolveQualitySettings('ultra', 'performance', 844, 390, 3)
+  assert.equal(ultraPhone.dpr, 3)
+  assert.equal(ultraPhone.shadowMs, 0)
+  assert.equal(ultraPhone.bloom, 0.5)
+
+  const ultraProMax = resolveQualitySettings('ultra', 'performance', 932, 430, 3)
+  assert.ok(ultraProMax.dpr > 2.99)
+  assert.equal(ultraProMax.shadowMs, 0)
+
+  const ultraDesktop = resolveQualitySettings('ultra', 'desktop', 1920, 1080, 2)
+  assert.deepEqual(ultraDesktop, { dpr: 2, bloom: 0.5, shadowMs: 0 })
 })

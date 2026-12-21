@@ -237,6 +237,67 @@
   transform: none;
 }
 
+/* 暂停调摄像头预览：置顶于暂停遮罩（z-index: 90）之上并放大，横屏居右、竖屏居上 */
+.shared-cam-dock.battle-mini.pause-preview,
+.shared-cam-dock.battle-mini.coop-cam-dock.pause-preview {
+  z-index: 96;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: var(--shadow-lg);
+}
+
+@media (orientation: landscape) {
+  .shared-cam-dock.battle-mini.pause-preview,
+  .shared-cam-dock.battle-mini.coop-cam-dock.pause-preview {
+    inset: 50% max(4vw, 22px) auto auto;
+    width: min(440px, 46vw);
+    max-height: 70dvh;
+    transform: translateY(-50%);
+  }
+}
+
+@media (orientation: portrait) {
+  .shared-cam-dock.battle-mini.pause-preview,
+  .shared-cam-dock.battle-mini.coop-cam-dock.pause-preview {
+    inset: max(14px, env(safe-area-inset-top)) auto auto 50%;
+    width: min(360px, 88vw);
+    max-height: 34dvh;
+    transform: translateX(-50%);
+  }
+}
+
+.pause-slot-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 10px;
+  background: var(--paper-bright);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pause-slot-btn:hover,
+.pause-slot-btn.active {
+  background: var(--ink);
+  color: var(--paper-bright);
+}
+
+.pause-slot-btn strong {
+  color: var(--red);
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.pause-slot-btn:hover strong,
+.pause-slot-btn.active strong {
+  color: var(--paper);
+}
+
 .cam-video {
   display: block;
   width: 100%;

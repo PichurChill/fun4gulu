@@ -2,11 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import UltraSoundtrack from '@/components/UltraSoundtrack.vue'
+import UltraSoundtrack, { randomUltraTrack, rotateUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
+import UltraQualityPicker from '@/components/UltraQualityPicker.vue'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
+import { loadQualityPreset, saveQualityPreset, type QualityPreset } from '@/games/ultraman/renderBudget'
 import {
   COOP_MONSTER_HP_MUL,
   UltramanSplitPvpEngine,
@@ -45,6 +47,8 @@ const slots: readonly PvpSlot[] = [0, 1]
 const foreground = ref(!document.hidden)
 const paused = ref(false)
 const muted = ref(false)
+const soundtrack = ref(randomUltraTrack())
+const qualityPreset = ref<QualityPreset>(loadQualityPreset())
 const showSkeleton = ref(true)
 const showKeyGuide = ref(false)
 const startingCamera = ref(false)
@@ -192,10 +196,22 @@ watch(
   { flush: 'sync' },
 )
 
+watch(qualityPreset, (preset) => {
+  saveQualityPreset(preset)
+  engine?.setQualityPreset(preset)
+})
+
 watch(
   () => hud.phase,
-  (p) => {
+  (p, prev) => {
     tracker.setHighIntensityCombat(p === 'fighting')
+    const finishedCoopWave =
+      hud.splitMode === 'coop' &&
+      prev === 'round-ko' &&
+      (p === 'loading' || p === 'round-intro' || p === 'fighting')
+    if (finishedCoopWave || p === 'match-over') {
+      soundtrack.value = rotateUltraTrack(soundtrack.value)
+    }
     if (p === 'match-over' || p === 'menu') {
       tracker.stop(videoRef.value)
       tracked.value = [false, false]
@@ -209,7 +225,7 @@ tracker.onError = (err) => {
 }
 
 tracker.onPoses = (poses, now, width, height) => {
-  if (!foreground.value || paused.value) return
+  if (!foreground.value) return
   const lanes = slots.map((i) => poses.filter((p) => (p.mirroredCenterX < 0.5 ? 0 : 1) === i))
   // 同区出现两人时没有可靠归属，等双方重新分开再接收动作。
   tracked.value = [lanes[0]!.length === 1, lanes[1]!.length === 1]
@@ -243,7 +259,8 @@ tracker.onPoses = (poses, now, width, height) => {
     }
   }
 
-  if (!isBattleStage.value) return
+  // 暂停期间持续刷新镜头画面与双人骨骼，但屏蔽战斗指令喂入
+  if (!isBattleStage.value || paused.value) return
   slots.forEach((i) => {
     const pose = tracked.value[i] ? lanes[i]?.[0] : null
     engine?.feedPlayerPose(
@@ -471,6 +488,7 @@ onMounted(() => {
       floatTimers.set(evt.id, timer)
     },
   })
+  engine.setQualityPreset(qualityPreset.value)
   document.addEventListener('visibilitychange', syncVisibility)
   window.addEventListener('blur', pauseOnBlur)
   window.addEventListener('keydown', handleKeyEvent)
@@ -573,7 +591,8 @@ onBeforeUnmount(() => {
             }}
           </span>
         </div>
-        <UltraSoundtrack inline :playing="isBattleStage && engineActive" :muted="muted" />
+        <UltraQualityPicker v-model:quality="qualityPreset" />
+        <UltraSoundtrack v-model:track="soundtrack" inline :playing="isBattleStage && engineActive" :muted="muted" />
         <button type="button" class="tac-btn" @click="toggleMute">
           {{ msg(muted ? 'mute' : 'unmute') }}
         </button>
@@ -607,7 +626,25 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
-    <UltraBattlePause :open="paused" @resume="paused = false" @exit="handleExitToMenu" />
+    <UltraBattlePause :open="paused" :has-camera="mode === 'camera'" @resume="paused = false" @exit="handleExitToMenu">
+      <UltraQualityPicker v-model:quality="qualityPreset" variant="inline" />
+      <button type="button" class="pause-slot-btn" role="switch" :aria-checked="!muted" @click="toggleMute">
+        {{ msg(muted ? 'mute' : 'unmute') }}
+      </button>
+      <button v-if="mode === 'camera'" type="button" class="pause-slot-btn" @click="handleRecenter">
+        {{ msg('recenter') }}
+      </button>
+      <button
+        v-if="mode === 'camera'"
+        type="button"
+        class="pause-slot-btn"
+        :class="{ active: showSkeleton }"
+        @click="showSkeleton = !showSkeleton"
+      >
+        <span>{{ msg('skeleton') }}</span>
+        <strong>{{ showSkeleton ? 'ON' : 'OFF' }}</strong>
+      </button>
+    </UltraBattlePause>
 
     <!-- 共享单场景双视口 3D WebGL 舞台 -->
     <div ref="stageRef" class="pvp-stage-canvas" />
@@ -618,6 +655,7 @@ onBeforeUnmount(() => {
       :class="{
         'battle-mini': isBattleStage && mode === 'camera',
         'coop-cam-dock': hud.splitMode === 'coop',
+        'pause-preview': isBattleStage && paused && mode === 'camera',
       }"
     >
       <video ref="videoRef" muted autoplay playsinline class="cam-video" />

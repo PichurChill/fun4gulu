@@ -22,6 +22,12 @@ import { HeroController } from './hero'
 import humanoidMotions from './humanoidMotions.json'
 import { canTrackFeet } from './jump'
 import { KaijuController, MONSTER_WAVES } from './monsters'
+import {
+  loadQualityPreset,
+  resolveQualitySettings,
+  saveQualityPreset,
+  type QualityPreset,
+} from './renderBudget'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   CombatStyle,
@@ -265,6 +271,7 @@ export class UltramanSplitPvpEngine {
   private fullWidth = 1280
   private fullHeight = 720
   private portraitSplit = false
+  private qualityPreset: QualityPreset = loadQualityPreset()
   private readonly tmpZeroVec = new THREE.Vector3()
   private readonly tmpOppEmit = new THREE.Vector3()
   private readonly tmpBeamMid = new THREE.Vector3()
@@ -294,7 +301,14 @@ export class UltramanSplitPvpEngine {
       alpha: false,
       powerPreference: 'high-performance',
     })
-    const dpr = Math.min(window.devicePixelRatio, 2)
+    const initialSettings = resolveQualitySettings(
+      this.qualityPreset,
+      'desktop',
+      this.fullWidth,
+      this.fullHeight,
+      window.devicePixelRatio || 1,
+    )
+    const dpr = initialSettings.dpr
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(this.fullWidth, this.fullHeight)
     this.renderer.shadowMap.enabled = true
@@ -460,24 +474,61 @@ export class UltramanSplitPvpEngine {
     }
   }
 
+  public getQualityPreset(): QualityPreset {
+    return this.qualityPreset
+  }
+
+  public setQualityPreset(preset: QualityPreset): void {
+    if (this.qualityPreset === preset) return
+    this.qualityPreset = preset
+    saveQualityPreset(preset)
+    this.handleResize()
+    if (!this.disposed && this.paused && !document.hidden) {
+      this.renderSplitViews()
+    }
+  }
+
   private handleResize() {
     if (this.disposed) return
     this.fullWidth = Math.max(2, this.container.clientWidth || window.innerWidth)
     this.fullHeight = Math.max(2, this.container.clientHeight || window.innerHeight)
     this.portraitSplit = this.fullHeight > this.fullWidth
-    this.renderer.setSize(this.fullWidth, this.fullHeight)
 
-    this.menuComposer.setSize(this.fullWidth, this.fullHeight)
-    this.menuBloom.setSize(
-      Math.max(1, Math.floor(this.fullWidth * 0.5)),
-      Math.max(1, Math.floor(this.fullHeight * 0.5)),
+    const settings = resolveQualitySettings(
+      this.qualityPreset,
+      'desktop',
+      this.fullWidth,
+      this.fullHeight,
+      window.devicePixelRatio || 1,
     )
+    this.renderer.setPixelRatio(settings.dpr)
+    this.renderer.setSize(this.fullWidth, this.fullHeight)
+    this.renderer.domElement.dataset.renderTier = this.qualityPreset
+    this.renderer.domElement.dataset.renderScale = settings.dpr.toFixed(2)
+
+    const bloomEnabled = settings.bloom > 0
+    this.menuComposer.setPixelRatio(settings.dpr)
+    this.menuComposer.setSize(this.fullWidth, this.fullHeight)
+    this.menuBloom.enabled = bloomEnabled
+    if (bloomEnabled) {
+      this.menuBloom.setSize(
+        Math.max(1, Math.floor(this.fullWidth * settings.bloom)),
+        Math.max(1, Math.floor(this.fullHeight * settings.bloom)),
+      )
+    }
 
     const sw = this.portraitSplit ? this.fullWidth : Math.max(2, Math.floor(this.fullWidth * 0.5))
     const sh = this.portraitSplit ? Math.max(2, Math.floor(this.fullHeight * 0.5)) : this.fullHeight
     for (let i = 0; i < 2; i++) {
+      this.splitComposers[i]!.setPixelRatio(settings.dpr)
       this.splitComposers[i]!.setSize(sw, sh)
-      this.splitBlooms[i]!.setSize(Math.max(1, Math.floor(sw * 0.5)), Math.max(1, Math.floor(sh * 0.5)))
+      this.splitBlooms[i]!.enabled = bloomEnabled
+      if (bloomEnabled) {
+        this.splitBlooms[i]!.setSize(
+          Math.max(1, Math.floor(sw * settings.bloom)),
+          Math.max(1, Math.floor(sh * settings.bloom)),
+        )
+      }
     }
   }
 

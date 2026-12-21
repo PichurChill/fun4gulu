@@ -28,7 +28,14 @@ import type { HeroFormSpec, HeroId, HeroProfile } from './heroes'
 import { KaijuController, MONSTER_WAVES } from './monsters'
 import { PHOTON_EDGE_WINDUP } from './poseLibrary'
 import { ConfirmedPunchChain } from './punchChain'
-import { BattleRenderBudget, renderSettings, shouldRenderBattleFrame } from './renderBudget'
+import {
+  BattleRenderBudget,
+  loadQualityPreset,
+  resolveQualitySettings,
+  saveQualityPreset,
+  shouldRenderBattleFrame,
+  type QualityPreset,
+} from './renderBudget'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, type TimedStrike } from './strikeTiming'
 import type {
   ActionGuideKind,
@@ -120,6 +127,7 @@ export class UltramanGameEngine {
   private readonly bloomPass: UnrealBloomPass | MobileBloomOutput
   private readonly outputPass?: OutputPass
   private readonly renderBudget: BattleRenderBudget
+  private qualityPreset: QualityPreset = loadQualityPreset()
   private viewportSettings = { dpr: 1, bloom: 0.5, shadowMs: 0 }
   private lastShadowRender = -Infinity
   private lastSceneRender = -Infinity
@@ -382,20 +390,39 @@ export class UltramanGameEngine {
     return this.renderer.domElement
   }
 
+  public getQualityPreset(): QualityPreset {
+    return this.qualityPreset
+  }
+
+  public setQualityPreset(preset: QualityPreset): void {
+    if (this.qualityPreset === preset) return
+    this.qualityPreset = preset
+    saveQualityPreset(preset)
+    this.renderBudget.resetSamples()
+    this.applyRenderSettings(this.viewportWidth, this.viewportHeight)
+    // 暂停或静止帧下切换画质时立即重绘，避免重建缓冲区后黑屏并实时反映清晰度变化
+    if (!this.disposed && !document.hidden) {
+      this.renderScene(performance.now(), true)
+    }
+  }
+
   private applyRenderSettings(w: number, h: number): void {
     const tier = this.renderBudget.tier
-    const settings = renderSettings(tier, w, h, window.devicePixelRatio)
+    const settings = resolveQualitySettings(this.qualityPreset, tier, w, h, window.devicePixelRatio)
     this.viewportSettings = settings
+    this.renderer.shadowMap.autoUpdate = settings.shadowMs === 0
     this.renderer.setDrawingBufferSize(w, h, settings.dpr)
     // 低档直接绘制仍使用同一套材质、光照和色调映射，只省去全屏 Bloom/合成。
     if (settings.bloom > 0) {
-      if (this.composer.readBuffer.width !== Math.floor(w * settings.dpr) || this.composer.readBuffer.height !== Math.floor(h * settings.dpr)) {
-        this.composer.setPixelRatio(settings.dpr)
-        this.composer.setSize(w, h)
+      const bufW = Math.max(1, Math.floor(w * settings.dpr))
+      const bufH = Math.max(1, Math.floor(h * settings.dpr))
+      if (this.composer.readBuffer.width !== bufW || this.composer.readBuffer.height !== bufH) {
+        this.composer.setPixelRatio(1)
+        this.composer.setSize(bufW, bufH)
       }
       this.bloomPass.setSize(Math.max(1, Math.floor(w * settings.bloom)), Math.max(1, Math.floor(h * settings.bloom)))
     }
-    this.renderer.domElement.dataset.renderTier = tier
+    this.renderer.domElement.dataset.renderTier = this.qualityPreset === 'auto' ? tier : this.qualityPreset
     this.renderer.domElement.dataset.renderScale = settings.dpr.toFixed(2)
     this.lastShadowRender = -Infinity
   }
@@ -1197,7 +1224,7 @@ export class UltramanGameEngine {
     laneCenter?: number,
     hands?: HandLandmarksInput | null,
   ) {
-    if (this.controlMode !== 'camera' || this.paused) return
+    if (this.controlMode !== 'camera') return
     const allowSpecials = this.gameMode === 'mocap-test' || this.combatStyle === 'full'
     const canTriggerBeam =
       this.phase === 'fighting' &&
@@ -1222,6 +1249,17 @@ export class UltramanGameEngine {
     )
     this.gestureTracking = snap.tracking
     const fullBody = snap.coverage === 'full' && canTrackFeet(landmarks)
+    if (this.paused) {
+      // 暂停期间仅刷新入镜范围与站位反馈，方便调整摄像头角度，不驱动角色动作或触发招式
+      this.feetTracked = fullBody
+      this.gestureCoverage = fullBody ? 'full' : snap.tracking ? 'upper' : 'none'
+      this.gestureDistanceHint = snap.distanceHint
+      this.gestureActiveCue = 'none'
+      this.gestureMirroredX = snap.mirroredCenterX
+      this.gestureHintKey = snap.tracking ? 'hintReady' : 'hintStandCenter'
+      this.emitHud()
+      return
+    }
     const physicalKick = fullBody && this.feetTracked ? snap.kick : null
     if (this.bufferedInput?.camera && (
       !snap.tracking || snap.guard || snap.typeTrigger || snap.beamTrigger || snap.discTrigger ||
@@ -2698,7 +2736,8 @@ export class UltramanGameEngine {
       if (resized && !document.hidden) this.renderScene(now, true)
       return
     }
-    const qualityChanged = !resized && this.assetsReady && this.switchingTarget === null
+    const qualityChanged = !resized && this.qualityPreset === 'auto'
+      && this.assetsReady && this.switchingTarget === null
       && this.renderBudget.observe(deltaMs)
     if (qualityChanged) {
       this.applyRenderSettings(this.viewportWidth, this.viewportHeight)

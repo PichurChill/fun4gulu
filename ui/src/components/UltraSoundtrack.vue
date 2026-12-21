@@ -1,31 +1,11 @@
 <script lang="ts">
-/** 战斗曲曲目键序列（原创曲 + 初代→盖亚主题曲/战斗配乐），供选单渲染与随机默认曲目 */
-export const ULTRA_TRACK_KEYS = [
-  'sortie',
-  'ultraman',
-  'ultraseven',
-  'jack',
-  'ace',
-  'taro',
-  'leo',
-  'eighty',
-  'tiga',
-  'tigaInstrumental',
-  'dyna',
-  'dynaInstrumental',
-  'gaia',
-  'bgm-ultraman',
-  'bgm-ultraman-kaiju',
-  'bgm-seven',
-  'bgm-seven-appear',
-  'bgm-jack',
-  'bgm-tiga-dyna',
-] as const
+import {
+  ULTRA_TRACK_KEYS,
+  randomUltraTrack,
+  rotateUltraTrack,
+} from '@/games/ultraman/soundtrack'
 
-/** 随机取一首作为默认战斗曲，选单内仍可手动切换 */
-export function randomUltraTrack(): string {
-  return ULTRA_TRACK_KEYS[Math.floor(Math.random() * ULTRA_TRACK_KEYS.length)]!
-}
+export { ULTRA_TRACK_KEYS, randomUltraTrack, rotateUltraTrack }
 </script>
 
 <script setup lang="ts">

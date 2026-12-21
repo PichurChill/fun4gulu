@@ -260,6 +260,19 @@ const messages = {
         splitKeyboard: '本地双人键盘',
         splitKeys: 'P1：A/D 闪避 · S 防御 · F/G 出拳 · R 飞踢 · T 光轮 · V 光线 · Q 形态\nP2：←/→ 闪避 · ↓ 防御 · J/K 出拳 · I 飞踢 · U 光轮 · L 光线 · O 形态',
         music: '战斗曲',
+        qualityLabel: '画质',
+        qualityLevels: {
+          auto: '自动',
+          performance: '流畅',
+          high: '高清',
+          ultra: '超清',
+        },
+        qualityHints: {
+          auto: '智能适配帧率与分辨率',
+          performance: '省电稳帧 · 关闭辉光',
+          high: '清晰与流畅均衡',
+          ultra: '原生锐利 · 投屏电视推荐',
+        },
         sortie: '出击 · 原创特摄曲',
         battleTracks: {
           ultraman: '初代 · ウルトラマンの歌',
@@ -1017,6 +1030,19 @@ const messages = {
         splitKeyboard: '2P Keyboard',
         splitKeys: 'P1: A/D Dodge · S Guard · F/G Punch · R Kick · T Slash · V Ray · Q Form\nP2: ←/→ Dodge · ↓ Guard · J/K Punch · I Kick · U Slash · L Ray · O Form',
         music: 'BGM',
+        qualityLabel: 'Quality',
+        qualityLevels: {
+          auto: 'Auto',
+          performance: 'Smooth',
+          high: 'HD',
+          ultra: 'Ultra',
+        },
+        qualityHints: {
+          auto: 'Adaptive resolution & frame budget',
+          performance: 'Max smoothness · Bloom off',
+          high: 'Crisp & balanced',
+          ultra: 'Full native crispness · Best for TV cast',
+        },
         sortie: 'Sortie · Original Score',
         battleTracks: {
           ultraman: 'Ultraman · ウルトラマンの歌',
@@ -1774,6 +1800,19 @@ const messages = {
         splitKeyboard: '2人キーボード',
         splitKeys: 'P1: A/D回避 · S防御 · F/G拳 · R蹴 · T光輪 · V光線 · Qタイプ\nP2: ←/→回避 · ↓防御 · J/K拳 · I蹴 · U光輪 · L光線 · Oタイプ',
         music: 'BGM',
+        qualityLabel: '画質',
+        qualityLevels: {
+          auto: '自動',
+          performance: '軽量',
+          high: '高画質',
+          ultra: '最高',
+        },
+        qualityHints: {
+          auto: 'フレームレートに合わせて自動調整',
+          performance: '省電力・安定動作（ブルーム無効）',
+          high: 'くっきり＆なめらかバランス',
+          ultra: 'ネイティブ精細・TV投影向け',
+        },
         sortie: '出撃 · 特撮スコア',
         battleTracks: {
           ultraman: '初代 · ウルトラマンの歌',
@@ -2531,6 +2570,19 @@ const messages = {
         splitKeyboard: '2인 키보드',
         splitKeys: 'P1: A/D회피 · S방어 · F/G펀치 · R킥 · T광륜 · V광선 · Q폼\nP2: ←/→회피 · ↓방어 · J/K펀치 · I킥 · U광륜 · L광선 · O폼',
         music: '전투곡',
+        qualityLabel: '화질',
+        qualityLevels: {
+          auto: '자동',
+          performance: '부드러움',
+          high: '고화질',
+          ultra: '초고화질',
+        },
+        qualityHints: {
+          auto: '프레임에 맞춰 자동 조절',
+          performance: '저전력·안정 프레임 (블룸 끔)',
+          high: '선명함과 부드러움 균형',
+          ultra: '네이티브 초선명 · TV 미러링 추천',
+        },
         sortie: '출격 · 오리지널 스코어',
         battleTracks: {
           ultraman: '초대 · ウルトラマンの歌',
@@ -3288,6 +3340,19 @@ const messages = {
         splitKeyboard: "Clavier 2J",
         splitKeys: "J1: A/D Esquive · S Garde · F/G Poing · R Pied · T Disque · V Rayon · Q Forme\nJ2: ←/→ Esquive · ↓ Garde · J/K Poing · I Pied · U Disque · L Rayon · O Forme",
         music: "Musique",
+        qualityLabel: "Qualité",
+        qualityLevels: {
+          auto: "Auto",
+          performance: "Fluide",
+          high: "HD",
+          ultra: "Ultra",
+        },
+        qualityHints: {
+          auto: "Adaptation automatique",
+          performance: "Fluidité max · Sans halo",
+          high: "Net et équilibré",
+          ultra: "Netteté native · Idéal sur TV",
+        },
         sortie: "Sortie · Thème original",
         battleTracks: {
           ultraman: "Ultraman · ウルトラマンの歌",
