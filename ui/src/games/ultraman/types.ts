@@ -1,5 +1,6 @@
 import type { MonsterState } from './encounter'
 import type { HeroId } from './heroes'
+import type { PunchAimBias } from './combatFeel'
 
 export type { HeroId }
 
@@ -271,6 +272,8 @@ export interface GestureSnapshot {
   punchPower: number
   /** 击打高度区域（决定受击部位与反应） */
   punchHeight: StrikeHeight
+  /** 跟手模式下的连续三维出拳方向与节奏偏置（经典模式下为 null） */
+  punchAimBias?: PunchAimBias | null
   /** 本帧触发的抬腿飞踢 */
   kick: 'left' | 'right' | null
   kickStyle: KickStyle

@@ -7,6 +7,8 @@ import { SOLO_HERO_MAX_HP, UltramanGameEngine } from '@/games/ultraman/engine'
 import UltraSoundtrack, { randomUltraTrack, rotateUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import UltraQualityPicker from '@/components/UltraQualityPicker.vue'
+import UltraSettingsButton from '@/components/UltraSettingsButton.vue'
+import { loadCombatFeelMode, saveCombatFeelMode, type CombatFeelMode } from '@/games/ultraman/combatFeel'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, HERO_PROFILES } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
@@ -66,6 +68,7 @@ const CONCRETE_THEMES: ConcreteSceneTheme[] = ['city', 'seaside', 'mountain', 'v
 const muted = ref(false)
 const soundtrack = ref(randomUltraTrack())
 const qualityPreset = ref<QualityPreset>(loadQualityPreset())
+const combatFeelMode = ref<CombatFeelMode>(loadCombatFeelMode())
 const showSkeleton = ref(true)
 const radarExpanded = ref(false)
 const radarMinimized = ref(false)
@@ -457,6 +460,11 @@ watch([radarCollapsed, showSkeleton], () => scheduleRadar(true))
 watch(qualityPreset, (preset) => {
   saveQualityPreset(preset)
   engine?.setQualityPreset(preset)
+})
+
+watch(combatFeelMode, (mode) => {
+  saveCombatFeelMode(mode)
+  engine?.setCombatFeelMode(mode)
 })
 
 poseTracker.onPoses = (poses, now, width, height) => {
@@ -1176,6 +1184,7 @@ function initializeBattleStage() {
   })
 
   engine.setQualityPreset(qualityPreset.value)
+  engine.setCombatFeelMode(combatFeelMode.value)
   engine.setMuted(muted.value)
   void engine.preloadBaseAssets()
 }
@@ -1398,6 +1407,7 @@ onUnmounted(() => {
             {{ t('message.ultramanView.assetPreloading', { loaded: hud.preloadLoaded, total: hud.preloadTotal }) }}
           </div>
           <UltraQualityPicker v-model:quality="qualityPreset" />
+          <UltraSettingsButton v-model:mode="combatFeelMode" />
           <UltraSoundtrack v-model:track="soundtrack" inline playing :muted="muted" />
           <button type="button" class="tac-btn" role="switch" :aria-checked="!muted" :aria-label="t('message.ultramanView.unmute')" @click="toggleMute">
             {{ muted ? t('message.ultramanView.mute') : t('message.ultramanView.unmute') }}
@@ -1863,6 +1873,7 @@ onUnmounted(() => {
             {{ t('message.ultramanView.skeleton') }}
           </button>
           <UltraQualityPicker v-model:quality="qualityPreset" />
+          <UltraSettingsButton v-model:mode="combatFeelMode" />
           <button type="button" class="tac-btn danger" @click="handleExitToMenu">
             {{ t('message.ultramanView.stop') }}
           </button>
@@ -2404,6 +2415,7 @@ onUnmounted(() => {
       @exit="handleExitToMenu"
     >
       <UltraQualityPicker v-model:quality="qualityPreset" variant="inline" />
+      <UltraSettingsButton v-model:mode="combatFeelMode" variant="inline" />
       <button type="button" class="menu-item-btn" @click="cycleActiveArena">
         <span class="inline-svg-label">
           <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

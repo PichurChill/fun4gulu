@@ -53,11 +53,18 @@ interface HandLandmarkerLike {
 
 let cachedVisionPromise: Promise<{ vision: TasksVisionModule; fileset: unknown }> | null = null
 
+function resolvePublicAssetUrl(path: string): string {
+  return typeof window !== 'undefined' ? new URL(path, window.location.href).href : path
+}
+
 async function loadVisionRuntime(): Promise<{ vision: TasksVisionModule; fileset: unknown }> {
   if (!cachedVisionPromise) {
     cachedVisionPromise = (async () => {
-      const vision = (await import(/* @vite-ignore */ TASKS_VISION_URL)) as unknown as TasksVisionModule
-      const fileset = await vision.FilesetResolver.forVisionTasks(TASKS_WASM_URL)
+      // 必须转为完整绝对 URL，避免 Vite 开发服务器给 /public 下的 ESM 注入 ?import 触发转换拦截
+      const visionUrl = resolvePublicAssetUrl(TASKS_VISION_URL)
+      const wasmRootUrl = resolvePublicAssetUrl(TASKS_WASM_URL)
+      const vision = (await import(/* @vite-ignore */ visionUrl)) as unknown as TasksVisionModule
+      const fileset = await vision.FilesetResolver.forVisionTasks(wasmRootUrl)
       return { vision, fileset }
     })().catch((err) => {
       cachedVisionPromise = null

@@ -2,6 +2,12 @@ import { getHumanoidMotion, HumanoidMotionBinding, usesAuthoredArm, type Humanoi
 import * as THREE from 'three'
 import { BootContact, hasAerialArc } from './bootContact'
 import { loadGltfCached } from './assetCache'
+import {
+  DeadzoneArmFollower,
+  resolveResponsivePunchSpec,
+  type CombatFeelMode,
+  type PunchAimBias,
+} from './combatFeel'
 import { releaseModel } from './releaseModel'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { FingerChain, HeroFormSpec, HeroProfile, SuitRemapMode } from './heroes'
@@ -10,6 +16,7 @@ import {
   clonePoseFrame,
   evaluateActionPose,
   getPoseBlendDuration,
+  slerpTuple,
 } from './poseLibrary'
 import type { ArmPose, HeroPoseFrame, Vec3Tuple } from './poseLibrary'
 import { CAMERA_STRIKE_PHASE, KEYBOARD_STRIKE_PHASE, STRIKE_TIMING, type TimedStrike } from './strikeTiming'
@@ -204,6 +211,12 @@ export class HeroController {
   private strikeChainTime = 0
   private punchHeight: StrikeHeight | null = null
   private crossPunch = false
+  private combatFeelMode: CombatFeelMode = 'classic'
+  private readonly deadzoneFollower = new DeadzoneArmFollower()
+  private activePunchAim: PunchAimBias | null = null
+  private activePunchSide: 'left' | 'right' | null = null
+  private responsiveCrossCancelAt = 0
+  private responsiveSameCancelAt = 0
   private beamChargeVisual = 0
   private discChargeVisual = 0
   private discChargeSide: 'left' | 'right' = 'right'
@@ -982,14 +995,30 @@ export class HeroController {
     }
   }
 
-  /** 同步追踪心跳与光线主臂侧（骨骼全由预设姿态与动作库流畅驱动，不直灌摄像头抖动骨骼） */
+  /** 同步追踪心跳与光线主臂侧（经典模式纯预设；跟手模式送入强死区跟随器驱动待机护架微调） */
   public setLiveBodyPose(pose: LiveBodyPose | null, now: number) {
     if (pose?.active) {
       this.lastLivePoseTime = now
       this.beamArmSide = pose.beamArmSide
+      if (this.combatFeelMode === 'responsive') {
+        this.deadzoneFollower.feed(pose, now)
+      }
     } else {
       this.lastLivePoseTime = -Infinity
+      if (this.combatFeelMode === 'responsive') {
+        this.deadzoneFollower.reset()
+      }
     }
+  }
+
+  public setCombatFeelMode(mode: CombatFeelMode) {
+    if (this.combatFeelMode === mode) return
+    this.combatFeelMode = mode
+    this.deadzoneFollower.reset()
+    this.activePunchAim = null
+    this.activePunchSide = null
+    this.responsiveCrossCancelAt = 0
+    this.responsiveSameCancelAt = 0
   }
 
   public isLiveTracking(now: number): boolean {
@@ -1001,6 +1030,41 @@ export class HeroController {
     const duration = instant ? timing.camera : timing.keyboard
     this.triggerAction(action, duration, instant)
     this.strikeChainTime = duration * timing.chain
+  }
+
+  /** 跟手模式出拳：跳过空前摇、支持连续三维方向偏置与左右极速换手打断 */
+  public triggerResponsivePunch(
+    action: TimedStrike,
+    height: StrikeHeight,
+    aimBias: PunchAimBias | null,
+    cross = false,
+  ) {
+    const timing = STRIKE_TIMING[action]
+    const heavy = action.startsWith('punch-heavy') || action.startsWith('uppercut-')
+    const spec = resolveResponsivePunchSpec(timing.camera, heavy, aimBias?.speedMul ?? 1)
+    this.triggerAction(action, spec.duration, true)
+    this.actionTime = spec.startTime
+    this.blendDuration = Math.min(this.blendDuration, spec.blendDuration)
+    this.strikeChainTime = spec.sameHandCancelAt
+    this.cameraStrikeRecovery = Math.max(0, spec.crossHandCancelAt - spec.startTime)
+    this.responsiveCrossCancelAt = spec.crossHandCancelAt
+    this.responsiveSameCancelAt = spec.sameHandCancelAt
+    this.activePunchAim = aimBias
+    this.activePunchSide = action.endsWith('-left') ? 'left' : 'right'
+    this.punchHeight = height
+    this.crossPunch = cross
+  }
+
+  /** 跟手模式判断是否允许立即打断当前后摇接下一拳（必须已过峰值，保证上一拳伤害不吞） */
+  public canInterruptPunch(nextSide: 'left' | 'right'): boolean {
+    if (this.action === 'idle') return true
+    if (this.combatFeelMode !== 'responsive' || this.activePunchSide === null) {
+      return !this.isRecoveringFromCameraStrike()
+    }
+    const minPeakTime = this.actionDuration * CAMERA_STRIKE_PHASE.peak
+    const cancelAt =
+      nextSide !== this.activePunchSide ? this.responsiveCrossCancelAt : this.responsiveSameCancelAt
+    return this.actionTime >= Math.max(minPeakTime, cancelAt)
   }
 
   /** 单人战斗的快拳在接触窗结束后留出回弹，重击保留更长的重心恢复。 */
@@ -1046,6 +1110,10 @@ export class HeroController {
     this.strikeChainTime = 0
     this.punchHeight = null
     this.crossPunch = false
+    this.activePunchAim = null
+    this.activePunchSide = null
+    this.responsiveCrossCancelAt = 0
+    this.responsiveSameCancelAt = 0
     const blendDur = getPoseBlendDuration(action, this.getEffectiveStance(), instant)
     this.beginPoseBlend(blendDur)
     this.action = action
@@ -1576,7 +1644,8 @@ export class HeroController {
 
   private applyBoneSmoothing(dt: number, fastAction: boolean) {
     // 语义级姿态已做球面 CrossFade 融合，此处仅用高频四元数阻尼抹平极细微角速度尖峰
-    const rate = fastAction ? (this.actionInstant ? 54 : 40) : 28
+    const responsivePunch = this.combatFeelMode === 'responsive' && this.activePunchSide !== null
+    const rate = responsivePunch ? 72 : fastAction ? (this.actionInstant ? 54 : 40) : 28
     const alpha = 1 - Math.exp(-Math.max(0.001, dt) * rate)
     for (const [bone, prevQ] of this.smoothBoneQuats) {
       prevQ.slerp(bone.quaternion, alpha)
@@ -1588,7 +1657,7 @@ export class HeroController {
     dt: number,
     elapsedTime: number,
     dangerTimer: boolean,
-    _nowMs = performance.now(),
+    nowMs = performance.now(),
     inputDt = dt,
   ) {
     if (!this.model || !this.profile) return
@@ -1609,6 +1678,10 @@ export class HeroController {
         this.actionTime = 0
         this.strikeChainTime = 0
         this.actionInstant = false
+        this.activePunchAim = null
+        this.activePunchSide = null
+        this.responsiveCrossCancelAt = 0
+        this.responsiveSameCancelAt = 0
       }
     } else if (
       this.action === 'defeat' ||
@@ -1730,6 +1803,32 @@ export class HeroController {
       if (rawT >= 1) {
         this.blendFromPose = null
         this.blendDuration = 0
+      }
+    }
+    if (
+      this.combatFeelMode === 'responsive' &&
+      this.action === 'idle' &&
+      (effectiveStance === 'combat' || effectiveStance === 'relaxed' || effectiveStance === 'high-guard')
+    ) {
+      const liveOffset = this.deadzoneFollower.sample(nowMs)
+      if (
+        liveOffset &&
+        (liveOffset.weightL > 0.005 ||
+          liveOffset.weightR > 0.005 ||
+          Math.abs(liveOffset.spineYaw) > 0.005 ||
+          Math.abs(liveOffset.spineRoll) > 0.005)
+      ) {
+        finalPose = clonePoseFrame(finalPose)
+        finalPose.spineYaw += liveOffset.spineYaw
+        finalPose.spineRoll += liveOffset.spineRoll
+        if (liveOffset.upperL && liveOffset.lowerL && liveOffset.weightL > 0.005) {
+          finalPose.armL.upper = slerpTuple(finalPose.armL.upper, liveOffset.upperL, liveOffset.weightL)
+          finalPose.armL.lower = slerpTuple(finalPose.armL.lower, liveOffset.lowerL, liveOffset.weightL)
+        }
+        if (liveOffset.upperR && liveOffset.lowerR && liveOffset.weightR > 0.005) {
+          finalPose.armR.upper = slerpTuple(finalPose.armR.upper, liveOffset.upperR, liveOffset.weightR)
+          finalPose.armR.lower = slerpTuple(finalPose.armR.lower, liveOffset.lowerR, liveOffset.weightR)
+        }
       }
     }
     const straightPunch = this.punchHeight !== null && this.action.startsWith('punch-')
@@ -1978,7 +2077,7 @@ export class HeroController {
     )
   }
 
-  /** 只在伸展期调整击打方向，收肘和回架沿用原动作曲线。 */
+  /** 只在伸展期调整击打方向，收肘和回架沿用原动作曲线。跟手模式下叠加连续三维挥击偏角。 */
   private aimPunch(progress: number, straight: boolean) {
     const phase = this.actionInstant ? CAMERA_STRIKE_PHASE : KEYBOARD_STRIKE_PHASE
     const weight = THREE.MathUtils.smoothstep(progress, phase.start, phase.peak) *
@@ -1986,7 +2085,46 @@ export class HeroController {
     if (weight === 0) return
     const left = this.action.endsWith('-left')
     const arm = this.logical.get(left ? 'upperArmL' : 'upperArmR')!
-    // 高位斜上、低位打腹，交替命中后的第二拳向中线交叉。
+    const lowerArm = this.logical.get(left ? 'lowerArmL' : 'lowerArmR')
+    const bias = this.combatFeelMode === 'responsive' ? this.activePunchAim : null
+
+    if (bias) {
+      const crossYaw = this.crossPunch && straight ? (left ? -0.14 : 0.14) : 0
+      const targetYaw = THREE.MathUtils.clamp(bias.yaw + crossYaw, -0.62, 0.62)
+      const targetElev = bias.elevation
+      if (straight && this.motionBinding) {
+        const hand = this.logical.get(left ? 'handL' : 'handR')!
+        const fist = hand.localToWorld(tmpV1.copy(this.boneTips.get(hand)!))
+        const axis = fist.sub(arm.getWorldPosition(tmpV2))
+        const forward = -axis.z * this.sideSign
+        if (forward > 0) {
+          this.applyArenaEulerDelta(
+            arm.name,
+            targetYaw * weight,
+            (Math.atan2(axis.y, forward) - targetElev) * weight,
+            bias.roll * 0.45 * weight,
+          )
+        }
+      } else {
+        this.applyArenaEulerDelta(
+          arm.name,
+          targetYaw * 0.78 * weight,
+          -targetElev * 0.88 * weight,
+          bias.roll * 0.55 * weight,
+        )
+        if (lowerArm) {
+          this.applyArenaEulerDelta(
+            lowerArm.name,
+            targetYaw * 0.28 * weight,
+            -targetElev * 0.24 * weight,
+            bias.roll * 0.65 * weight,
+          )
+        }
+      }
+      return
+    }
+
+    // 经典模式：高位斜上、低位打腹，交替命中后的第二拳向中线交叉。
     const elevation = this.punchHeight === 'high' ? 0.23 : this.punchHeight === 'low' ? -0.32 : 0
     const yaw = this.crossPunch && straight ? (left ? -0.17 : 0.17) : 0
     if (!straight || !this.motionBinding) {
@@ -2096,8 +2234,14 @@ export class HeroController {
       if (authoredL) this.drivePoseArm('L', pose.armL)
       if (authoredR) this.drivePoseArm('R', pose.armR)
       const straight = this.action.startsWith('punch-')
+      const hasResponsiveAim =
+        this.combatFeelMode === 'responsive' &&
+        this.activePunchAim !== null &&
+        this.activePunchSide !== null
       const angledHook = this.action.startsWith('hook-') && (this.punchHeight === 'high' || this.punchHeight === 'low')
-      if (straight || angledHook) this.aimPunch(progress, straight)
+      if (hasResponsiveAim || straight || angledHook) {
+        this.aimPunch(progress, straight || this.action.startsWith('palm-'))
+      }
     } finally {
       this.arenaYawOffset = 0
     }

@@ -273,6 +273,17 @@ const messages = {
           high: '清晰与流畅均衡',
           ultra: '原生锐利 · 投屏电视推荐',
         },
+        settingsLabel: '设置',
+        combatFeelLabel: '体感手感',
+        combatFeelModes: {
+          classic: '经典',
+          responsive: '跟手',
+        },
+        combatFeelHints: {
+          classic: '原版稳健节奏 · 预设连招不漂移',
+          responsive: '极速连打不吞拳 · 跟随挥拳角度 · 死区待机微动',
+        },
+        combatFeelScope: '单人、双人合作、双人对战与动捕测试统一生效',
         sortie: '出击 · 原创特摄曲',
         battleTracks: {
           ultraman: '初代 · ウルトラマンの歌',
@@ -1043,6 +1054,17 @@ const messages = {
           high: 'Crisp & balanced',
           ultra: 'Full native crispness · Best for TV cast',
         },
+        settingsLabel: 'Settings',
+        combatFeelLabel: 'Motion Feel',
+        combatFeelModes: {
+          classic: 'Classic',
+          responsive: 'Responsive',
+        },
+        combatFeelHints: {
+          classic: 'Original steady preset timing',
+          responsive: 'Fast cancel chains · Live swing angle · Deadzone guard',
+        },
+        combatFeelScope: 'Applies to 1P, 2P Co-op, 2P Versus & Mocap Lab',
         sortie: 'Sortie · Original Score',
         battleTracks: {
           ultraman: 'Ultraman · ウルトラマンの歌',
@@ -1813,6 +1835,17 @@ const messages = {
           high: 'くっきり＆なめらかバランス',
           ultra: 'ネイティブ精細・TV投影向け',
         },
+        settingsLabel: '設定',
+        combatFeelLabel: '体感レスポンス',
+        combatFeelModes: {
+          classic: 'クラシック',
+          responsive: 'ダイレクト',
+        },
+        combatFeelHints: {
+          classic: '従来の安定したプリセット動作',
+          responsive: '高速連打キャンセル・振り角度追従・待機デッドゾーン',
+        },
+        combatFeelScope: '1P・2P協力・2P対戦・モーションテスト共通',
         sortie: '出撃 · 特撮スコア',
         battleTracks: {
           ultraman: '初代 · ウルトラマンの歌',
@@ -2583,6 +2616,17 @@ const messages = {
           high: '선명함과 부드러움 균형',
           ultra: '네이티브 초선명 · TV 미러링 추천',
         },
+        settingsLabel: '설정',
+        combatFeelLabel: '모션 감도',
+        combatFeelModes: {
+          classic: '클래식',
+          responsive: '즉각 반응',
+        },
+        combatFeelHints: {
+          classic: '기존 안정적인 프리셋 리듬',
+          responsive: '빠른 연타 캔슬 · 스윙 각도 반영 · 대기 데드존 추종',
+        },
+        combatFeelScope: '1P · 2P 협동 · 2P 대전 · 모캡 테스트 공통 적용',
         sortie: '출격 · 오리지널 스코어',
         battleTracks: {
           ultraman: '초대 · ウルトラマンの歌',
@@ -3353,6 +3397,17 @@ const messages = {
           high: "Net et équilibré",
           ultra: "Netteté native · Idéal sur TV",
         },
+        settingsLabel: "Réglages",
+        combatFeelLabel: "Sensation caméra",
+        combatFeelModes: {
+          classic: "Classique",
+          responsive: "Réactif",
+        },
+        combatFeelHints: {
+          classic: "Rythme prédéfini stable d'origine",
+          responsive: "Enchaînement rapide · Angle réel · Garde à zone morte",
+        },
+        combatFeelScope: "S'applique au 1J, 2J Coop, 2J Duel et Labo Mocap",
         sortie: "Sortie · Thème original",
         battleTracks: {
           ultraman: "Ultraman · ウルトラマンの歌",

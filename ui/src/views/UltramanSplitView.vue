@@ -5,6 +5,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import UltraSoundtrack, { randomUltraTrack, rotateUltraTrack } from '@/components/UltraSoundtrack.vue'
 import UltraBattlePause from '@/components/UltraBattlePause.vue'
 import UltraQualityPicker from '@/components/UltraQualityPicker.vue'
+import UltraSettingsButton from '@/components/UltraSettingsButton.vue'
+import { loadCombatFeelMode, saveCombatFeelMode, type CombatFeelMode } from '@/games/ultraman/combatFeel'
 import { BATTLE_HERO_IDS as HERO_IDS, heroRoleKey, type HeroId } from '@/games/ultraman/heroes'
 import { MONSTER_WAVES } from '@/games/ultraman/monsters'
 import { drawTacticalSkeleton, UltraPoseTracker } from '@/games/ultraman/poseTracker'
@@ -49,6 +51,7 @@ const paused = ref(false)
 const muted = ref(false)
 const soundtrack = ref(randomUltraTrack())
 const qualityPreset = ref<QualityPreset>(loadQualityPreset())
+const combatFeelMode = ref<CombatFeelMode>(loadCombatFeelMode())
 const showSkeleton = ref(true)
 const showKeyGuide = ref(false)
 const startingCamera = ref(false)
@@ -199,6 +202,11 @@ watch(
 watch(qualityPreset, (preset) => {
   saveQualityPreset(preset)
   engine?.setQualityPreset(preset)
+})
+
+watch(combatFeelMode, (nextMode) => {
+  saveCombatFeelMode(nextMode)
+  engine?.setCombatFeelMode(nextMode)
 })
 
 watch(
@@ -489,6 +497,7 @@ onMounted(() => {
     },
   })
   engine.setQualityPreset(qualityPreset.value)
+  engine.setCombatFeelMode(combatFeelMode.value)
   document.addEventListener('visibilitychange', syncVisibility)
   window.addEventListener('blur', pauseOnBlur)
   window.addEventListener('keydown', handleKeyEvent)
@@ -592,6 +601,7 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <UltraQualityPicker v-model:quality="qualityPreset" />
+        <UltraSettingsButton v-model:mode="combatFeelMode" />
         <UltraSoundtrack v-model:track="soundtrack" inline :playing="isBattleStage && engineActive" :muted="muted" />
         <button type="button" class="tac-btn" @click="toggleMute">
           {{ msg(muted ? 'mute' : 'unmute') }}
@@ -628,6 +638,7 @@ onBeforeUnmount(() => {
     </header>
     <UltraBattlePause :open="paused" :has-camera="mode === 'camera'" @resume="paused = false" @exit="handleExitToMenu">
       <UltraQualityPicker v-model:quality="qualityPreset" variant="inline" />
+      <UltraSettingsButton v-model:mode="combatFeelMode" variant="inline" />
       <button type="button" class="pause-slot-btn" role="switch" :aria-checked="!muted" @click="toggleMute">
         {{ msg(muted ? 'mute' : 'unmute') }}
       </button>

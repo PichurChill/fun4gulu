@@ -10,6 +10,13 @@ import {
   subscribeAssetPreload,
 } from './assetCache'
 import { UltraAudio } from './audio'
+import {
+  loadCombatFeelMode,
+  ResponsiveStrikeBuffer,
+  saveCombatFeelMode,
+  type CombatFeelMode,
+  type PunchAimBias,
+} from './combatFeel'
 import { BattleEffects } from './effects'
 import { ImpactClock } from './impactClock'
 import type { EncounterEvent, Impact } from './encounter'
@@ -39,6 +46,7 @@ import type {
   MonsterAttackKind,
   PoseLandmark,
   PunchStyle,
+  StrikeHeight,
   SplitMatchMode,
 } from './types'
 
@@ -124,6 +132,7 @@ interface FighterRuntime {
   hero: HeroController
   effects: BattleEffects
   gesture: UltraGestureRecognizer
+  strikeBuffer: ResponsiveStrikeBuffer
   feetTracked: boolean
   hp: number
   guardStamina: number
@@ -143,6 +152,7 @@ interface FighterRuntime {
     damage: number
     finisher: boolean
     style: PunchStyle | null
+    height?: StrikeHeight
   } | null
   lastPunchSide: 'left' | 'right' | null
   chainTimeLeft: number
@@ -272,6 +282,7 @@ export class UltramanSplitPvpEngine {
   private fullHeight = 720
   private portraitSplit = false
   private qualityPreset: QualityPreset = loadQualityPreset()
+  private combatFeelMode: CombatFeelMode = loadCombatFeelMode()
   private readonly tmpZeroVec = new THREE.Vector3()
   private readonly tmpOppEmit = new THREE.Vector3()
   private readonly tmpBeamMid = new THREE.Vector3()
@@ -395,6 +406,7 @@ export class UltramanSplitPvpEngine {
       this.createFighterRuntime(0, 1, HERO_PROFILES.tiga),
       this.createFighterRuntime(1, -1, HERO_PROFILES.zero),
     ]
+    this.applyCombatFeelMode()
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize())
     this.resizeObserver.observe(container)
@@ -426,6 +438,7 @@ export class UltramanSplitPvpEngine {
       hero: new HeroController(this.scene, { sideSign, baseZ: 8.4, motionLibrary: humanoidMotions }),
       effects: new BattleEffects(this.scene),
       gesture: new UltraGestureRecognizer(),
+      strikeBuffer: new ResponsiveStrikeBuffer(),
       feetTracked: false,
       hp: PVP_MAX_HP,
       guardStamina: 100,
@@ -476,6 +489,26 @@ export class UltramanSplitPvpEngine {
 
   public getQualityPreset(): QualityPreset {
     return this.qualityPreset
+  }
+
+  public getCombatFeelMode(): CombatFeelMode {
+    return this.combatFeelMode
+  }
+
+  public setCombatFeelMode(mode: CombatFeelMode): void {
+    if (this.combatFeelMode === mode) return
+    this.combatFeelMode = mode
+    saveCombatFeelMode(mode)
+    this.applyCombatFeelMode()
+  }
+
+  private applyCombatFeelMode(): void {
+    const responsive = this.combatFeelMode === 'responsive'
+    for (const f of this.fighters) {
+      f.gesture.setResponsiveMode(responsive)
+      f.hero.setCombatFeelMode(this.combatFeelMode)
+      f.strikeBuffer.clear()
+    }
   }
 
   public setQualityPreset(preset: QualityPreset): void {
@@ -800,6 +833,7 @@ export class UltramanSplitPvpEngine {
     for (const f of this.fighters) {
       f.feetTracked = false
       f.gesture.reset()
+      f.strikeBuffer.clear()
       f.hero.setLiveBodyPose(null, 0)
       f.gestureTracking = false
       f.gestureCoverage = 'none'
@@ -940,6 +974,7 @@ export class UltramanSplitPvpEngine {
     f.comboTimer = 0
     f.punchChain = 0
     f.pendingStrike = null
+    f.strikeBuffer.clear()
     f.manualCycle = 0
     f.chainTimeLeft = 0
     f.discCooldown = 0
@@ -1124,6 +1159,10 @@ export class UltramanSplitPvpEngine {
       this.switchFormInBattle(slot)
       return
     }
+    if (this.combatFeelMode === 'responsive' && snap.punch && !snap.beamTrigger && !snap.discTrigger && !physicalKick) {
+      this.dispatchResponsivePunch(slot, snap.punch, snap.punchStyle, snap.punchPower, snap.punchHeight, snap.punchAimBias ?? null)
+      return
+    }
     if (f.hero.isRecoveringFromCameraStrike()) return
     if (snap.beamTrigger) {
       this.executeBeam(slot)
@@ -1135,7 +1174,7 @@ export class UltramanSplitPvpEngine {
     } else if (physicalKick) {
       this.executeKick(slot, physicalKick, true)
     } else if (snap.punch) {
-      this.executePunch(slot, snap.punch, snap.punchStyle, snap.punchPower, true)
+      this.executePunch(slot, snap.punch, snap.punchStyle, snap.punchPower, true, snap.punchHeight, snap.punchAimBias ?? null)
     }
   }
 
@@ -1220,15 +1259,68 @@ export class UltramanSplitPvpEngine {
     this.emitHud()
   }
 
+  private dispatchResponsivePunch(
+    slot: PvpSlot,
+    side: 'left' | 'right',
+    style: PunchStyle,
+    power: number,
+    height: StrikeHeight,
+    aimBias: PunchAimBias | null,
+  ) {
+    const f = this.fighters[slot]
+    if (f.effects.isHeroBeamActive() || f.hp <= 0) return
+    if (f.hero.canInterruptPunch(side)) {
+      f.strikeBuffer.clear()
+      this.executePunch(slot, side, style, power, true, height, aimBias)
+    } else {
+      f.strikeBuffer.push({
+        side,
+        style,
+        power,
+        height,
+        aimBias,
+        expiresAt: this.elapsedTime + 0.165,
+      })
+    }
+  }
+
+  private flushResponsiveStrike(f: FighterRuntime) {
+    const next = f.strikeBuffer.peek(this.elapsedTime)
+    if (!next) return
+    if (f.effects.isHeroBeamActive() || f.hp <= 0) {
+      f.strikeBuffer.clear()
+      return
+    }
+    if (!f.hero.canInterruptPunch(next.side)) return
+    const consumed = f.strikeBuffer.consume(this.elapsedTime)
+    if (consumed) {
+      this.executePunch(
+        f.slot,
+        consumed.side,
+        consumed.style,
+        consumed.power,
+        true,
+        consumed.height,
+        consumed.aimBias,
+      )
+    }
+  }
+
   private executePunch(
     slot: PvpSlot,
     side: 'left' | 'right',
     style: PunchStyle = 'jab',
     power = 0.75,
     instant = false,
+    height: StrikeHeight = 'mid',
+    aimBias: PunchAimBias | null = null,
   ) {
     const f = this.fighters[slot]
-    if (f.effects.isHeroBeamActive() || f.hero.isStrikeRecovering() || f.hp <= 0) return
+    const responsiveCamera = instant && this.combatFeelMode === 'responsive'
+    const strikeBusy = responsiveCamera
+      ? !f.hero.canInterruptPunch(side)
+      : f.hero.isStrikeRecovering()
+    if (f.effects.isHeroBeamActive() || strikeBusy || f.hp <= 0) return
 
     f.punchChain = f.chainTimeLeft > 0 && f.lastPunchSide !== side ? f.punchChain + 1 : 1
     const finisher = f.punchChain >= 3 || style === 'uppercut'
@@ -1257,9 +1349,13 @@ export class UltramanSplitPvpEngine {
     const baseDmg =
       style === 'uppercut' ? 26 : style === 'hook' || style === 'chop' ? 19 : finisher ? 26 : 14
     const damage = Math.round(baseDmg * (0.85 + power * 0.25) * this.getDamageMul(slot))
-    f.hero.triggerStrike(action, instant)
+    if (responsiveCamera) {
+      f.hero.triggerResponsivePunch(action, height, aimBias, f.punchChain === 2)
+    } else {
+      f.hero.triggerStrike(action, instant)
+    }
     f.pendingStrike = {
-      action, side, damage, finisher, style,
+      action, side, damage, finisher, style, height,
       peak: instant ? CAMERA_STRIKE_PHASE.peak : KEYBOARD_STRIKE_PHASE.peak,
     }
     if (finisher) f.punchChain = 0
@@ -1286,9 +1382,9 @@ export class UltramanSplitPvpEngine {
     }
     if (f.hero.getStrikeContactInfo().progress < strike.peak) return
     f.pendingStrike = null
-    const { side, damage, style, finisher } = strike
+    const { side, damage, style, finisher, height } = strike
     const target = this.splitMode === 'coop'
-      ? this.kaiju.getTargetCenter(style === 'uppercut' || style === 'chop' ? 'high' : 'mid')
+      ? this.kaiju.getTargetCenter(height ?? (style === 'uppercut' || style === 'chop' ? 'high' : 'mid'))
       : this.fighters[(1 - f.slot) as PvpSlot].hero.getTargetCenter()
     this.audio.playSwing(side, style === null)
     if (style === null) {
@@ -2268,6 +2364,9 @@ export class UltramanSplitPvpEngine {
         this.phase === 'fighting' && f.hp > 0 && f.hp <= this.getCurrentHeroMaxHp() * 0.3
       f.hero.update(dt, this.elapsedTime, danger, nowMs, rawDt)
       this.releaseStrike(f)
+      if (this.combatFeelMode === 'responsive' && this.phase === 'fighting' && !this.beamClashActive) {
+        this.flushResponsiveStrike(f)
+      }
 
       // 拳脚动态拖尾丝带
       f.effects.updateLimbTrails(f.hero, f.profile.accentColor, rawDt)

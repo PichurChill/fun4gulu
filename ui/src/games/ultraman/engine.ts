@@ -12,6 +12,12 @@ import {
 } from './assetCache'
 import { UltraAudio } from './audio'
 import { frameHeroBeam } from './beamCamera'
+import {
+  loadCombatFeelMode,
+  saveCombatFeelMode,
+  type CombatFeelMode,
+  type PunchAimBias,
+} from './combatFeel'
 import { fitFightSilhouettes, frameGroundFight } from './fightCamera'
 import { BattleEffects, type Projectile } from './effects'
 import { heroFireballContact, shotContact } from './projectileContact'
@@ -86,7 +92,14 @@ type BufferedCombatInput = {
   side: 'left' | 'right'
   expiresAt: number
 } & (
-  | { kind: 'punch'; camera: true; punchStyle: PunchStyle; power: number; height: StrikeHeight }
+  | {
+      kind: 'punch'
+      camera: true
+      punchStyle: PunchStyle
+      power: number
+      height: StrikeHeight
+      aimBias?: PunchAimBias | null
+    }
   | { kind: 'punch'; camera?: false; punchStyle?: PunchStyle }
   | { kind: 'kick'; camera: true; style: KickStyle }
   | { kind: 'kick'; camera?: false }
@@ -128,6 +141,7 @@ export class UltramanGameEngine {
   private readonly outputPass?: OutputPass
   private readonly renderBudget: BattleRenderBudget
   private qualityPreset: QualityPreset = loadQualityPreset()
+  private combatFeelMode: CombatFeelMode = loadCombatFeelMode()
   private viewportSettings = { dpr: 1, bloom: 0.5, shadowMs: 0 }
   private lastShadowRender = -Infinity
   private lastSceneRender = -Infinity
@@ -362,6 +376,7 @@ export class UltramanGameEngine {
     this.hero = new HeroController(this.scene, { baseZ: 7.4, motionLibrary: humanoidMotions })
     this.previewHero2 = new HeroController(this.scene, { sideSign: 1, baseZ: 11.2, motionLibrary: humanoidMotions })
     this.previewHero2.root.visible = false
+    this.applyCombatFeelMode()
     this.kaiju = new KaijuController(this.scene, true)
     this.effects = new BattleEffects(this.scene)
 
@@ -392,6 +407,25 @@ export class UltramanGameEngine {
 
   public getQualityPreset(): QualityPreset {
     return this.qualityPreset
+  }
+
+  public getCombatFeelMode(): CombatFeelMode {
+    return this.combatFeelMode
+  }
+
+  public setCombatFeelMode(mode: CombatFeelMode): void {
+    if (this.combatFeelMode === mode) return
+    this.combatFeelMode = mode
+    saveCombatFeelMode(mode)
+    this.bufferedInput = null
+    this.applyCombatFeelMode()
+  }
+
+  private applyCombatFeelMode(): void {
+    const responsive = this.combatFeelMode === 'responsive'
+    this.gesture.setResponsiveMode(responsive)
+    this.hero.setCombatFeelMode(this.combatFeelMode)
+    this.previewHero2.setCombatFeelMode(this.combatFeelMode)
   }
 
   public setQualityPreset(preset: QualityPreset): void {
@@ -1615,13 +1649,20 @@ export class UltramanGameEngine {
 
   private dispatchCameraStrike(snap: GestureSnapshot, kick: GestureSnapshot['kick']) {
     if (snap.beamTrigger || snap.discTrigger) return false
-    const expiresAt = this.elapsedTime + CAMERA_STRIKE_WINDOW
+    const windowSec = this.combatFeelMode === 'responsive' ? 0.165 : CAMERA_STRIKE_WINDOW
+    const expiresAt = this.elapsedTime + windowSec
     if (kick) {
       this.dispatchCombatAction({ kind: 'kick', side: kick, style: snap.kickStyle, camera: true, expiresAt })
     } else if (snap.punch) {
       this.dispatchCombatAction({
-        kind: 'punch', side: snap.punch, camera: true, expiresAt,
-        punchStyle: snap.punchStyle, power: snap.punchPower, height: snap.punchHeight,
+        kind: 'punch',
+        side: snap.punch,
+        camera: true,
+        expiresAt,
+        punchStyle: snap.punchStyle,
+        power: snap.punchPower,
+        height: snap.punchHeight,
+        aimBias: snap.punchAimBias ?? null,
       })
     } else return false
     return true
@@ -1650,7 +1691,13 @@ export class UltramanGameEngine {
 
   private tryExecuteInput(input: BufferedCombatInput): boolean {
     if (this.effects.isHeroBeamActive()) return false
-    if (input.camera ? this.hero.isRecoveringFromCameraStrike() : this.hero.isStrikeRecovering()) return false
+    const responsiveCameraPunch =
+      input.kind === 'punch' && input.camera === true && this.combatFeelMode === 'responsive'
+    if (responsiveCameraPunch) {
+      if (!this.hero.canInterruptPunch(input.side)) return false
+    } else if (input.camera ? this.hero.isRecoveringFromCameraStrike() : this.hero.isStrikeRecovering()) {
+      return false
+    }
     if (input.kind === 'punch') {
       const camera = input.camera
       const [preset, presetHeight] = MANUAL_PUNCHES[this.manualPunchCycle % MANUAL_PUNCHES.length]!
@@ -1659,13 +1706,20 @@ export class UltramanGameEngine {
         ? style === 'uppercut' || style === 'chop' ? 'high' : 'mid'
         : presetHeight)
       const power = camera ? input.power : (style === 'uppercut' || style === 'hook' ? 0.92 : 0.72)
+      const aimBias = camera ? (input.aimBias ?? null) : null
       if (!camera) this.manualPunchCycle++
       if (this.gameMode === 'mocap-test') {
         const { action } = this.mapPunchToHeroAction(input.side, style, false)
-        this.hero.triggerBattlePunch(action, !!camera, height)
+        if (responsiveCameraPunch) {
+          this.hero.triggerResponsivePunch(action, height, aimBias)
+        } else {
+          this.hero.triggerBattlePunch(action, !!camera, height)
+        }
         this.recordPlayerMove(style)
         this.queueSwing(action, !!camera, () => this.audio.playSwing(input.side, false))
         this.emitHud()
+      } else if (aimBias) {
+        this.executePunch(input.side, style, power, height, !!camera, aimBias)
       } else {
         this.executePunch(input.side, style, power, height, !!camera)
       }
@@ -1781,14 +1835,23 @@ export class UltramanGameEngine {
     power = 0.78,
     height: StrikeHeight = 'mid',
     instant = false,
+    aimBias: PunchAimBias | null = null,
   ) {
-    if (this.effects.isHeroBeamActive() || this.hero.isStrikeRecovering()) return
+    const responsiveCamera = instant && this.combatFeelMode === 'responsive'
+    const strikeBusy = responsiveCamera
+      ? !this.hero.canInterruptPunch(side)
+      : this.hero.isStrikeRecovering()
+    if (this.effects.isHeroBeamActive() || strikeBusy) return
 
     // 远程或明确推掌距离过远时：发射高速掌心奥特光弹
     const distZ = this.hero.root.position.z - this.kaiju.getFrontSurfaceZ()
     if (this.battleStage === 'ranged' || (style === 'palm' && distZ > 9.0)) {
       const action = side === 'left' ? 'palm-left' : 'palm-right'
-      this.hero.triggerBattlePunch(action, instant, height)
+      if (responsiveCamera) {
+        this.hero.triggerResponsivePunch(action, height, aimBias)
+      } else {
+        this.hero.triggerBattlePunch(action, instant, height)
+      }
       this.pendingSwing = null
       if (this.deflectNearbyFireballs(6.8)) {
         this.emitHud()
@@ -1810,7 +1873,11 @@ export class UltramanGameEngine {
 
     const mapped = this.mapPunchToHeroAction(side, style, isFinisher)
     this.pendingMeleeStrike = null
-    this.hero.triggerBattlePunch(mapped.action, instant, height, punchLink === 2)
+    if (responsiveCamera) {
+      this.hero.triggerResponsivePunch(mapped.action, height, aimBias, punchLink === 2)
+    } else {
+      this.hero.triggerBattlePunch(mapped.action, instant, height, punchLink === 2)
+    }
     this.recordPlayerMove(style)
     this.queueSwing(mapped.action, instant, () => {
       this.effects.spawnMeleeSlash(

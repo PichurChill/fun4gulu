@@ -1,4 +1,5 @@
 import { canTrackFeet } from './jump.ts'
+import { extractPunchAimBias } from './combatFeel.ts'
 import type {
   DistanceHint,
   GestureActiveCue,
@@ -48,6 +49,7 @@ interface PunchRetraction {
   direction: number
   start: number
   peak: number
+  triggeredAt: number
 }
 
 /** 单臂手腕速度与有效击打行程 */
@@ -292,9 +294,20 @@ class SmoothHold {
  */
 export class UltraGestureRecognizer {
   private readonly distinguishKicks: boolean
+  private responsiveMode = false
 
-  constructor(options?: { distinguishKicks: boolean }) {
+  constructor(options?: { distinguishKicks?: boolean; responsiveMode?: boolean }) {
     this.distinguishKicks = options?.distinguishKicks === true
+    this.responsiveMode = options?.responsiveMode === true
+  }
+
+  public setResponsiveMode(enabled: boolean) {
+    if (this.responsiveMode === enabled) return
+    this.responsiveMode = enabled
+    // 切换模式时清理单臂回撤锁，避免旧状态残留影响立即体感测试
+    for (const kin of this.wristKin) {
+      kin.punchRetraction = null
+    }
   }
 
   private frameWidth = 0
@@ -1437,14 +1450,26 @@ export class UltraGestureRecognizer {
         this.wristKin[side] = kin
       }
 
-      // 沿实际出拳方向收回至少一半行程后，允许同一只手继续出拳。
+      // 经典模式沿原轴收回至少一半行程再解锁；跟手模式只需收回 28% 或满 145ms 且再次爆发即可连续出拳
       const retraction = kin.punchRetraction
       if (retraction) {
         const position = sample[retraction.axis] * retraction.direction
         retraction.peak = Math.max(retraction.peak, position)
-        if (position <= (retraction.start + retraction.peak) * 0.5) {
+        const retractRatio = this.responsiveMode ? 0.72 : 0.5
+        const retractThreshold = retraction.start + (retraction.peak - retraction.start) * retractRatio
+        const retracted = position <= retractThreshold
+        const timedBurstUnlock =
+          this.responsiveMode &&
+          now - retraction.triggeredAt >= 145 &&
+          (kin.speed2D >= 2.25 || kin.forwardVel3D >= 1.25)
+        if (retracted || timedBurstUnlock) {
           kin.punchRetraction = null
-          kin.trail.length = 0
+          // 回撤解锁时清空旧峰顶，使当前回撤点紧接着入队成为下一拳的新起手基线
+          if (retracted || !this.responsiveMode) {
+            kin.trail.length = 0
+          } else if (kin.trail.length > 2) {
+            kin.trail.splice(0, kin.trail.length - 2)
+          }
         }
       }
 
@@ -1468,7 +1493,10 @@ export class UltraGestureRecognizer {
     let bestHeight: StrikeHeight = 'mid'
     let bestScore = -Infinity
     let bestRetraction: PunchRetraction | null = null
+    let bestStart: MotionSample | null = null
+    let bestEnd: MotionSample | null = null
     const leftToRight = Math.sign(pts2D[12]!.x - pts2D[11]!.x)
+    const strokeScale = this.responsiveMode ? 0.85 : 1.0
 
     const bothHandsRisingTogether =
       this.wristKin[0].vy2 < -0.75 &&
@@ -1502,20 +1530,20 @@ export class UltraGestureRecognizer {
 
       // 直拳 / 推掌双通道判定：常规 3D 前冲 + 补偿单目正对镜头深度压缩的强伸肘前推
       const isForwardThrust =
-        (forwardStroke3D >= 0.2 &&
-          kin.forwardVel3D >= 1.35 &&
-          elbowDeg >= 110 &&
-          elbowDeg - oldest.elbowDeg >= 16) ||
-        (forwardStroke3D >= 0.13 &&
-          kin.forwardVel3D >= 0.95 &&
-          elbowDeg >= 130 &&
-          elbowDeg - oldest.elbowDeg >= 25 &&
-          kin.speed3D >= 1.75)
+        (forwardStroke3D >= 0.2 * strokeScale &&
+          kin.forwardVel3D >= 1.35 * strokeScale &&
+          elbowDeg >= (this.responsiveMode ? 104 : 110) &&
+          elbowDeg - oldest.elbowDeg >= 16 * strokeScale) ||
+        (forwardStroke3D >= 0.13 * strokeScale &&
+          kin.forwardVel3D >= 0.95 * strokeScale &&
+          elbowDeg >= (this.responsiveMode ? 124 : 130) &&
+          elbowDeg - oldest.elbowDeg >= 25 * strokeScale &&
+          kin.speed3D >= 1.75 * strokeScale)
 
       // 横摆以向身体中线的水平速度和位移为主。
       const isSwingHook =
-        horizontalStroke2D * inward >= 0.3 &&
-        kin.vx2 * inward >= 2.15 &&
+        horizontalStroke2D * inward >= 0.3 * strokeScale &&
+        kin.vx2 * inward >= 2.15 * strokeScale &&
         Math.abs(kin.vx2) >= Math.abs(kin.vy2) &&
         kin.forwardVel3D > -0.4 &&
         elbowDeg >= 60
@@ -1523,17 +1551,17 @@ export class UltraGestureRecognizer {
       // 双手同步从垂手抬起进入战斗准备架势时不误判为上勾拳
       const isUppercut =
         !bothHandsRisingTogether &&
-        upStroke2D >= 0.34 &&
-        forwardStroke3D >= 0.08 &&
-        kin.vy2 <= -2.2 &&
+        upStroke2D >= 0.34 * strokeScale &&
+        forwardStroke3D >= 0.08 * strokeScale &&
+        kin.vy2 <= -2.2 * strokeScale &&
         -kin.vy2 > Math.abs(kin.vx2) &&
         relY2 < 0.45
 
       const isChop =
-        upStroke2D <= -0.4 &&
-        forwardStroke3D >= 0.08 &&
-        Math.abs(horizontalStroke2D) >= 0.16 &&
-        kin.vy2 >= 2.45 &&
+        upStroke2D <= -0.4 * strokeScale &&
+        forwardStroke3D >= 0.08 * strokeScale &&
+        Math.abs(horizontalStroke2D) >= 0.16 * strokeScale &&
+        kin.vy2 >= 2.45 * strokeScale &&
         kin.vy2 > Math.abs(kin.vx2) &&
         elbowDeg >= 105
 
@@ -1568,7 +1596,10 @@ export class UltraGestureRecognizer {
             direction,
             start: oldest[axis] * direction,
             peak: latest[axis] * direction,
+            triggeredAt: now,
           }
+          bestStart = oldest
+          bestEnd = latest
         }
       }
     }
@@ -1583,6 +1614,10 @@ export class UltraGestureRecognizer {
       out.punchStyle = bestStyle
       out.punchPower = bestPower
       out.punchHeight = bestHeight
+      out.punchAimBias =
+        this.responsiveMode && bestStart && bestEnd
+          ? extractPunchAimBias(bestSide, bestStyle, bestStart, bestEnd, leftToRight, bestPower)
+          : null
       out.hintKey = 'hintPunch'
       this.holdCue(bestSide === 'left' ? 'punch-l' : 'punch-r', now, 240)
     }
