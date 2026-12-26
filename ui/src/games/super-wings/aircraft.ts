@@ -127,6 +127,7 @@ export function aircraft(id: Pilot) {
   const rotor = new T.Group(),
     tail = new T.Group()
   root.add(rotor, tail)
+  const fans: T.Group[] = []
   const paints = new Map<number, T.MeshStandardMaterial>()
   function add(g: T.BufferGeometry, col: number, x: number, y: number, z: number, parent = root) {
     if (!paints.has(col))
@@ -199,6 +200,9 @@ export function aircraft(id: Pilot) {
     tube(body, 0, 0.11, -1.9, 0.42, 0.13, 2.22).rotation.x += 0.15
     tail.position.set(0.125, 0.54, -2.88)
     oval(trim, 0, 0.54, -2.88, 0.105, 0.5, 0.235).rotation.x = -0.38
+    // 尾桨的白色护圈与高对比桨尖
+    add(new T.TorusGeometry(0.444, 0.032, 10, 48), white, 0.127, 0.54, -2.88).rotation.y =
+      Math.PI / 2
     oval(white, 0, 0, 0, 0.11, 0.1, 0.1, tail)
     box(body, 0, 0.29, -2.46, 1.12, 0.087, 0.27, 0.04)
   } else {
@@ -224,7 +228,11 @@ export function aircraft(id: Pilot) {
     if (heli) {
       box(0xffe4f2, 1.18 * s, 0, 0, 2.13, 0.059, 0.195, 0.029, rotor).rotation.y = 0.032 * s
       box(trim, 2.14 * s, 0, -0.069, 0.22, 0.065, 0.198, 0.03, rotor)
-      box(white, 0, s * 0.235, 0, 0.056, 0.38, 0.086, 0.026, tail)
+      box(white, 0, s * 0.21, 0, 0.056, 0.34, 0.086, 0.026, tail)
+      box(trim, 0, s * 0.375, 0, 0.058, 0.072, 0.087, 0.018, tail)
+      oval(white, s * 0.39, 0.196, -2.46, 0.038, 0.135, 0.028)
+      oval(white, s * 0.52, 0.858, -0.68, 0.215, 0.209, 0.12)
+      oval(trim, s * 0.52, 0.858, -0.71, 0.18, 0.175, 0.128)
       oval(body, s * 0.52, 0.853, -0.22, 0.304, 0.294, 0.565)
       tube(white, s * 0.52, 0.86, 0.246, 0.228, 0.24, 0.079)
       tube(trim, s * 0.52, 0.86, 0.299, 0.207, 0.207, 0.025)
@@ -258,6 +266,8 @@ export function aircraft(id: Pilot) {
       )
       wing.rotation.x = Math.PI / 2
       wing.scale.x = s
+      box(white, s * 1.69, 0.748, -0.23, 0.105, 0.088, 0.33, 0.035)
+      box(white, s * 0.69, 0.322, -1.32, 0.092, 0.129, 0.45, 0.042)
       oval(body, s * 1.991, 0.75, -0.27, 0.132, 0.132, 0.268)
       oval(gold, s * 1.991, 0.75, -0.107, 0.124, 0.104, 0.132)
       box(white, s * 1.991, 0.75, -0.212, 0.27, 0.032, 0.32, 0.016)
@@ -270,21 +280,30 @@ export function aircraft(id: Pilot) {
     if (!heli) {
       tube(ink, x, y, 0.348, 0.163, 0.207, 0.105)
       tube(0x586781, x, y, 0.406, 0.069, 0.069, 0.05)
+      const fan = new T.Group()
+      fan.position.set(x, y, 0.401)
+      root.add(fan)
+      fans.push(fan)
       for (let j = 0; j < 8; j++) {
         const a = (j * Math.PI) / 4
         box(
           0x627088,
-          x + 0.109 * Math.cos(a),
-          y + 0.109 * Math.sin(a),
-          0.401,
+          0.109 * Math.cos(a),
+          0.109 * Math.sin(a),
+          0,
           0.095,
           0.022,
           0.013,
           0.006,
+          fan,
         ).rotation.z = a + 0.3
       }
       oval(white, s * 0.61, -0.68, -0.23, 0.266, 0.277, 0.76)
     }
+    // 后舱灯和包边在追飞视角下标记机身左右位置。
+    tube(trim, x, y, -0.787, 0.187, 0.177, 0.081)
+    tube(white, x, y, -0.832, 0.15, 0.14, 0.024)
+    tube(heli ? 0xf82583 : gold, x, y, -0.849, 0.112, 0.107, 0.025)
     oval(white, s * 1.246, y, -0.088, 0.015, 0.179, 0.179)
     if (heli) {
       for (const angle of [0, Math.PI / 2])
@@ -303,5 +322,5 @@ export function aircraft(id: Pilot) {
         ).rotation.x = 0.28
     }
   }
-  return { root, rotor, tail }
+  return { root, rotor, tail, fans }
 }

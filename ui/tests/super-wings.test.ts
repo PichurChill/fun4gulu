@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { steer, course, target, hit, flightSpace } from '../src/games/super-wings/flight.ts'
+import {
+  steer,
+  course,
+  target,
+  hit,
+  flightSpace,
+  gateProjection,
+  award,
+  newRecord,
+  duration,
+  route,
+  gatePosition,
+} from '../src/games/super-wings/flight.ts'
 
 function pose(left: number, right: number) {
   const p = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1 }))
@@ -40,5 +52,53 @@ test('双人目标左右对称，横竖屏判分均与实际环内沿一致', ()
         assert.ok(hit({ ...a, x: a.x + (0.9 * radius) / dx }, a, aspect, dual))
         assert.ok(!hit({ ...a, y: a.y + (0.93 * radius) / dy }, a, aspect, dual))
       }
+  }
+})
+
+test('星环在靠近时指向同一判分位置，双人左右航道不交叉', () => {
+  for (const aspect of [16 / 9, 9 / 16, 4 / 3]) {
+    for (const i of course.keys())
+      for (const lane of [0, 1]) {
+        const p = gatePosition(target(i, lane), aspect, lane, true)
+        for (const progress of [0, 0.5, 1]) {
+          const q = gateProjection(p, progress)
+          assert.ok(Math.abs((q.x * 10) / (10 - q.z) - p.x) < 1e-8)
+          assert.ok(Math.abs((q.y * 10) / (10 - q.z) - p.y) < 1e-8)
+          assert.equal(Math.sign(q.x), lane ? 1 : -1)
+        }
+      }
+  }
+})
+test('航段逐步提速，每段有六环，最后一段在有效操控范围内移动', () => {
+  assert.equal(course.length, 18)
+  assert.ok(duration(0) > duration(6) && duration(6) > duration(12))
+  for (const i of course.keys()) {
+    assert.equal(route(i), Math.floor(i / 6))
+    for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
+      const a = target(i, 0, progress),
+        b = target(i, 1, progress)
+      assert.ok(Math.max(Math.abs(a.x), Math.abs(a.y)) <= 1)
+      assert.equal(a.x, -b.x)
+    }
+  }
+  assert.notDeepEqual(target(12, 0, 0), target(12, 0, 0.5))
+})
+test('完美穿环、连击奖励和中断独立结算', () => {
+  const a = newRecord(),
+    b = newRecord()
+  const center = { x: 0, y: 0 }
+  for (let i = 0; i < 3; i++) award(a, center, center, 16 / 9, true)
+  assert.deepEqual(a, { rings: 3, points: 500, combo: 3, best: 3, perfect: 3 })
+  assert.equal(award(a, { x: 1, y: 1 }, center, 16 / 9, true), 0)
+  assert.equal(a.combo, 0)
+  assert.equal(a.best, 3)
+  assert.equal(award(b, { x: 0.39, y: 0 }, center, 16 / 9, true), 100)
+  assert.equal(b.perfect, 0)
+})
+test('竖屏双人俯仰允许和横屏接近的姿态偏差', () => {
+  const neutral = { x: 0, y: 0 }
+  for (const aspect of [16 / 9, 9 / 16]) {
+    assert.ok(hit(neutral, { x: 0, y: 0.46 }, aspect, true))
+    assert.ok(!hit(neutral, { x: 0, y: 0.62 }, aspect, true))
   }
 })

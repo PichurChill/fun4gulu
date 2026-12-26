@@ -1,79 +1,18 @@
 import * as T from 'three'
 import { aircraft } from './aircraft'
-import { viewHeight, flightSpace, target, type Point } from './flight'
-
-function landscape(scene: T.Scene) {
-  let seed = 42
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const clouds = new T.Group()
-  const ground = new T.Group()
-  scene.add(clouds, ground)
-  const sphere = new T.SphereGeometry(1, 24, 16)
-  const cone = new T.ConeGeometry(1, 1, 9)
-  const materials = new Map<number, T.MeshStandardMaterial>()
-  function item(
-    parent: T.Object3D,
-    color: number,
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    g: T.BufferGeometry = sphere,
-  ) {
-    if (!materials.has(color))
-      materials.set(color, new T.MeshStandardMaterial({ color, roughness: 1 }))
-    const mesh = new T.Mesh(g, materials.get(color))
-    mesh.position.set(x, y, z)
-    mesh.scale.set(w, h, d)
-    parent.add(mesh)
-    return mesh
-  }
-  for (let i = 0; i < 26; i++) {
-    const x = random() * 80 - 40,
-      y = random() * 12 - 1,
-      z = -14 - random() * 23
-    for (let j = -2; j <= 2; j++) {
-      const r = 1.65 - Math.abs(j) * 0.51
-      item(clouds, 0xffffff, x + j * 1.2, y + r * 0.31, z + random(), 1.64, r * 0.79, 1.3)
-    }
-  }
-  item(scene, 0x42d8eb, 0, -5.7, -25, 80, 1, 60)
-  for (let i = 0; i < 36; i++) {
-    const x = random() * 85 - 42
-    const h = 3 + random() * 8
-    item(scene, 0x68c4d1, x, -6, -42 + random() * 12, 4, h, 5)
-  }
-  for (let i = 0; i < 18; i++) {
-    const z = -i * 3.1
-    for (const side of [-1, 1]) {
-      const x = side * (8.6 + random() * 3 + Math.sin(i * 0.66) * 2)
-      const h = 2 + random() * 3.7
-      item(ground, 0xf8c572, x, -6.4, z, 6.1, h, 4)
-      item(ground, i % 2 ? 0x87ce47 : 0xb3df44, x, -6.16, z, 5.86, h, 3.93)
-      for (let k = 0; k < 5; k++) {
-        const dx = (random() - 0.55) * 7,
-          dy = -6.16 + h * Math.sqrt(1 - (dx / 5.86) ** 2)
-        const scale = 0.5 + random()
-        item(ground, 0x95522f, x + dx, dy, z, 0.076, 0.48, 0.076)
-        item(
-          ground,
-          k % 2 ? 0x138e69 : 0x259f55,
-          x + dx,
-          dy + 0.57 * scale,
-          z,
-          0.42 * scale,
-          1.35 * scale,
-          0.42 * scale,
-          cone,
-        )
-      }
-    }
-  }
-  return { clouds, ground }
-}
-
+import { coast } from './coast'
+import {
+  viewHeight,
+  flightSpace,
+  target,
+  gatePosition,
+  gateProjection,
+  cameraZ,
+  inside,
+  course,
+  offset,
+  type Point,
+} from './flight'
 function gate() {
   const group = new T.Group()
   const gold = new T.MeshStandardMaterial({
@@ -102,32 +41,147 @@ function gate() {
       gold,
     ),
   )
-  return group
+  const starMesh = group.children[2]!
+  const track = new T.Mesh(
+    new T.TorusGeometry(1.15, 0.026, 8, 88),
+    new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }),
+  )
+
+  // 外圈独立于景深，锁定目标后仍能从机身四周看到对准状态。
+
+  const arrow = new T.Mesh(
+    new T.ConeGeometry(0.115, 0.265, 4),
+    new T.MeshBasicMaterial({ color: 0xffec78 }),
+  )
+  const guide = new T.Group()
+  const blue = new T.MeshBasicMaterial({ color: 0xeaffff, transparent: true, opacity: 0.85 })
+  const arc = new T.TorusGeometry(1, 0.055, 6, 12, Math.PI * 0.32)
+  for (let i = 0; i < 4; i++) {
+    const segment = new T.Mesh(arc, blue)
+    segment.rotation.z = (i * Math.PI) / 2
+    guide.add(segment)
+  }
+  const burst = new T.Group()
+  const sparks = new T.InstancedMesh(new T.OctahedronGeometry(1), new T.MeshBasicMaterial(), 26)
+  const wave = new T.Mesh(
+    new T.TorusGeometry(1, 0.033, 8, 64),
+    new T.MeshBasicMaterial({ transparent: true }),
+  )
+  burst.add(sparks, wave)
+  const matrix = new T.Object3D()
+  let age = 1
+  function flash(x: number, y: number, points: number) {
+    age = 0
+    burst.position.set(x, y, 0)
+    wave.material.color.setHex(points ? 0xfff892 : 0xffffff)
+    sparks.visible = points > 0
+    for (let j = 0; j < sparks.count; j++)
+      sparks.setColorAt(j, new T.Color([0xffc20b, 0xffffff, 0x39f9eb, 0xff6a47][j % 4]!))
+    if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true
+  }
+  function animate(t: number, dt: number, radius: number, error: number) {
+    gold.color.setHex(error <= inside ? 0x22ffc9 : 0xffac00)
+    gold.emissive.setHex(error <= inside ? 0x00c599 : 0xff7300)
+    track.visible = error <= inside
+    track.scale.setScalar(radius * (0.93 + 0.025 * Math.sin(t * 9)))
+    track.material.color.setHex(error <= 0.36 ? 0xffff91 : 0x00ffad)
+    starMesh.rotation.y = Math.sin(t * 3) * 0.75
+    guide.rotation.z = t * 0.43
+    age += dt * 1.45
+    burst.visible = age < 1
+    if (!burst.visible) return
+    wave.material.opacity = 1 - age
+    wave.scale.setScalar(radius * (1 + age * 1.15))
+    for (let j = 0; j < sparks.count; j++) {
+      const a = j * 2.4,
+        r = radius * (0.48 + age * (0.82 + (j % 5) * 0.28))
+      matrix.position.set(Math.cos(a) * r, Math.sin(a) * r + 0.5 * age - age * age, 0.5 + age)
+      matrix.scale.setScalar(0.105 * (1 - age))
+      matrix.scale.y *= 2.2
+      matrix.rotation.z = a + age * 5
+      matrix.updateMatrix()
+      sparks.setMatrixAt(j, matrix.matrix)
+    }
+    sparks.instanceMatrix.needsUpdate = true
+  }
+  return { group, track, arrow, guide, burst, flash, animate }
 }
+
+// 以机翼两侧的世界坐标采样尾迹。两条带子分别随滚转和横移弯曲。
+function wake(scene: T.Scene, color: number) {
+  const n = 22
+  const material = new T.MeshBasicMaterial({
+    color,
+    side: T.DoubleSide,
+    transparent: true,
+    opacity: 0.53,
+    depthWrite: false,
+  })
+  const strips = [-1, 1].map((side) => {
+    const geo = new T.BufferGeometry()
+    const position = new T.BufferAttribute(new Float32Array(n * 6), 3)
+    geo.setAttribute('position', position)
+    const indices = []
+    for (let j = 0; j < n - 1; j++) {
+      const k = j * 2
+      indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2)
+    }
+    geo.setIndex(indices)
+    const mesh = new T.Mesh(geo, material)
+    mesh.frustumCulled = false
+    scene.add(mesh)
+    return { mesh, side, position, points: Array.from({ length: n }, () => new T.Vector3()) }
+  })
+  let fresh = true
+  return (plane: T.Group, active: boolean, dt: number, heli: boolean) => {
+    for (const { mesh, side, position, points } of strips) {
+      mesh.visible = active
+      if (!active) continue
+      const p = points[0]!.set(
+        side * (heli ? 0.78 : 1.93),
+        heli ? -0.86 : 0.75,
+        heli ? -0.9 : -0.39,
+      )
+      plane.localToWorld(p)
+      for (let j = 1; j < n; j++)
+        points[j]!.lerp(points[j - 1]!, fresh ? 1 : 1 - Math.exp(-dt * 38))
+      points.forEach((pt, j) => {
+        const f = j / (n - 1),
+          w = 0.043 * (1 - f)
+        for (let k = 0; k < 2; k++)
+          position.setXYZ(2 * j + k, pt.x + (k ? 1 : -1) * w, pt.y - f * 1.9, pt.z + f * 4.6)
+      })
+      position.needsUpdate = true
+    }
+    fresh = !active
+  }
+}
+
 export function createScene(canvas: HTMLCanvasElement) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(40, 1, 0.1, 110)
-  camera.position.z = 10
-  scene.fog = new T.FogExp2(0xcbf6ff, 0.024)
-  const sun = new T.DirectionalLight(0xfff1d8, 2.12)
+  camera.position.z = cameraZ
+  const sun = new T.DirectionalLight(0xfff0da, 2.15)
   sun.position.set(-5, 8, 5)
-  const rim = new T.DirectionalLight(0xfffaff, 2.3)
+  const rim = new T.DirectionalLight(0xfffaff, 2.7)
   rim.position.set(3, 5, -6)
-  scene.add(sun, rim, new T.HemisphereLight(0xffffff, 0xc2dafa, 1.88))
+  scene.add(sun, rim, new T.HemisphereLight(0xfffdff, 0xc4e6ff, 1.84))
   const backdrop = new T.Scene()
-  backdrop.fog = scene.fog
+  const fog = new T.FogExp2(0xc1f4ff, 0.023)
+  backdrop.fog = fog
   backdrop.add(...scene.children.map((light) => light.clone()))
-  const { clouds, ground } = landscape(backdrop)
+  const scenery = coast(backdrop)
   renderer.autoClear = false
   const planes = [aircraft('jett'), aircraft('dizzy')]
   const gates = [gate(), gate()]
-  scene.add(...planes.map((p) => p.root), ...gates)
-  const height = viewHeight
+  const trails = [wake(scene, 0xffeb94), wake(scene, 0xffcaf7)]
+  for (const g of gates) scene.add(g.group, g.guide, g.burst, g.track, g.arrow)
+  scene.add(...planes.map((p) => p.root))
   function resize() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(3200000 / (w * h))))
     renderer.setSize(w, h, false)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
@@ -135,58 +189,106 @@ export function createScene(canvas: HTMLCanvasElement) {
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
+  const daylight = new T.Color(0xfff0da),
+    sunset = new T.Color(0xff9855)
+  const sunlight = backdrop.children.find((m) => m instanceof T.DirectionalLight)!
+  const day = new T.Color(0xbfefff),
+    evening = new T.Color(0xffcdab)
   function draw(
     t: number,
+    dt: number,
     players: Point[],
     solo: number,
     index: number,
     progress: number,
-    elapsed: number,
+    travel: number,
+    active: boolean,
+    finishing: boolean,
   ) {
-    const width = height * camera.aspect,
-      dual = solo === -1
-    const menu = !players.length
-    ground.position.z = (elapsed * 4) % (18 * 3.1)
-    for (const obj of ground.children) {
-      if (obj.position.z + ground.position.z > 8) obj.position.z -= 18 * 3.1
-      if (obj.position.z + ground.position.z < 8 - 18 * 3.1) obj.position.z += 18 * 3.1
-    }
-    clouds.position.x = Math.sin(t * 0.05) * 3
-    for (const [i, { root, rotor, tail }] of planes.entries()) {
+    const width = viewHeight * camera.aspect,
+      dual = solo === -1,
+      menu = !players.length
+    const dusk = menu ? 0 : T.MathUtils.smoothstep(index + progress, 11, 14)
+    fog.color.lerpColors(day, evening, dusk)
+    sunlight.color.lerpColors(daylight, sunset, dusk)
+    const reef = menu ? 0 : T.MathUtils.smoothstep(index + progress, 5, 7) * (1 - dusk)
+    scenery(t, travel, dusk, camera.aspect, reef)
+    for (const [i, { root, rotor, tail, fans }] of planes.entries()) {
       const s = i ? 1 : -1
-      rotor.rotation.y = t * (menu ? 4 : 23)
-      tail.rotation.x = t * 15
+      rotor.rotation.y += dt * (menu ? 4 : 23)
+      tail.rotation.x += dt * 15
+      for (const fan of fans) fan.rotation.z += dt * 5
       root.visible = menu || dual || solo === i
       const ring = gates[i]!
-      ring.visible = !menu && root.visible
+      ring.group.visible = active && root.visible
+      ring.guide.visible = ring.group.visible && index + 1 < course.length && progress > 0.32
+      if (!ring.group.visible) {
+        ring.track.visible = false
+        ring.arrow.visible = false
+      }
+      if (!active && !finishing) ring.burst.visible = false
       if (menu) {
-        root.scale.setScalar(Math.min(width * 0.098, height * 0.179))
-        root.position.set(width * s * 0.225, height * 0.002 + 0.084 * Math.sin(2 * t + i * 2), 0)
-        root.rotation.set(0.135, -s * 0.61, s * 0.12 + 0.055 * Math.sin(t + i))
+        root.scale.setScalar(Math.min(width * 0.1, viewHeight * 0.174))
+        root.position.set(width * s * 0.225, -0.05 + 0.067 * Math.sin(2 * t + i * 2), 0)
+        root.rotation.set(
+          0.11,
+          -s * (0.63 + 0.095 * Math.sin(t * 0.82 + i)),
+          s * 0.12 + 0.048 * Math.sin(t + i),
+          'XYZ',
+        )
       } else if (root.visible) {
         const lane = dual ? i : 0
         const p = players[lane]!,
-          goal = target(index, lane)
-        const center = dual ? s * 0.244 * width : 0
-        const { dx, dy, radius } = flightSpace(camera.aspect, dual)
-        root.position.set(center + p.x * dx, -0.68 - p.y * dy, 0)
+          goal = target(index, lane, progress)
+        const { radius } = flightSpace(camera.aspect, dual)
+        const pos = gatePosition(p, camera.aspect, lane, dual)
+        root.position.set(pos.x, pos.y, 0)
         root.scale.setScalar(Math.min(width * (dual ? 0.044 : 0.077), 0.36))
-        root.rotation.set(-0.24 + p.y * 0.21, Math.PI + p.x * 0.18, p.x * 0.46, 'YXZ')
-        const z = -25 * (1 - progress)
-        ring.position.set(center * (1 - z / 10) + goal.x * dx, -0.68 - goal.y * dy, z)
-        ring.scale.setScalar(radius)
-        ring.rotation.z = 0.12 * Math.sin(t * 2)
+        root.rotation.set(-0.26 + p.y * 0.23, Math.PI - p.x * 0.2, p.x * 0.49, 'YXZ')
+        const center = gatePosition(goal, camera.aspect, lane, dual)
+        const q = gateProjection(center, progress)
+        const error = offset(p, goal, camera.aspect, dual)
+        ring.track.position.set(center.x, center.y, 0)
+        ring.arrow.visible = active && error > inside
+        if (ring.arrow.visible) {
+          const a = Math.atan2(center.y - pos.y, center.x - pos.x)
+          ring.arrow.rotation.z = a - Math.PI / 2
+          ring.arrow.scale.setScalar(radius)
+          ring.arrow.position.set(
+            pos.x + Math.cos(a) * radius * 0.78,
+            pos.y + Math.sin(a) * radius * 0.78,
+            0,
+          )
+        }
+        ring.group.position.set(q.x, q.y, q.z)
+        ring.group.scale.setScalar(radius)
+        if (ring.guide.visible) {
+          const next = gateProjection(
+            gatePosition(target(index + 1, lane, 0), camera.aspect, lane, dual),
+            0,
+          )
+          ring.guide.position.set(next.x, next.y, next.z)
+          ring.guide.scale.setScalar(radius * T.MathUtils.smoothstep(progress, 0.32, 0.57))
+        }
+        if (active || finishing) ring.animate(t, dt, radius, error)
+        if (finishing) ring.track.visible = false
       }
+      trails[i]!(root, active && root.visible, dt, i === 1)
     }
     renderer.clear()
     renderer.render(backdrop, camera)
     renderer.clearDepth()
     renderer.render(scene, camera)
   }
+  function flash(player: Point, lane: number, solo: number, points: number) {
+    const { x, y } = gatePosition(player, camera.aspect, lane, solo === -1)
+    gates[solo === -1 ? lane : solo]!.flash(x, y, points)
+  }
   function dispose() {
     observer.disconnect()
     for (const layer of [scene, backdrop])
       layer.traverse((m) => {
+        if (m instanceof T.InstancedMesh) m.dispose()
         if (m instanceof T.Mesh) {
           m.geometry.dispose()
           m.material.map?.dispose()
@@ -195,5 +297,5 @@ export function createScene(canvas: HTMLCanvasElement) {
       })
     renderer.dispose()
   }
-  return { draw, dispose, aspect: () => camera.aspect }
+  return { draw, dispose, flash, aspect: () => camera.aspect }
 }

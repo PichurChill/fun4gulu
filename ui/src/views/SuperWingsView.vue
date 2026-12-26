@@ -1,27 +1,56 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { UltraPoseTracker } from '@/games/ultraman/poseTracker'
-import { steer, hit, target, course, interval, type Point } from '@/games/super-wings/flight'
+import {
+  steer,
+  award,
+  newRecord,
+  target,
+  course,
+  route,
+  duration,
+  stages,
+  type Point,
+} from '@/games/super-wings/flight'
 import { createScene } from '@/games/super-wings/scene'
+import { Effects } from '@/games/super-wings/effects'
 
 const canvas = ref<HTMLCanvasElement>(),
   video = ref<HTMLVideoElement>()
-const phase = ref<'menu' | 'loading' | 'ready' | 'play' | 'done' | 'error'>('menu')
+const phase = ref<'menu' | 'loading' | 'ready' | 'play' | 'paused' | 'finish' | 'done' | 'error'>(
+  'menu',
+)
 const pilots = ['乐迪', '小爱']
 const solo = ref(-1),
-  scores = ref([0, 0]),
-  present = ref([false, false])
+  records = ref([newRecord()]),
+  present = ref<boolean[]>([])
 const round = ref(0),
   feedback = ref<string[]>([]),
-  notice = ref('')
+  notice = ref(''),
+  countdown = ref(0)
+const sound = ref(true),
+  effects = new Effects()
+const flying = computed(() =>
+  ['ready', 'loading', 'play', 'paused', 'finish'].includes(phase.value),
+)
+const stage = computed(() => (flying.value ? route(round.value) : 0))
+const paired = computed(() => solo.value < 0)
+const label = (i: number) => pilots[paired.value ? i : solo.value]
 let scene: ReturnType<typeof createScene>, tracker: UltraPoseTracker | undefined
 let raf = 0,
   last = 0,
   elapsed = 0,
   steady = 0,
-  missing = 0
+  missing = 0,
+  travel = 0
 let controls: (Point | null)[] = [],
   players: Point[] = []
+function audio() {
+  sound.value = !sound.value
+  effects.enabled = sound.value
+  effects.unlock()
+  effects.play('hit')
+}
 function stop() {
   tracker?.stop(video.value ?? null)
   tracker = undefined
@@ -30,12 +59,11 @@ function menu() {
   stop()
   phase.value = 'menu'
   players = []
-  elapsed = 0
+  elapsed = travel = 0
   notice.value = ''
 }
 function error(err: unknown) {
-  stop()
-  players = []
+  menu()
   phase.value = 'error'
   notice.value =
     err instanceof DOMException && err.name === 'NotAllowedError'
@@ -43,105 +71,150 @@ function error(err: unknown) {
       : '摄像头或动作识别启动失败，请检查设备后重试'
   console.error(err)
 }
+function prepare() {
+  phase.value = 'ready'
+  steady = countdown.value = 0
+  notice.value = paired.value ? '左右各站一人，张开双臂' : '面向镜头，张开双臂'
+}
+function pause() {
+  if (phase.value === 'play' || phase.value === 'ready') phase.value = 'paused'
+}
+function visibility() {
+  if (document.hidden) pause()
+}
 async function start(id: number) {
+  effects.unlock()
   solo.value = id
   phase.value = 'loading'
-  scores.value = [0, 0]
   round.value = 0
   feedback.value = []
-  elapsed = steady = missing = 0
+  elapsed = steady = missing = travel = 0
   players = Array.from({ length: id < 0 ? 2 : 1 }, () => ({ x: 0, y: 0 }))
+  records.value = players.map(newRecord)
   controls = players.map(() => null)
   present.value = players.map(() => false)
   const session = new UltraPoseTracker()
   tracker = session
   session.onError = error
   session.onPoses = (poses, _, w, h) => {
+    if (session !== tracker) return
     controls = players.map((_, i) => {
       const pose = id < 0 ? poses.find((p) => (p.mirroredCenterX < 0.5 ? 0 : 1) === i) : poses[0]
       return pose ? steer(pose.landmarks, w / h) : null
     })
-    present.value = controls.map(Boolean)
+    const next = controls.map(Boolean)
+    if (next.some((value, i) => value !== present.value[i])) present.value = next
   }
   try {
     await session.start(video.value!, id < 0 ? 2 : 1, false)
-    if (session === tracker) phase.value = 'ready'
+    if (session === tracker) prepare()
   } catch (e) {
     if (session === tracker) error(e)
   }
+}
+function passGate() {
+  let highest = 0
+  feedback.value = players.map((p, i) => {
+    const score = records.value[i]!
+    const before = score.perfect
+    const points = award(score, p, target(round.value, i), scene.aspect(), paired.value)
+    scene.flash(p, i, solo.value, points)
+    highest = Math.max(highest, points)
+    if (!points) return '再试一次'
+    const text =
+      score.combo % 3 === 0 ? score.combo + ' 连击' : score.perfect > before ? '正中星心' : '穿环'
+    return text + ' +' + points
+  })
+  effects.play(highest >= 150 ? 'bonus' : highest ? 'hit' : 'miss')
+  elapsed -= duration(round.value)
+  if (round.value === course.length - 1) {
+    stop()
+    phase.value = 'finish'
+  } else round.value++
 }
 function tick(time: number) {
   const dt = Math.min(0.1, (time - last) / 1000)
   last = time
   const state = phase.value
-  if (state === 'ready' || state === 'play') {
+  if (state === 'finish') {
+    elapsed += dt
+    if (elapsed >= 1) {
+      phase.value = 'done'
+      players = []
+      travel = 0
+      effects.play('finish')
+    }
+  } else if (state === 'ready' || state === 'play') {
     const ready = controls.every(Boolean)
     missing = ready ? 0 : missing + dt
     controls.forEach((p, i) => {
       if (!p) return
       const plane = players[i]!
-      const amount = 1 - Math.exp(-dt * 10)
+      const amount = 1 - Math.exp(-dt * 12)
       plane.x += (p.x - plane.x) * amount
       plane.y += (p.y - plane.y) * amount
     })
     if (state === 'ready') {
       steady = ready ? steady + dt : 0
-      if (steady >= 1) {
+      countdown.value = ready ? Math.ceil(2 - steady) : 0
+      if (steady >= 2) {
         phase.value = 'play'
-        notice.value = ''
-      } else
-        notice.value = ready
-          ? '准备起飞！'
-          : solo.value < 0
-            ? '左右各站一人，张开双臂'
-            : '面向镜头，张开双臂'
-    } else if (missing > 0.4 || document.hidden) {
-      phase.value = 'ready'
-      steady = 0
-    } else if (ready) {
+        effects.play('launch')
+      }
+    } else if (missing > 0.4) prepare()
+    else if (ready) {
       elapsed += dt
-      if (elapsed >= (round.value + 1) * interval) {
-        feedback.value = players.map((p, i) => {
-          if (!hit(p, target(round.value, i), scene.aspect(), solo.value < 0)) return '错过了'
-          scores.value[i]!++
-          return '★ +1'
-        })
-        if (round.value === course.length - 1) {
-          stop()
-          phase.value = 'done'
-          players = []
-        } else round.value++
-      } else if (elapsed % interval > 0.8) feedback.value = []
+      travel += dt * (4.4 + route(round.value) * 1.25)
+      if (elapsed >= duration(round.value)) passGate()
+      else if (elapsed > 0.92 && feedback.value.length) feedback.value = []
     }
   }
   scene.draw(
     time / 1000,
+    dt,
     players,
     solo.value,
     round.value,
-    (elapsed % interval) / interval,
-    elapsed,
+    elapsed / duration(round.value),
+    travel,
+    phase.value === 'play',
+    phase.value === 'finish',
   )
   raf = requestAnimationFrame(tick)
 }
 onMounted(() => {
   scene = createScene(canvas.value!)
+  document.addEventListener('visibilitychange', visibility)
   raf = requestAnimationFrame(tick)
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', visibility)
   cancelAnimationFrame(raf)
   stop()
+  effects.close()
   scene?.dispose()
 })
 </script>
 <template>
-  <main class="sky">
+  <main class="sky" :class="['stage-' + stage, { paired }]">
     <canvas ref="canvas" />
     <router-link v-if="phase === 'menu'" class="back" to="/" aria-label="返回大厅">‹</router-link>
     <button v-else class="back" aria-label="退出飞行" @click="menu">‹</button>
+    <button class="sound" :aria-label="sound ? '关闭音效' : '开启音效'" @click="audio">
+      <svg viewBox="0 0 32 32" fill="currentColor">
+        <path d="M4 12H10L18 5V27L10 20H4Z" />
+        <path
+          :d="sound ? 'M22 11Q26 16 22 21 M25 7Q33 16 25 25' : 'M22 12L30 20M22 20L30 12'"
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-width="2.5"
+        />
+      </svg>
+    </button>
     <template v-if="phase === 'menu'">
       <h1><span>超级</span><span>飞侠</span></h1>
-      <div class="subtitle">★　星 环 大 冒 险　★</div>
+      <div class="subtitle"><i>★</i> 星环大冒险 <i>★</i></div>
       <button
         v-for="(pilot, i) in pilots"
         :key="pilot"
@@ -149,7 +222,7 @@ onBeforeUnmount(() => {
         :class="{ pink: i }"
         @click="start(i)"
       >
-        <b>{{ pilot }}</b> 单人飞行 ›
+        <b>{{ pilot }}</b> 单人飞行 <strong>›</strong>
       </button>
       <div class="launch">
         <button class="go" @click="start(-1)">
@@ -159,44 +232,82 @@ onBeforeUnmount(() => {
             <path d="M0 33a15 15 0 0 1 30 0M33 33q0-8-5-12 16-8 20 12" /></svg
           >双人起飞
         </button>
-        <p>张开双臂左右倾斜转向，抬高手臂上升，压低手臂下降</p>
+        <div class="moves">
+          <span v-for="(move, i) in ['倾斜转向', '抬手上升', '压低下降']" :key="move">
+            <svg
+              viewBox="0 0 40 30"
+              stroke="currentColor"
+              stroke-width="3.8"
+              stroke-linecap="round"
+              fill="none"
+            >
+              <circle cx="20" cy="6" r="3" fill="currentColor" />
+              <path d="M20 14V26" />
+              <path :d="['M3 6L20 14L37 22', 'M4 3L20 15L36 3', 'M3 24L20 13L37 24'][i]" /></svg
+            >{{ move }}
+          </span>
+        </div>
       </div>
     </template>
-    <template v-else-if="phase === 'ready' || phase === 'play' || phase === 'loading'">
-      <div class="hud">{{ round + 1 }} / {{ course.length }}</div>
+    <template v-else-if="flying">
+      <div class="hud">
+        <b>{{ stages[stage] }}</b> {{ round + 1 }} / {{ course.length }}
+        <div class="track">
+          <i
+            v-for="n in course.length"
+            :key="n"
+            :class="{ filled: n <= round || phase === 'finish', current: n === round + 1 }"
+          />
+        </div>
+      </div>
+      <button v-if="phase === 'play'" class="pause" aria-label="暂停" @click="pause">Ⅱ</button>
       <div
-        v-for="(_, i) in present"
+        v-for="(record, i) in records"
         :key="i"
         class="score"
-        :class="{ right: i, pink: (solo === -1 ? i : solo) === 1 }"
+        :class="{ right: i, pink: (paired ? i : solo) === 1 }"
       >
-        {{ pilots[solo === -1 ? i : solo] }}　★ {{ scores[i] }}
-        <small>{{ phase === 'play' ? feedback[i] : present[i] ? '已就位' : '请展臂' }}</small>
+        {{ label(i) }} <em>★</em> {{ record.points }}
+        <small v-if="phase === 'play' || phase === 'finish'" :key="round + '-' + feedback[i]">{{
+          feedback[i] || (record.combo > 1 ? record.combo + ' 连击' : '')
+        }}</small>
+        <small v-else>{{ present[i] ? '已就位' : '请展臂' }}</small>
       </div>
-      <div v-if="phase !== 'play'" class="hint">
-        {{ phase === 'loading' ? '正在开启摄像头…' : notice
-        }}<small>倾斜转向 · 双手抬高上升，压低下降 · 穿过星环</small>
+      <div v-if="phase === 'ready' || phase === 'loading'" class="hint">
+        {{
+          phase === 'loading' ? '正在开启摄像头…' : countdown ? '准备起飞　' + countdown : notice
+        }}
+        <small>倾斜转向 · 抬手上升 · 压低下降</small>
       </div>
+      <div v-if="phase === 'paused'" class="results">
+        <h2>飞行暂停</h2>
+        <button class="go" @click="prepare">继续飞行</button
+        ><button class="return" @click="menu">重新选角</button>
+      </div>
+      <div v-if="phase === 'play' && round < 2" class="tip">对准星环，变绿就能得分</div>
     </template>
     <div v-else class="results">
       <h2>{{ phase === 'done' ? '飞行完成！' : notice }}</h2>
-      <p v-if="phase === 'done'">
-        <template v-for="(name, i) in pilots" :key="name"
-          ><span v-if="solo < 0 || solo === i"
-            >{{ name }} ★ {{ scores[solo < 0 ? i : 0] }} / {{ course.length }}</span
-          ></template
-        >
-      </p>
+      <div v-if="phase === 'done'" class="totals">
+        <section v-for="(record, i) in records" :key="i">
+          <b>{{ label(i) }}</b
+          ><strong>★ {{ record.points }}</strong>
+          <div>穿环 {{ record.rings }} / {{ course.length }}</div>
+          <div>正中星心 {{ record.perfect }}</div>
+          <div>最高连击 {{ record.best }}</div>
+        </section>
+      </div>
       <button class="go" @click="start(solo)">{{ phase === 'done' ? '再飞一次' : '重试' }}</button>
       <button class="return" @click="menu">重新选角</button>
     </div>
-    <video
+    <div
       v-show="phase === 'ready' || phase === 'play'"
-      ref="video"
-      muted
-      playsinline
+      class="preview"
       :class="{ large: phase === 'ready' }"
-    />
+    >
+      <video ref="video" muted playsinline />
+      <template v-if="paired && phase === 'ready'"><span>乐迪</span><span>小爱</span></template>
+    </div>
   </main>
 </template>
 <style scoped src="./super-wings.css"></style>
