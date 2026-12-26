@@ -2,6 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   steer,
+  delivery,
+  manifest,
+  destination,
+  objective,
   course,
   target,
   hit,
@@ -101,4 +105,37 @@ test('竖屏双人俯仰允许和横屏接近的姿态偏差', () => {
     assert.ok(hit(neutral, { x: 0, y: 0.46 }, aspect, true))
     assert.ok(!hit(neutral, { x: 0, y: 0.62 }, aspect, true))
   }
+})
+test('速递三站独立结算，雷云紧随取件位置，星环模式不受影响', () => {
+  const state = manifest()
+  let points = 0
+  for (const i of course.keys()) {
+    const kind = objective(i, true)
+    assert.notEqual(kind, 'star')
+    assert.equal(objective(i, false), 'star')
+    assert.deepEqual(destination(i, 0, 0.42, false), target(i, 0, 0.42))
+    if (kind === 'storm')
+      for (const lane of [0, 1]) {
+        assert.deepEqual(destination(i, lane, 0.6, true), destination(i - 1, lane, 1, true))
+      }
+    if (kind !== 'star') points += delivery(state, kind, kind !== 'storm').points
+  }
+  assert.deepEqual(state, { delivered: 9, lost: 0, avoided: 6, cargo: 0 })
+  assert.equal(points, 2700)
+})
+test('各自载货，错过投递点可续送，雷云只损失一件，不会出现负库存或重复得分', () => {
+  const a = manifest(),
+    b = manifest()
+  delivery(a, 'parcel', true)
+  delivery(a, 'parcel', true)
+  delivery(a, 'drop', false)
+  assert.equal(a.cargo, 2)
+  assert.equal(delivery(a, 'storm', true).points, 0)
+  assert.equal(a.lost, 1)
+  assert.equal(delivery(a, 'drop', true).points, 200)
+  assert.equal(delivery(a, 'drop', true).points, 0)
+  delivery(b, 'parcel', false)
+  delivery(b, 'storm', true)
+  assert.deepEqual(b, manifest())
+  assert.equal(a.delivered, 1)
 })

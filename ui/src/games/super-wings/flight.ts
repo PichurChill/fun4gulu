@@ -110,3 +110,49 @@ export function award(
   record.points += points
   return points
 }
+
+export const destinations = ['彩虹港', '红岩峡谷', '极光雪镇']
+const itinerary = ['parcel', 'parcel', 'storm', 'parcel', 'storm', 'drop'] as const
+export type Objective = 'star' | (typeof itinerary)[number]
+export const objective = (index: number, express: boolean): Objective =>
+  express ? itinerary[index % itinerary.length]! : 'star'
+export const instructions = {
+  parcel: '穿过金环，接住包裹',
+  storm: '飞出红圈，躲开雷云',
+  drop: '飞进蓝环，送达包裹',
+  star: '对准星环，变绿就能得分',
+}
+export const manifest = () => ({ cargo: 0, delivered: 0, avoided: 0, lost: 0 })
+export type Cargo = ReturnType<typeof manifest>
+
+// 雷云占据上一个包裹所在的位置，接到包裹后必须主动转向。
+export function destination(index: number, lane: number, progress: number, express: boolean) {
+  if (!express) return target(index, lane, progress)
+  if (objective(index, true) === 'storm') return target(index - 1, lane)
+  return target(index, lane, progress)
+}
+export function delivery(state: Cargo, kind: Exclude<Objective, 'star'>, aligned: boolean) {
+  switch (kind) {
+    case 'parcel':
+      if (!aligned) return { points: 0, message: '错过包裹' }
+      state.cargo++
+      return { points: 50, message: '接到包裹' }
+    case 'storm':
+      if (!aligned) {
+        state.avoided++
+        return { points: 75, message: '成功躲避' }
+      }
+      if (!state.cargo) return { points: 0, message: '撞上雷云' }
+      state.cargo--
+      state.lost++
+      return { points: 0, message: '丢失 1 件' }
+    case 'drop': {
+      if (!state.cargo) return { points: 0, message: '没有包裹' }
+      if (!aligned) return { points: 0, message: '未投递' }
+      const count = state.cargo
+      state.delivered += count
+      state.cargo = 0
+      return { points: count * 200, message: '送达 ' + count + ' 件' }
+    }
+  }
+}

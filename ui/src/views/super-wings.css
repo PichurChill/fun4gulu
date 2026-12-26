@@ -76,16 +76,44 @@ h1 span + span {
   color: white;
 }
 .subtitle {
-  top: 20%;
-  background: linear-gradient(#0b73dc, #003c9c);
-  font-weight: 900;
-  letter-spacing: 0.16em;
-  clip-path: polygon(0 0, 100% 0, 95% 50%, 100% 100%, 0 100%, 5% 50%);
-  padding: 0.31em 1.9em;
-  color: #fffad8;
-  font-size: 2.52vmin;
+  top: 19.5%;
+  padding: 0.17em;
+  background: #064989e8;
+  border: 0.13em solid #fff;
+  border-radius: 3em;
+  display: flex;
+  align-items: center;
+  box-shadow:
+    0 0.2em #003475,
+    0 0.4em 0.7em #0756a33d;
+  font-size: clamp(13px, 2.43vmin, 28px);
   white-space: nowrap;
 }
+.sky .subtitle button {
+  display: flex;
+  gap: 0.36em;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  font-size: inherit;
+  padding: 0.43em 1em;
+  border-radius: 2em;
+  background: transparent;
+  color: #fff;
+}
+.sky .subtitle button[aria-pressed='true'] {
+  background: linear-gradient(#ffec73, #ffb214);
+  box-shadow: inset 0 2px 0 #fff7cc;
+  color: #653109;
+}
+.subtitle svg {
+  width: 1.25em;
+}
+.subtitle span {
+  font-size: 1.22em;
+  line-height: 1;
+}
+
 .pilot,
 .score {
   left: 27.5%;
@@ -285,7 +313,6 @@ h1 span + span {
   left: 95%;
   transform: scaleX(-1);
 }
-.subtitle i,
 .score em {
   font-style: normal;
   color: #ffea57;
@@ -518,5 +545,85 @@ h1 span + span {
   .sky .pause,
   .back {
     scale: 0.8;
+  }
+}
+.express.stage-1 {
+  background:
+    radial-gradient(circle at 25% 27%, #fffacd 0 5vmin, #ffe79a 5.2vmin, transparent 26vmin),
+    linear-gradient(#ef6473, #ffad62 35%, #ffeac2 62%);
+}
+.express.stage-2:before {
+  z-index: -2;
+  transition: opacity 1s;
+  background:
+    radial-gradient(circle at 76% 28%, ivory 0 4.4vmin, #bfdeff66 4.6vmin, transparent 16vmin),
+    radial-gradient(ellipse 62% 16% at 22% 31%, #4afac688, transparent),
+    linear-gradient(175deg, #07144e, #343290 33%, #71caff 58%, #e3f6ff);
+}
+.express.stage-2:after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 50%;
+  background:
+    radial-gradient(ellipse 74% 13% at 25% 48%, #67ffd98c, transparent),
+    radial-gradient(ellipse 69% 12% at 73% 61%, #c489ff9e, transparent);
+  transform: skewY(-9deg);
+  animation: aurora 5s ease-in-out infinite alternate;
+}
+@keyframes aurora {
+  to {
+    transform: skewY(7deg) translateY(-7%);
+  }
+}
+.cargo {
+  border-left: 1px solid #ffffff9c;
+  padding-left: 0.48em;
+  margin-left: 0.45em;
+  color: #fff69d;
+}
+.express .score {
+  font-size: 2.24vmin;
+}
+.express .score small {
+  font-size: 1em;
+}
+.express .tip {
+  top: 14%;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 2.35vmin;
+  white-space: nowrap;
+  box-shadow: 0 3px 0 #003d7f44;
+  border: 2px solid white;
+  background: #0069c9;
+}
+.express .tip.storm {
+  background: #bf1c48;
+}
+.express .tip.parcel {
+  background: #ffca25;
+  color: #672a02;
+}
+@media (max-aspect-ratio: 1/1) {
+  .express .score {
+    font-size: 3.12vw;
+    left: 22%;
+  }
+  .express .score.right {
+    left: 78%;
+  }
+  .express .tip {
+    top: 21%;
+    font-size: 3.55vw;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .subtitle {
+    font-size: 2.7vmin;
+  }
+  .express .score {
+    font-size: 2.4vmin;
   }
 }

@@ -1,0 +1,313 @@
+import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { cluster } from './coast'
+
+export function freight() {
+  const group = new T.Group()
+  const box = new RoundedBoxGeometry(0.84, 0.74, 0.74, 3, 0.066)
+  const ribbon = new T.MeshStandardMaterial({ color: 0xec3821 })
+  const gold = new T.MeshStandardMaterial({ color: 0xffc329 })
+  const bow = new T.TorusGeometry(0.116, 0.035, 8, 24)
+  group.add(
+    new T.Mesh(box, gold),
+    new T.Mesh(new T.BoxGeometry(0.142, 0.758, 0.769), ribbon),
+    new T.Mesh(new T.BoxGeometry(0.865, 0.142, 0.767), ribbon),
+  )
+  for (const side of [-1, 1]) {
+    const loop = new T.Mesh(bow, ribbon)
+    loop.position.set(side * 0.128, 0.443, 0)
+    loop.scale.set(1.22, 0.65, 1)
+    loop.rotation.z = side * 0.52
+    group.add(loop)
+  }
+  return group
+}
+export function thunder() {
+  const group = new T.Group()
+  const { add, finish } = cluster(group)
+  for (let i = -1; i <= 1; i++)
+    add(i === 0 ? 0x655399 : 0x524588, i * 0.413, 0.13, 0, 0.4, i ? 0.312 : 0.524, 0.34)
+  finish()
+  const shape = new T.Shape()
+  shape.moveTo(0.04, 0.16)
+  shape.lineTo(-0.34, -0.425)
+  shape.lineTo(-0.04, -0.425)
+  shape.lineTo(-0.17, -0.81)
+  shape.lineTo(0.39, -0.21)
+  shape.lineTo(0.105, -0.21)
+  shape.lineTo(0.31, 0.16)
+  shape.closePath()
+  const bolt = new T.Mesh(
+    new T.ExtrudeGeometry(shape, {
+      depth: 0.05,
+      bevelThickness: 0.02,
+      bevelSize: 0.017,
+      bevelSegments: 3,
+    }),
+    new T.MeshBasicMaterial({ color: 0xffea36 }),
+  )
+  bolt.position.z = 0.34
+  group.add(bolt)
+  return group
+}
+function cottage(snow: boolean) {
+  const group = new T.Group()
+  const { add, finish, cube, cylinder } = cluster(group)
+  add(0xffe1a6, 0, 0.325, 0, 0.93, 0.65, 0.79, cube)
+  add(0xb95432, 0, 0.228, 0.4, 0.24, 0.458, 0.05, cube)
+  for (const s of [-1, 1]) {
+    add(0xc93425, s * 0.264, 0.797, 0, 0.727, 0.146, 0.996, cube, -s * 0.666)
+    if (snow) add(0xf6ffff, s * 0.264, 0.86, 0, 0.746, 0.085, 1.018, cube, -s * 0.666)
+    add(0x683c43, 0.314 * s, 0.355, 0.4, 0.228, 0.26, 0.048, cube)
+    add(0xffb819, 0.314 * s, 0.355, 0.43, 0.176, 0.208, 0.02, cube)
+  }
+  add(0x933927, 0.316, 0.933, -0.157, 0.089, 0.42, 0.1, cylinder)
+  finish()
+  return group
+}
+export function mailbox() {
+  const house = cottage(false)
+  house.position.y = -0.493
+  const group = new T.Group()
+  group.add(house)
+  return group
+}
+
+function skyline(stage: number) {
+  const group = new T.Group()
+  const { add, finish, cube, cone } = cluster(group)
+  for (let i = 0; i < 22; i++) {
+    const x = (i - 10.5) * 3.4,
+      h = 6 + 5 * Math.sin(i * 93.3)
+    if (stage === 0) {
+      add(i % 2 ? 0x5690cd : 0x4282b7, x, h / 2 - 4.3, -44, 3.2, h, 4, cube)
+      add(0x356ba8, x, h - 4, -44, 0.19, 2.7, 0.19, cube)
+    } else {
+      const snowy = stage === 2
+      add(snowy ? 0x334c99 : 0xa03c34, x, -4.3, -46, 6, 2 * h + 9, 5, cone)
+      if (snowy) add(0xe3f5ff, x, h * 0.62 - 1.51, -46, 2.41, 0.8 * h + 3.6, 2.05, cone)
+    }
+  }
+  if (stage === 0) {
+    add(0xe24c2e, 0, -2.23, -26, 23, 0.42, 1.35, cube)
+    add(0xfff0cf, 0, -2.01, -26, 23, 0.18, 1.5, cube)
+    for (const s of [-1, 1]) {
+      add(0xed472d, s * 5.9, 0.06, -26, 0.77, 8.8, 1.16, cube)
+      add(0xffdb5b, s * 5.9, 4.61, -26, 0.54, 0.54, 0.54)
+      add(0xff6946, s * 5.9, 4.6, -26, 0.84, 0.068, 0.188, cube)
+    }
+    for (let j = -12; j <= 12; j++) {
+      const y = 1 + 3.18 * (j / 12) ** 2
+      add(0xfff0cf, j * 0.49, (y - 1.95) / 2, -26, 0.074, y + 1.95, 0.08, cube)
+    }
+    const arc = new T.QuadraticBezierCurve3(
+      new T.Vector3(-5.9, 4.18, -26),
+      new T.Vector3(0, -2.18, -26),
+      new T.Vector3(5.9, 4.18, -26),
+    )
+    group.add(
+      new T.Mesh(
+        new T.TubeGeometry(arc, 48, 0.14, 8),
+        new T.MeshStandardMaterial({ color: 0xef432c }),
+      ),
+    )
+    const rainbow = [0xff5454, 0xffac24, 0xffed57, 0x4ed889, 0x4db8ff, 0xa88eff]
+    rainbow.forEach((color, j) => {
+      const band = new T.Mesh(
+        new T.TorusGeometry(14 - j * 0.44, 0.25, 8, 96, Math.PI),
+        new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, fog: false }),
+      )
+      band.position.set(0, -2, -34)
+      group.add(band)
+    })
+  }
+  if (stage !== 2)
+    for (let i = 0; i < 11; i++) {
+      const x = 24 * Math.cos(i * 2.3),
+        y = 6 + Math.sin(i * 48) * 5
+      for (let j = -2; j <= 2; j++) {
+        const h = 2.36 - 0.73 * Math.abs(j)
+        add(
+          stage ? 0xffe8cf : 0xffffff,
+          x + j * 1.83,
+          y + h * 0.41,
+          -22 - (i % 4) * 4,
+          2.8,
+          h,
+          2.26,
+        )
+      }
+    }
+  finish()
+  return group
+}
+
+function district(index: number, biome: number) {
+  const block = new T.Group()
+  const { add, finish, cube, cylinder, cone } = cluster(block)
+  const s = index % 2 ? 1 : -1
+  const colors = [0x277ec9, 0xff9765, 0x11b0aa, 0x7161d0]
+  // 河道两侧交错布置，地标随飞行距离越过镜头。
+  if (biome === 0) {
+    add(0x5099b5, 0, -0.5, 0, 10, 1, 13, cube)
+    add(0xffece0, 0, 0, 0, 10, 0.21, 13, cube)
+    for (let j = 0; j < 4; j++) {
+      const x = j % 2 ? 2.04 : -1.8,
+        z = j < 2 ? -2.72 : 2.69
+      const floors = 3 + ((index * 5 + j * 3) % 7),
+        h = floors * 0.82
+      add(colors[(index + j) % 4]!, x, h / 2, z, 3.04, h, 3.38, cube)
+      add(0xfff6ed, x, h, z, 3.2, 0.25, 3.52, cube)
+      add(0xabcfe2, x, h + 0.23, z, 1.25, 0.46, 1.32, cube)
+      for (let k = 0; k < floors; k++) {
+        for (const a of [-1, 0, 1]) {
+          const tint = (k + a + index) % 4 ? 0x9be8ff : 0xffe288
+          add(tint, x + a * 0.88, 0.47 + k * 0.82, z + 1.71, 0.65, 0.431, 0.04, cube)
+          add(tint, x - s * 1.535, 0.47 + k * 0.82, z + a, 0.04, 0.431, 0.68, cube)
+        }
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      add(0x905339, -4.17 * s, 0.65, i * 2.43 - 4.76, 0.083, 1.24, 0.083, cylinder)
+      add(0x36bc73, -4.17 * s, 1.48, i * 2.43 - 4.76, 0.59, 0.981, 0.59)
+    }
+  } else if (biome === 1) {
+    const cliff = new T.CylinderGeometry(0.86, 1, 1, 7)
+    const ridge = new T.DodecahedronGeometry(1)
+    add(0xf8b050, 0, -0.41, 0, 6.22, 0.9, 7.34)
+    for (let j = 0; j < 4; j++) {
+      const x = j % 2 ? 2.06 : -1.92,
+        z = j < 2 ? -2.54 : 2.43
+      const h = 2 + ((index * 7 + j * 3) % 8),
+        twist = (index * 47 + j) * 0.67
+      for (let k = 0; k < 5; k++) {
+        const r = 2.84 - k * 0.29 + 0.16 * Math.sin(twist + k * 3)
+        add(
+          [0xb14c31, 0xe67337, 0xffad4a, 0xcd542c, 0xf49046][k]!,
+          x + 0.12 * k * Math.sin(twist),
+          (h * (k + 0.5)) / 5,
+          z,
+          r,
+          h / 5 + 0.22,
+          r,
+          cliff,
+          0,
+          twist,
+        )
+      }
+      add(0xffbf64, x + 0.48 * Math.sin(twist), h, z, 1.41, 0.31, 1.34, ridge)
+      for (let a = 0; a < 4; a++)
+        add(
+          0xe17939,
+          x - s * 2.24,
+          0.38,
+          z + a * 0.91,
+          0.67,
+          0.54 + 0.24 * Math.cos(a),
+          0.81,
+          ridge,
+        )
+    }
+    for (let j = 0; j < 3; j++) {
+      const x = -s * 4.79,
+        z = j * 3.21 - 2.87
+      add(0x279968, x, 1.16, z, 0.154, 1.53, 0.154, cylinder)
+      for (const a of [-1, 1]) {
+        add(0x258756, x + a * 0.224, 1.22 + a * 0.19, z, 0.51, 0.104, 0.104, cube)
+        add(0x279968, x + a * 0.435, 1.46 + a * 0.19, z, 0.102, 0.55, 0.102, cylinder)
+      }
+    }
+  } else {
+    add(0xc7e6ff, 0, -0.29, 0, 6.38, 1, 7.67)
+    add(0x6496c7, 2 * s, 0.6, 0, 4, 8 + (index % 3) * 3, 4, cone)
+    add(0xf1fbff, 2 * s, 2.6 + (index % 3) * 0.75, 0, 2.07, 4 + (index % 3) * 1.5, 2.07, cone)
+    const home = cottage(true)
+    home.scale.setScalar(2.3)
+    home.position.set(-s * 3.25, 0.43, 1.05)
+    block.add(home)
+    for (let j = 0; j < 9; j++) {
+      const x = -s * (j % 2 ? 4.62 : 2.32),
+        z = ((j * 7) % 11) - 5
+      if (z > -0.52 && z < 2.6) continue
+      const h = 1.02 + (j % 3) * 0.41
+      for (let k = 0; k < 3; k++) {
+        const r = (0.78 - k * 0.15) * h
+        add(0x157478, x, 0.9 + k * 0.72 * h, z, r, 1.68 * h, r, cone)
+        add(0xf6fcff, x, 0.9 + (0.16 + k * 0.72) * h, z, r * 0.87, 1.53 * h, r * 0.87, cone)
+      }
+    }
+  }
+  finish()
+  return block
+}
+
+export function expressWorld(parent: T.Scene) {
+  const world = new T.Group()
+  parent.add(world)
+  const skies = [0, 1, 2].map(skyline)
+  world.add(...skies)
+  const blocks = Array.from({ length: 8 }, (_, i) =>
+    [0, 1, 2].map((b) => {
+      const g = district(i, b)
+      world.add(g)
+      return g
+    }),
+  )
+  const river = new T.Mesh(
+    new T.PlaneGeometry(160, 112),
+    new T.ShaderMaterial({
+      uniforms: { travel: { value: 0 }, tint: { value: new T.Color() } },
+      vertexShader: `varying vec3 p;void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+      fragmentShader: `varying vec3 p;uniform vec3 tint;uniform float travel;
+ void main(){float z=p.z-travel;
+ float glint=sin(12.*z+sin(p.x*3.))+sin(p.x*3.1+z*4.)+cos(z*4.);
+ vec3 col=tint+vec3(.09,.12,.16)*smoothstep(1.6,2.93,glint);
+ gl_FragColor=vec4(mix(col,vec3(.61,.77,.87),smoothstep(5.,72.,-p.z)),1.);
+ #include <colorspace_fragment>
+ }`,
+    }),
+  )
+  river.rotation.x = -Math.PI / 2
+  river.position.set(0, -4.32, -37)
+  world.add(river)
+  const flakes = new T.BufferGeometry()
+  const xyz: number[] = []
+  for (let i = 0; i < 600; i++)
+    xyz.push(Math.sin(i * 94.7) * 19, Math.cos(i * 56.18) * 12, -((i * 7.632) % 42))
+  flakes.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
+  const snow = new T.Points(
+    flakes,
+    new T.PointsMaterial({ size: 0.073, color: 0xffffff, transparent: true, opacity: 0.84 }),
+  )
+  world.add(snow)
+  return {
+    world,
+    draw(travel: number, stage: number, progress: number) {
+      skies.forEach((g, i) => {
+        g.visible = stage === i
+      })
+      const palette = [0x0db8d1, 0x279898, 0x496fbf]
+      river.material.uniforms.travel!.value = travel
+      river.material.uniforms.tint!.value.setHex(palette[stage]!)
+      snow.visible = stage === 2
+      if (snow.visible) {
+        const p = flakes.getAttribute('position')
+        for (let j = 0; j < p.count; j++) {
+          p.setY(j, 12 - T.MathUtils.euclideanModulo(12 - xyz[3 * j + 1]! + travel * 0.45, 24))
+          p.setZ(j, 6 - T.MathUtils.euclideanModulo(6 - xyz[3 * j + 2]! - travel, 48))
+        }
+        p.needsUpdate = true
+      }
+      blocks.forEach((variants, i) => {
+        const z = 12 - T.MathUtils.euclideanModulo(18 + i * 6.5 - travel, 52)
+        // 在段落切换时让新的地貌由地平线推进至近景。
+        const kind = stage > 0 && z > progress * 32 - 37 ? stage - 1 : stage
+        variants.forEach((g, b) => {
+          g.visible = b === kind
+          if (g.visible)
+            g.position.set((i % 2 ? 1 : -1) * (10.3 + 0.95 * Math.sin(i * 1.7)), -4.31, z)
+        })
+      })
+    },
+  }
+}

@@ -1,10 +1,14 @@
 import * as T from 'three'
+import { expressWorld, freight, thunder, mailbox } from './express'
 import { aircraft } from './aircraft'
 import { coast } from './coast'
 import {
   viewHeight,
   flightSpace,
-  target,
+  destination,
+  objective,
+  route,
+  type Objective,
   gatePosition,
   gateProjection,
   cameraZ,
@@ -41,7 +45,8 @@ function gate() {
       gold,
     ),
   )
-  const starMesh = group.children[2]!
+  const icons = { star: group.children[2]!, storm: thunder(), parcel: freight(), drop: mailbox() }
+  group.add(icons.storm, icons.parcel, icons.drop)
   const track = new T.Mesh(
     new T.TorusGeometry(1.15, 0.026, 8, 88),
     new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }),
@@ -79,13 +84,23 @@ function gate() {
       sparks.setColorAt(j, new T.Color([0xffc20b, 0xffffff, 0x39f9eb, 0xff6a47][j % 4]!))
     if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true
   }
-  function animate(t: number, dt: number, radius: number, error: number) {
-    gold.color.setHex(error <= inside ? 0x22ffc9 : 0xffac00)
-    gold.emissive.setHex(error <= inside ? 0x00c599 : 0xff7300)
-    track.visible = error <= inside
+  function animate(t: number, dt: number, radius: number, error: number, kind: Objective) {
+    const danger = kind === 'storm'
+    const aligned = error <= inside
+    const safe = danger ? !aligned : aligned
+    const color = danger ? 0xff2946 : safe ? 0x22ffc9 : kind === 'drop' ? 0x228aff : 0xffac00
+    gold.color.setHex(color)
+    gold.emissive.setHex(
+      danger ? 0xf91836 : safe ? 0x00c599 : kind === 'drop' ? 0x005bfc : 0xff7300,
+    )
+    track.visible = aligned
     track.scale.setScalar(radius * (0.93 + 0.025 * Math.sin(t * 9)))
-    track.material.color.setHex(error <= 0.36 ? 0xffff91 : 0x00ffad)
-    starMesh.rotation.y = Math.sin(t * 3) * 0.75
+    track.material.color.setHex(
+      danger ? 0xff234c : kind === 'star' && error <= 0.36 ? 0xffff91 : 0x00ffad,
+    )
+    for (const icon of Object.values(icons)) icon.visible = icon === icons[kind]
+    icons[kind].rotation.y = Math.sin(t * 3) * (kind === 'star' ? 0.75 : 0.32)
+    icons.storm.position.y = Math.sin(t * 8) * 0.065
     guide.rotation.z = t * 0.43
     age += dt * 1.45
     burst.visible = age < 1
@@ -171,7 +186,10 @@ export function createScene(canvas: HTMLCanvasElement) {
   const fog = new T.FogExp2(0xc1f4ff, 0.023)
   backdrop.fog = fog
   backdrop.add(...scene.children.map((light) => light.clone()))
-  const scenery = coast(backdrop)
+  const islands = new T.Group()
+  backdrop.add(islands)
+  const scenery = coast(islands)
+  let cities: ReturnType<typeof expressWorld> | undefined
   renderer.autoClear = false
   const planes = [aircraft('jett'), aircraft('dizzy')]
   const gates = [gate(), gate()]
@@ -204,6 +222,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     travel: number,
     active: boolean,
     finishing: boolean,
+    express: boolean,
   ) {
     const width = viewHeight * camera.aspect,
       dual = solo === -1,
@@ -212,7 +231,20 @@ export function createScene(canvas: HTMLCanvasElement) {
     fog.color.lerpColors(day, evening, dusk)
     sunlight.color.lerpColors(daylight, sunset, dusk)
     const reef = menu ? 0 : T.MathUtils.smoothstep(index + progress, 5, 7) * (1 - dusk)
-    scenery(t, travel, dusk, camera.aspect, reef)
+    islands.visible = !express
+    if (express) {
+      cities ??= expressWorld(backdrop)
+      cities.world.visible = true
+      const stage = menu ? 0 : route(index)
+      const local = menu ? 0 : (index % 6) + progress
+      cities.draw(travel, stage, local)
+      fog.color.setHex([0xb9edff, 0xffc785, 0x698acb][stage]!)
+      sunlight.color.setHex([0xfff0da, 0xffce89, 0xb9ccff][stage]!)
+    } else {
+      if (cities) cities.world.visible = false
+      scenery(t, travel, dusk, camera.aspect, reef)
+    }
+    const kind = objective(index, express)
     for (const [i, { root, rotor, tail }] of planes.entries()) {
       const s = i ? 1 : -1
       rotor.rotation.y += dt * (menu ? 4 : 23)
@@ -220,7 +252,8 @@ export function createScene(canvas: HTMLCanvasElement) {
       root.visible = menu || dual || solo === i
       const ring = gates[i]!
       ring.group.visible = active && root.visible
-      ring.guide.visible = ring.group.visible && index + 1 < course.length && progress > 0.32
+      ring.guide.visible =
+        !express && ring.group.visible && index + 1 < course.length && progress > 0.32
       if (!ring.group.visible) {
         ring.track.visible = false
         ring.arrow.visible = false
@@ -242,7 +275,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       } else if (root.visible) {
         const lane = dual ? i : 0
         const p = players[lane]!,
-          goal = target(index, lane, progress)
+          goal = destination(index, lane, progress, express)
         const { radius } = flightSpace(camera.aspect, dual)
         const pos = gatePosition(p, camera.aspect, lane, dual)
         root.position.set(pos.x, pos.y, 0)
@@ -252,7 +285,7 @@ export function createScene(canvas: HTMLCanvasElement) {
         const q = gateProjection(center, progress)
         const error = offset(p, goal, camera.aspect, dual)
         ring.track.position.set(center.x, center.y, 0)
-        ring.arrow.visible = active && error > inside
+        ring.arrow.visible = active && kind !== 'storm' && error > inside
         if (ring.arrow.visible) {
           const a = Math.atan2(center.y - pos.y, center.x - pos.x)
           ring.arrow.rotation.z = a - Math.PI / 2
@@ -267,13 +300,13 @@ export function createScene(canvas: HTMLCanvasElement) {
         ring.group.scale.setScalar(radius)
         if (ring.guide.visible) {
           const next = gateProjection(
-            gatePosition(target(index + 1, lane, 0), camera.aspect, lane, dual),
+            gatePosition(destination(index + 1, lane, 0, express), camera.aspect, lane, dual),
             0,
           )
           ring.guide.position.set(next.x, next.y, next.z)
           ring.guide.scale.setScalar(radius * T.MathUtils.smoothstep(progress, 0.32, 0.57))
         }
-        if (active || finishing) ring.animate(t, dt, radius, error)
+        if (active || finishing) ring.animate(t, dt, radius, error, kind)
         if (finishing) ring.track.visible = false
       }
       trails[i]!(root, active && root.visible, dt, i === 1)
@@ -292,7 +325,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     for (const layer of [scene, backdrop])
       layer.traverse((m) => {
         if (m instanceof T.InstancedMesh) m.dispose()
-        if (m instanceof T.Mesh) {
+        if (m instanceof T.Mesh || m instanceof T.Points) {
           m.geometry.dispose()
           m.material.map?.dispose()
           m.material.dispose()

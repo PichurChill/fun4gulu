@@ -1,7 +1,7 @@
 import * as T from 'three'
 
 // 相同形状的植被、岩石与建筑共用绘制批次，整座岛一起循环。
-function cluster(parent: T.Object3D) {
+export function cluster(parent: T.Object3D) {
   const batches = new Map<T.BufferGeometry, { matrix: T.Matrix4; color: T.Color }[]>()
   const sphere = new T.SphereGeometry(1, 18, 12)
   const cone = new T.ConeGeometry(1, 1, 16)
@@ -94,7 +94,7 @@ function sailboat(side: number) {
   return boat
 }
 
-export function coast(scene: T.Scene) {
+export function coast(scene: T.Group) {
   let seed = 937
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const cloud = new T.Group()

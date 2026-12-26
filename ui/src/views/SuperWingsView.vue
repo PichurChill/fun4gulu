@@ -3,6 +3,13 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { UltraPoseTracker } from '@/games/ultraman/poseTracker'
 import {
   steer,
+  delivery,
+  manifest,
+  objective,
+  destination,
+  destinations,
+  instructions,
+  hit,
   award,
   newRecord,
   target,
@@ -20,6 +27,8 @@ const canvas = ref<HTMLCanvasElement>(),
 const phase = ref<'menu' | 'loading' | 'ready' | 'play' | 'paused' | 'finish' | 'done' | 'error'>(
   'menu',
 )
+const express = ref(true)
+const cargo = ref([manifest()])
 const pilots = ['乐迪', '小爱']
 const solo = ref(-1),
   records = ref([newRecord()]),
@@ -34,6 +43,7 @@ const flying = computed(() =>
   ['ready', 'loading', 'play', 'paused', 'finish'].includes(phase.value),
 )
 const stage = computed(() => (flying.value ? route(round.value) : 0))
+const task = computed(() => objective(round.value, express.value))
 const paired = computed(() => solo.value < 0)
 const label = (i: number) => pilots[paired.value ? i : solo.value]
 let scene: ReturnType<typeof createScene>, tracker: UltraPoseTracker | undefined
@@ -91,6 +101,7 @@ async function start(id: number) {
   elapsed = steady = missing = travel = 0
   players = Array.from({ length: id < 0 ? 2 : 1 }, () => ({ x: 0, y: 0 }))
   records.value = players.map(newRecord)
+  cargo.value = players.map(manifest)
   controls = players.map(() => null)
   present.value = players.map(() => false)
   const session = new UltraPoseTracker()
@@ -116,6 +127,18 @@ function passGate() {
   let highest = 0
   feedback.value = players.map((p, i) => {
     const score = records.value[i]!
+    if (task.value !== 'star') {
+      const goal = destination(round.value, i, 1, true)
+      const { points, message } = delivery(
+        cargo.value[i]!,
+        task.value,
+        hit(p, goal, scene.aspect(), paired.value),
+      )
+      score.points += points
+      scene.flash(p, i, solo.value, points)
+      highest = Math.max(highest, points)
+      return points ? message + ' +' + points : message
+    }
     const before = score.perfect
     const points = award(score, p, target(round.value, i), scene.aspect(), paired.value)
     scene.flash(p, i, solo.value, points)
@@ -179,6 +202,7 @@ function tick(time: number) {
     travel,
     phase.value === 'play',
     phase.value === 'finish',
+    express.value,
   )
   raf = requestAnimationFrame(tick)
 }
@@ -196,7 +220,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <main class="sky" :class="['stage-' + stage, { paired }]">
+  <main class="sky" :class="['stage-' + stage, { paired, express }]">
     <canvas ref="canvas" />
     <router-link v-if="phase === 'menu'" class="back" to="/" aria-label="返回大厅">‹</router-link>
     <button v-else class="back" aria-label="退出飞行" @click="menu">‹</button>
@@ -214,7 +238,20 @@ onBeforeUnmount(() => {
     </button>
     <template v-if="phase === 'menu'">
       <h1><span>超级</span><span>飞侠</span></h1>
-      <div class="subtitle"><i>★</i> 星环大冒险 <i>★</i></div>
+      <nav class="subtitle" aria-label="选择航线">
+        <button :aria-pressed="express" @click="express = true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linejoin="round"
+          >
+            <path d="M2 7L12 2L22 7V17L12 22L2 17Z M2 7L12 12L22 7M12 12V22 M7 4L17 9V14" /></svg
+          >环球速递
+        </button>
+        <button :aria-pressed="!express" @click="express = false"><span>★</span> 星环大冒险</button>
+      </nav>
       <button
         v-for="(pilot, i) in pilots"
         :key="pilot"
@@ -251,7 +288,7 @@ onBeforeUnmount(() => {
     </template>
     <template v-else-if="flying">
       <div class="hud">
-        <b>{{ stages[stage] }}</b> {{ round + 1 }} / {{ course.length }}
+        <b>{{ (express ? destinations : stages)[stage] }}</b> {{ round + 1 }} / {{ course.length }}
         <div class="track">
           <i
             v-for="n in course.length"
@@ -268,6 +305,9 @@ onBeforeUnmount(() => {
         :class="{ right: i, pink: (paired ? i : solo) === 1 }"
       >
         {{ label(i) }} <em>★</em> {{ record.points }}
+        <span v-if="express" class="cargo" :aria-label="'载货 ' + cargo[i]!.cargo + ' 件'"
+          >▣ {{ cargo[i]!.cargo }}</span
+        >
         <small v-if="phase === 'play' || phase === 'finish'" :key="round + '-' + feedback[i]">{{
           feedback[i] || (record.combo > 1 ? record.combo + ' 连击' : '')
         }}</small>
@@ -277,14 +317,18 @@ onBeforeUnmount(() => {
         {{
           phase === 'loading' ? '正在开启摄像头…' : countdown ? '准备起飞　' + countdown : notice
         }}
-        <small>倾斜转向 · 抬手上升 · 压低下降</small>
+        <small>{{
+          express ? '接包裹 · 躲雷云 · 送到小屋' : '倾斜转向 · 抬手上升 · 压低下降'
+        }}</small>
       </div>
       <div v-if="phase === 'paused'" class="results">
         <h2>飞行暂停</h2>
         <button class="go" @click="prepare">继续飞行</button
         ><button class="return" @click="menu">重新选角</button>
       </div>
-      <div v-if="phase === 'play' && round < 2" class="tip">对准星环，变绿就能得分</div>
+      <div v-if="phase === 'play' && (express || round < 2)" class="tip" :class="task">
+        {{ instructions[task] }}
+      </div>
     </template>
     <div v-else class="results">
       <h2>{{ phase === 'done' ? '飞行完成！' : notice }}</h2>
@@ -292,9 +336,15 @@ onBeforeUnmount(() => {
         <section v-for="(record, i) in records" :key="i">
           <b>{{ label(i) }}</b
           ><strong>★ {{ record.points }}</strong>
-          <div>穿环 {{ record.rings }} / {{ course.length }}</div>
-          <div>正中星心 {{ record.perfect }}</div>
-          <div>最高连击 {{ record.best }}</div>
+          <template v-if="express">
+            <div>送达 {{ cargo[i]!.delivered }} / 9 件</div>
+            <div>躲避雷云 {{ cargo[i]!.avoided }} / 6</div>
+            <div>丢失 {{ cargo[i]!.lost }} · 未送 {{ cargo[i]!.cargo }}</div> </template
+          ><template v-else>
+            <div>穿环 {{ record.rings }} / {{ course.length }}</div>
+            <div>正中星心 {{ record.perfect }}</div>
+            <div>最高连击 {{ record.best }}</div></template
+          >
         </section>
       </div>
       <button class="go" @click="start(solo)">{{ phase === 'done' ? '再飞一次' : '重试' }}</button>
