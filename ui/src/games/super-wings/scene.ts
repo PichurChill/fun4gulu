@@ -138,9 +138,9 @@ function wake(scene: T.Scene, color: number) {
       mesh.visible = active
       if (!active) continue
       const p = points[0]!.set(
-        side * (heli ? 0.78 : 1.93),
-        heli ? -0.86 : 0.75,
-        heli ? -0.9 : -0.39,
+        side * (heli ? 0.708 : 1.973),
+        heli ? -1.19 : 0.765,
+        heli ? -0.773 : -0.43,
       )
       plane.localToWorld(p)
       for (let j = 1; j < n; j++)
@@ -213,11 +213,10 @@ export function createScene(canvas: HTMLCanvasElement) {
     sunlight.color.lerpColors(daylight, sunset, dusk)
     const reef = menu ? 0 : T.MathUtils.smoothstep(index + progress, 5, 7) * (1 - dusk)
     scenery(t, travel, dusk, camera.aspect, reef)
-    for (const [i, { root, rotor, tail, fans }] of planes.entries()) {
+    for (const [i, { root, rotor, tail }] of planes.entries()) {
       const s = i ? 1 : -1
       rotor.rotation.y += dt * (menu ? 4 : 23)
       tail.rotation.x += dt * 15
-      for (const fan of fans) fan.rotation.z += dt * 5
       root.visible = menu || dual || solo === i
       const ring = gates[i]!
       ring.group.visible = active && root.visible
@@ -228,8 +227,12 @@ export function createScene(canvas: HTMLCanvasElement) {
       }
       if (!active && !finishing) ring.burst.visible = false
       if (menu) {
-        root.scale.setScalar(Math.min(width * 0.1, viewHeight * 0.174))
-        root.position.set(width * s * 0.225, -0.05 + 0.067 * Math.sin(2 * t + i * 2), 0)
+        root.scale.setScalar(Math.min(width * 0.1, viewHeight * (i ? 0.153 : 0.166)))
+        root.position.set(
+          width * s * 0.225,
+          (i ? 0.16 : 0.032) + 0.055 * Math.sin(2 * t + i * 2),
+          0,
+        )
         root.rotation.set(
           0.11,
           -s * (0.63 + 0.095 * Math.sin(t * 0.82 + i)),
