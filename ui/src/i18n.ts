@@ -13,6 +13,10 @@ const messages = {
       loading: '加载中...',
       coming_soon: '更多游戏，敬请期待...',
       games: {
+        "super-wings": {
+          title: '超级飞侠',
+          desc: '张开双臂，和乐迪、小爱一起飞越星环！'
+        },
         "air-piano": {
           title: '云朵小乐队',
           desc: '钢琴、吉他、架子鼓！挥动小手，和朋友在同一台设备上合奏。'
@@ -794,6 +798,10 @@ const messages = {
       loading: 'Loading...',
       coming_soon: 'More games coming soon...',
       games: {
+        "super-wings": {
+          title: 'Super Wings',
+          desc: 'Spread your arms and fly through star rings with Jett and Dizzy!'
+        },
         "air-piano": {
           title: 'Little Cloud Band',
           desc: 'Play piano, strum guitar and tap drums. Make music together on one device.'
@@ -1575,6 +1583,10 @@ const messages = {
       loading: 'ロード中...',
       coming_soon: 'もっと多くのゲームをお楽しみに...',
       games: {
+        "super-wings": {
+          title: 'スーパーウィングス',
+          desc: '両手を広げて星のリングをくぐろう！'
+        },
         "air-piano": {
           title: 'くもの楽団',
           desc: 'ピアノ、ギター、ドラムを指で演奏。同じ画面で友だちと合奏しよう。'
@@ -2356,6 +2368,10 @@ const messages = {
       loading: '로딩 중...',
       coming_soon: '더 많은 게임이 곧 제공됩니다...',
       games: {
+        "super-wings": {
+          title: '출동! 슈퍼윙스',
+          desc: '두 팔을 펼쳐 별 고리를 통과하세요!'
+        },
         "air-piano": {
           title: '꼬마 구름 악단',
           desc: '피아노, 기타, 드럼을 손으로 연주해요. 한 화면에서 친구와 합주해요.'
@@ -3137,6 +3153,10 @@ const messages = {
       loading: 'Chargement...',
       coming_soon: 'Plus de jeux à venir...',
       games: {
+        "super-wings": {
+          title: 'Super Wings',
+          desc: 'Ouvre les bras et traverse les anneaux étoilés !'
+        },
         "air-piano": {
           title: 'Le petit orchestre des nuages',
           desc: 'Piano, guitare et batterie au bout des doigts. Jouez ensemble sur le même écran.'

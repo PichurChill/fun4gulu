@@ -10,6 +10,11 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/super-wings',
+      name: 'super-wings',
+      component: () => import('../views/SuperWingsView.vue')
+    },
+    {
       path: '/',
       name: 'home',
       component: HomeView

@@ -38,7 +38,7 @@ onUnmounted(() => {
     <!-- Functional NES Grid Overlay -->
     <div class="grid-overlay"></div>
 
-    <header v-if="$route.name !== 'air-piano'" class="mario-header">
+    <header v-if="$route.name !== 'air-piano' && $route.name !== 'super-wings'" class="mario-header">
       <div class="header-inner">
         <router-link to="/" class="brand-logo">
           <div class="logo-box-container">

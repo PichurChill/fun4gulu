@@ -1,0 +1,256 @@
+.sky {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  background: linear-gradient(#1384ee, #5cd8ff 35%, #fff6cf 67%, #84eeda);
+  color: white;
+  font:
+    900 clamp(14px, 2.6vmin, 28px)/1.2 'PingFang SC',
+    sans-serif;
+  text-align: center;
+  user-select: none;
+}
+.sky canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sky button,
+.back {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border: none;
+  text-decoration: none;
+}
+.back,
+.hud,
+.score,
+.hint,
+.subtitle,
+.results,
+.pilot,
+.launch,
+h1,
+video {
+  position: absolute;
+}
+.back {
+  top: 3%;
+  left: 2%;
+  width: 1.18em;
+  height: 1.18em;
+  border: 3px solid white !important;
+  border-radius: 50%;
+  background: #1472cb;
+  font: bold clamp(32px, 5vmin, 54px)/0.93 Arial !important;
+  box-shadow: 0 4px #124a9b;
+  z-index: 2;
+}
+h1,
+.subtitle,
+.launch,
+.hud,
+.hint,
+.results,
+video {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.sky h1 {
+  margin: 0;
+  top: 4%;
+  white-space: nowrap;
+  font:
+    1000 min(12vmin, 13vw)/1.25 'PingFang SC',
+    sans-serif;
+  letter-spacing: 0.03em;
+  transform: translateX(-50%) skew(-9deg) rotate(-3deg);
+  color: #ffdf36;
+  -webkit-text-stroke: 0.095em #073582;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 0.06em #073582) drop-shadow(0 0.045em white) drop-shadow(0 0.04em #106aca);
+}
+h1 span + span {
+  color: white;
+}
+.subtitle {
+  top: 21%;
+  background: #0756b5;
+  clip-path: polygon(0 0, 100% 0, 95% 50%, 100% 100%, 0 100%, 5% 50%);
+  padding: 0.3em 1.75em;
+  color: #fffad8;
+  font-size: 2.35vmin;
+  white-space: nowrap;
+}
+.pilot,
+.score {
+  left: 27.5%;
+  top: 68%;
+  transform: translateX(-50%) skew(-6deg);
+  padding: 0.4em 1.1em;
+  background: linear-gradient(#ff604e, #e81527);
+  border: 3px solid white !important;
+  border-radius: 2em;
+  box-shadow:
+    0 0.22em #9f1f2e,
+    0 0.35em 0.6em #0e4d9044;
+  white-space: nowrap;
+  text-shadow: 0 2px #932443;
+}
+.sky .pilot {
+  font-size: clamp(12px, 2.1vmin, 23px);
+}
+.pilot b {
+  font-size: 1.4em;
+  margin-right: 0.42em;
+}
+.pink {
+  background: linear-gradient(#ff86c1, #e71d83);
+  box-shadow:
+    0 0.22em #a71060,
+    0 0.35em 0.6em #0e4d9044;
+}
+.pilot.pink {
+  left: 72.5%;
+}
+.launch {
+  bottom: 5.5%;
+  width: 100%;
+}
+.sky .go {
+  color: #713406;
+  background: linear-gradient(#fff8ae 0%, #ffdf38 20%, #ffb417);
+  border: 0.11em solid white;
+  border-radius: 2em;
+  font-size: clamp(22px, 4.3vmin, 52px);
+  padding: 0.36em 1.32em;
+  box-shadow:
+    0 0.14em #e67600,
+    0 0.22em #ab4900,
+    0 0.39em 0.45em #16417650;
+  text-shadow: 0 2px #fff7a9;
+}
+.go svg {
+  width: 1.28em;
+  margin-right: 0.4em;
+  vertical-align: -0.04em;
+}
+.sky button:hover,
+.back:hover {
+  filter: brightness(1.1);
+}
+.sky button:active {
+  translate: 0 0.15em;
+}
+.launch p {
+  margin: 2.2vmin auto 0;
+  font-size: clamp(12px, 2.12vmin, 22px);
+  color: white;
+  text-shadow: 0 2px 3px #075287;
+  background: #06467ba6;
+  border-radius: 2em;
+  width: fit-content;
+  max-width: 94%;
+  padding: 0.35em 1.2em;
+}
+.hud,
+.score {
+  top: 4%;
+}
+.score {
+  left: 19%;
+}
+.score.right {
+  left: 81%;
+}
+.hud,
+.hint,
+.results {
+  padding: 0.52em 1.2em;
+  border-radius: 2em;
+  background: #064997dc;
+  white-space: nowrap;
+}
+.score small {
+  position: absolute;
+  top: 135%;
+  left: 0;
+  width: 100%;
+  font-size: 1em;
+  text-shadow: 0 2px 4px #073582;
+}
+.hint {
+  top: 24%;
+  font-size: 3.5vmin;
+}
+.hint small {
+  display: block;
+  font-size: 65%;
+  margin-top: 0.55em;
+}
+video {
+  bottom: 2%;
+  width: 15vmin;
+  border: 3px solid white;
+  border-radius: 1.4em;
+  transform: translateX(-50%) scaleX(-1);
+}
+video.large {
+  width: 46vmin;
+  bottom: 8%;
+}
+.results {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 1.6em;
+  max-width: 96%;
+  white-space: normal;
+  border: 4px solid white;
+}
+.results h2 {
+  font: inherit;
+  font-size: 1.4em;
+  margin: 0 0 0.85em;
+}
+.results span {
+  display: inline-block;
+  margin: 0 0.7em 1em;
+}
+.return {
+  background: transparent;
+  display: block;
+  margin: 1.5em auto 0;
+}
+@media (max-aspect-ratio: 1/1) {
+  .sky h1 {
+    top: 10%;
+    font-size: 15vw;
+  }
+  .subtitle {
+    top: calc(10% + 21vw);
+    font-size: 3.7vw;
+  }
+  .pilot {
+    top: 63%;
+  }
+  .launch {
+    bottom: 8%;
+  }
+  .score {
+    font-size: 3vw;
+    top: 10%;
+  }
+  .hint {
+    font-size: 4vw;
+  }
+  .hint small {
+    font-size: 3vw;
+  }
+  .launch p {
+    line-height: 1.6;
+    max-width: 80%;
+  }
+}

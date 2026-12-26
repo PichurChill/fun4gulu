@@ -61,6 +61,7 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const games = [
+  { id: 'super-wings', external: true },
   { id: 'air-piano', external: true },
   { id: 'bounce-tap', external: true },
   { id: 'ultraman', external: true },
@@ -73,6 +74,7 @@ const games = [
   { id: 'demo2' }
 ]
 function getIcon(id: string) {
+  if (id === 'super-wings') return import.meta.env.BASE_URL + 'images/super-wings.svg'
   if (id === 'air-piano') return import.meta.env.BASE_URL + 'images/air-piano/piano.svg'
   if (id === 'bounce-tap') return import.meta.env.BASE_URL + 'images/bounce-tap/glove.svg'
   if (id === 'ultraman-duel') {
