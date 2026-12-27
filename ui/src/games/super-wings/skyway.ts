@@ -3,7 +3,7 @@ import { location } from './combat'
 import * as T from 'three'
 import { cluster } from './coast'
 import { canopy } from './landscape'
-import { facadeAtlas, towers } from './facade'
+import { foliage, urbanKit } from './metropolis'
 
 const span = 12
 const count = 9
@@ -53,6 +53,15 @@ function runway() {
       col=mix(col,vec3(.83,1.,.48),smoothstep(.85,.94,arrow)*(1.-smoothstep(1.31,1.42,arrow)));
     }
     if(x<.045&&tile<1.64)col=vec3(.95,.85,.38);
+    float panel=abs(mod(x+.04,1.64)-.82);
+    if(x<3.21){
+      col*=.87+.13*smoothstep(.0,.035,abs(panel-.79));
+      if(tile<.52&&panel<.23){
+        col=mix(col,vec3(.08,.18,.3),smoothstep(.015,.06,min(.23-panel,.52-tile)));
+        if(mod(tile,.11)<.033)col+=.16;
+      }
+      col+=.15*pow(1.-abs(x-1.7)*.41,5.);
+    }
     float shade=abs(mod(z+6.,12.)-6.);
     col*=.71+.29*smoothstep(.18,.93,shade);
     col=mix(col,vec3(.56,.78,1.),smoothstep(4.,64.,-v.y));
@@ -93,73 +102,88 @@ export function skyway(scene: T.Scene) {
   const road = runway()
   group.add(road.mesh)
   const tree = canopy(),
-    atlas = facadeAtlas()
-  const arch = new T.TorusGeometry(5.25, 0.24, 8, 36, Math.PI)
-  const light = new T.TorusGeometry(5.25, 0.064, 6, 36, Math.PI)
-  const districts = Array.from({ length: count }, (_, i) => {
+    kit = urbanKit()
+  const trunk = new T.TubeGeometry(
+    new T.CatmullRomCurve3([
+      new T.Vector3(0, -2.54, 0),
+      new T.Vector3(-0.24, -1.72, 0.04),
+      new T.Vector3(0.09, -1.13, 0.12),
+      new T.Vector3(0.12, -0.48, 0),
+    ]),
+    8,
+    0.094,
+    6,
+  )
+  const leafBatch = foliage()
+  const gardens = kit.map((structure, style) => {
     const part = new T.Group()
-    group.add(part)
+    part.add(structure)
+    const leaves = leafBatch()
     const { add, cube, cylinder, finish } = cluster(part, true)
-    const walls = towers(part, atlas)
-    const portal = i % 3 !== 2
-    if (portal) {
-      add(0xd8f1ff, 0, -0.66, 0, 1, 1, 1, arch)
-      add(0x20d9ff, 0, -0.66, 0.235, 1, 1, 1, light)
-      add(0x193e72, 0, 4.48, 0, 1.64, 0.54, 0.79, cube)
-      add(0x8affed, 0, 4.46, 0.405, 1.25, 0.22, 0.04, cube)
-    } else {
-      add(0x244871, 0, 4.12, 0, 18, 0.74, 1.7, cube)
-      add(0xc7e6ef, 0, 3.82, 0, 18, 0.19, 1.93, cube)
-      for (let n = -5; n <= 5; n++) add(0x4ce6ff, n * 1.25, 4.22, 0.86, 1.04, 0.21, 0.05, cube)
-    }
     for (const s of [-1, 1]) {
-      if (portal) {
-        add(0xc8e2eb, s * 5.25, -2, 0, 0.47, 2.76, 0.52, cube)
-        add(0x193e72, s * 5.25, -0.7, 0, 0.68, 0.53, 0.78, cube)
-        add(0xffb228, s * 5.25, -1.3, 0.285, 0.48, 0.36, 0.08, cube)
-      }
-      const h = 10 + ((i * 5 + s * 3 + 12) % 9)
-      const x = s * (10.94 + 0.47 * Math.sin(i * 1.56 + s))
-      const w = 2.08
-      walls.add(x / w, -1 / 2.7, h, (i + (s > 0 ? 2 : 0)) % 4, h)
-      add(0xecfaff, x, h - 6, -1, 6.68, 0.46, 9.55, cube)
-      add(0x29587c, x, h - 5.63, -1, 5.46, 0.42, 7.65, cube)
-      if (i % 2 === 0) {
-        add(0x92c6e8, x, h - 5.48, -1, 2.53, 1.75, 2.53)
-        add(0x476ca1, x, h - 3.2, -1, 0.067, 3.1, 0.067, cylinder)
-        add(0xff8955, x, h - 1.58, -1, 0.155, 0.155, 0.155)
-      }
-      for (const z of [-5.46, 3.47]) {
-        add(0xeaf7ff, x - s * 3.16, h / 2 - 6, z, 0.45, h, 0.48, cube)
-        add(0x4895c1, x - s * 3.42, h / 2 - 6, z, 0.1, h * 0.82, 0.16, cube)
-      }
-      if ((i + s + 1) % 3 === 0) {
-        for (let k = -1; k <= 1; k++) {
-          const z = k * 2.41 - 1
-          add(0x174a77, x - s * 3.27, h * 0.5 - 6, z, 0.22, h - 0.74, 1.98, cube)
-          add(0x69b2e4, x - s * 3.41, h * 0.5 - 6, z, 0.1, h - 1.15, 1.67, cube)
-          add(0xbbebff, x - s * 3.49, h * 0.5 - 6, z - 0.56, 0.045, h - 1.15, 0.16, cube)
+      add(0x80bd52, s * 6.29, -2.53, 0, 2.42, 0.08, 11.46, cube)
+      if (style === 1) {
+        for (let j = 0; j < 13; j++) {
+          const z = j * 0.44 - 2.61,
+            h = 0.59 + 0.33 * Math.cos(j * 7)
+          add(0x417824, 5.15 * s, 2.46, z, 0.46, 0.4, 0.49, tree, 0, j)
+          for (let n = 0; n < 8; n++)
+            leaves.add(
+              (4.76 + 0.09 * Math.sin(n + j)) * s,
+              2.55 - h * n * 0.27,
+              z + 0.08 * Math.cos(n + j),
+              0.66 - 0.049 * n,
+              -s * 1.17 + 0.43 * Math.cos(n),
+              0.88 - 0.062 * n,
+            )
         }
       }
-      for (let k = 0; k < h; k += 4) add(0xd1edf5, x, k - 5.28, -1, 6.55, 0.22, 9.44, cube)
-      add(0x47647f, s * 6.66, -3.54, 0, 3.76, 0.74, 12.15, cube)
-      add(0x88cd58, s * 6.57, -3.08, 0, 3.16, 0.16, 12.15, cube)
       add(0xe9f6ff, 4.91 * s, -2.81, 0, 0.16, 0.12, 12.1, cube)
       add(0x35577c, 4.91 * s, -2.94, 0, 0.15, 0.16, 12.1, cube)
       for (let n = -5; n < 6; n += 2) add(0x68f8ff, 4.81 * s, -2.95, n, 0.08, 0.11, 0.74, cube)
-      for (const z of [-4, 3.8]) {
-        const tx = 5.94 * s
-        add(0x509850, tx, -2.987, z, 0.85, 0.024, 0.77, cylinder)
-        add(0x764329, tx, -2.03, z, 0.125, 2, 0.125, cylinder)
-        add(0x68cb65, tx, -0.83, z, 0.91, 0.93, 0.87, tree, 0.12, i)
-        add(0xabdf66, tx - s * 0.33, -0.65, z + 0.44, 0.72, 0.74, 0.65, tree, 0.2, i)
+      for (const z of [-3.45, 3.45]) {
+        const tx = 6.17 * s
+        add(0x427846, tx, -2.48, z, 0.91, 0.031, 0.83, cylinder)
+        add(0x654735, tx, 0, z, 1, 1, 1, trunk, 0, style + s)
+        add(0x6cc851, tx, -0.48, z, 0.94, 0.57, 0.89, tree, 0.1, style)
+        for (let j = 0; j < 54; j++) {
+          const a = j * 2.4,
+            u = 1 - (2 * (j + 0.5)) / 54,
+            r = Math.sqrt(1 - u * u)
+          leaves.add(
+            tx + Math.sin(a) * r * 1.01,
+            -0.48 + u * 0.61,
+            z + Math.cos(a) * r,
+            0.73 + 0.12 * Math.cos(j * 13),
+            a,
+            0.72 + 0.35 * u,
+          )
+        }
+        for (let j = 0; j < 5; j++)
+          add(
+            0x419e50,
+            tx + 0.54 * Math.cos(j * 2.4),
+            -2.27,
+            z + 0.53 * Math.sin(j * 2.4),
+            0.28,
+            0.47,
+            0.35,
+            tree,
+            0.4 * j,
+            j,
+          )
       }
     }
-    const faces = walls.finish()
-    faces.scale.set(2.08, 1, 2.7)
-    faces.position.y = -6
     finish()
-    return part
+    return { part, leaves: leaves.finish() }
+  })
+  const districts = Array.from({ length: count }, (_, i) => {
+    const source = gardens[i % gardens.length]!
+    const part = source.part.clone(),
+      leaves = source.leaves.clone()
+    part.add(leaves)
+    group.add(part)
+    return { part, leaves }
   })
   return {
     group,
@@ -168,6 +192,9 @@ export function skyway(scene: T.Scene) {
       const x = dual ? (players[0]!.x + players[1]!.x) / 2 : players[0]!.x
       const travel = distance * 2.35
       group.scale.x = Math.min(1, aspect * 0.93)
+      // 竖屏保留路面高度，压低门顶，避免只压缩横轴造成塔身和拱门过长。
+      group.scale.y = 0.36 + 0.64 * group.scale.x
+      group.position.y = -3.12 * (1 - group.scale.y)
       group.position.x = -x * 0.54 * group.scale.x
       horizon.position.x = -Math.sin(0.062 * travel) * 2.4
       road.shadows.forEach((shadow, i) => {
@@ -183,8 +210,10 @@ export function skyway(scene: T.Scene) {
         )
       })
       road.move(travel)
-      districts.forEach((part, i) => {
+      districts.forEach(({ part, leaves }, i) => {
         const z = 18 - T.MathUtils.euclideanModulo(18 + i * span - travel, span * count)
+        part.visible = z > -63
+        leaves.visible = z > -34
         part.position.set(bend(z, travel), 0, z)
         part.rotation.y = Math.atan(0.062 * 1.7 * Math.cos(0.062 * (z - travel)))
       })
