@@ -1,3 +1,4 @@
+import { skyway } from './skyway'
 import { batchHull } from './batch'
 import { arena } from './arena'
 import { location, type Battle } from './combat'
@@ -192,6 +193,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   const islands = new T.Group()
   backdrop.add(islands)
   const scenery = coast(islands)
+  let highway: ReturnType<typeof skyway> | undefined
   let cities: ReturnType<typeof expressWorld> | undefined
   renderer.autoClear = false
   const planes = [aircraft('jett'), aircraft('dizzy')]
@@ -249,11 +251,19 @@ export function createScene(canvas: HTMLCanvasElement) {
     fog.density = game?.level === 4 ? 0.005 : deep ? 0.042 : 0.023
     if (deep) fog.color.setHex(game?.level === 4 ? 0x1a1549 : 0x00549c)
     islands.visible = !express && !deep
-    if (express) {
+    const city = game?.level === 0
+    if (highway) highway.group.visible = city
+    if (city) {
+      if (cities) cities.world.visible = false
+      highway ??= skyway(backdrop)
+      highway.draw(travel, camera.aspect, players, width)
+      fog.color.setHex(0xb5daff)
+      fog.density = 0.033
+    } else if (express) {
       cities ??= expressWorld(backdrop)
       cities.world.visible = true
       const stage = game?.level === 3 ? 2 : menu ? 0 : route(index)
-      const local = menu ? 0 : (index % 6) + progress
+      const local = game ? 6 : menu ? 0 : (index % 6) + progress
       cities.draw(travel, stage, local)
       fog.color.setHex([0xb9edff, 0xffc785, 0x698acb][stage]!)
       sunlight.color.setHex([0xfff0da, 0xffce89, 0xb9ccff][stage]!)
@@ -275,7 +285,7 @@ export function createScene(canvas: HTMLCanvasElement) {
         ring.track.visible = false
         ring.arrow.visible = false
       }
-      if (!active && !finishing) ring.burst.visible = false
+      if (game || (!active && !finishing)) ring.burst.visible = false
       if (menu) {
         root.scale.setScalar(Math.min(width * 0.1, viewHeight * (i ? 0.153 : 0.166)))
         root.position.set(

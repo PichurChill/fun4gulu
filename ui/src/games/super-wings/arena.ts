@@ -1,3 +1,5 @@
+import { orbit } from './orbit'
+import { boulder, profile } from './landscape'
 import * as T from 'three'
 import { cluster } from './coast'
 import { location, type Battle } from './combat'
@@ -34,33 +36,75 @@ function worlds(parent: T.Scene) {
     sea = new T.Group(),
     lava = new T.Group()
   parent.add(space, sea, lava)
-  const planet = cluster(space),
-    globe = new T.SphereGeometry(1, 64, 40)
-  planet.add(0xff7953, 16, 7, -31, 7, 7, 7, globe)
-  planet.add(0xffb457, 16, 7, -31, 1, 1, 1, new T.TorusGeometry(10, 0.42, 8, 80).rotateX(1.32), 0.4)
-  planet.add(0x8463ff, -12, -6, -21, 4, 4, 4, globe)
-  planet.finish()
+  let animateOrbit: ReturnType<typeof orbit> | undefined
+  const stone = boulder()
+  const coral = profile(
+    [
+      [-1, 0, 0x712766],
+      [-0.88, 0.82, 0x99576f],
+      [0.5, 0.72, 0xff9674],
+      [0.85, 1, 0xffd99b],
+      [1, 0.94, 0xffffbe],
+      [0.99, 0.61, 0xffb169],
+      [0.72, 0.56, 0x832258],
+      [0.6, 0, 0x471c55],
+    ],
+    8,
+    0.05,
+  )
+  const kelp = profile(
+    [
+      [-1, 0, 0x214162],
+      [-0.32, 0.54, 0x47977f],
+      [0.36, 1, 0x8ff591],
+      [1, 0, 0xf5fd94],
+    ],
+    6,
+    0.19,
+  )
+
+  const sand = new T.Mesh(
+    new T.PlaneGeometry(105, 90),
+    new T.ShaderMaterial({
+      uniforms: { travel: { value: 0 } },
+      vertexShader: `varying vec3 p;
+    void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+      fragmentShader: `varying vec3 p;uniform float travel;
+    void main(){
+      vec2 uv=vec2(p.x,p.z-travel);
+      float d=sin(uv.x*2.+sin(uv.y*2.1))+.6*cos(uv.y*2.7+sin(uv.x*3.));
+      float light=smoothstep(1.04,1.58,d)+.32*smoothstep(1.04,1.58,-d);
+      float edge=smoothstep(1.,5.,abs(p.x));
+      vec3 sand=mix(vec3(.03,.41,.46),vec3(.009,.11,.24),edge)+light*vec3(.04,.16,.18);
+      gl_FragColor=vec4(mix(sand,vec3(.0,.093,.33),smoothstep(0.,34.,-p.z)),1.);
+      #include <colorspace_fragment>
+    }`,
+    }),
+  )
+  sand.rotation.x = -Math.PI / 2
+  sand.position.set(0, -6.4, -35)
+  sea.add(sand)
   const shelves = Array.from({ length: 5 }, (_, n) => {
     const shelf = new T.Group()
     sea.add(shelf)
-    const reef = cluster(shelf)
+    const reef = cluster(shelf, true)
     for (let i = 0; i < 12; i++) {
       const k = n * 12 + i
       const x = (i % 2 ? 1 : -1) * (5.8 + Math.sin(k * 2.13) * 2.5)
       const z = -i + Math.sin(k * 4.7)
       const y = -5.7 + Math.sin(k * 0.87) * 1.2
-      reef.add(k % 2 ? 0x186897 : 0x1d89ab, x, y, z, 2.6, 1.8, 2.4)
-      for (let j = -2; j <= 2; j++) {
+      reef.add(k % 2 ? 0x186897 : 0x1d89ab, x, y, z, 2.6, 1.8, 2.4, stone, 0, k)
+      for (let j = -1; j <= 1; j++) {
         const h = 0.66 + 0.28 * Math.sin(j * 7 + k)
         reef.add(
           k % 3 === 0 ? 0xff765f : k % 3 === 1 ? 0xffbd38 : 0x37efca,
-          x + j * 0.29,
+          x + j * 0.38,
           y + 1.8,
           z,
-          0.13,
+          0.28,
           h,
-          0.16,
-          undefined,
+          0.28,
+          coral,
           -j * 0.42,
         )
       }
@@ -73,7 +117,7 @@ function worlds(parent: T.Scene) {
           0.11,
           0.85 + 0.48 * Math.sin(j + k),
           0.09,
-          undefined,
+          kelp,
           0.24 * j,
         )
     }
@@ -83,7 +127,7 @@ function worlds(parent: T.Scene) {
   const schools = Array.from({ length: 3 }, (_, n) => {
     const school = new T.Group()
     sea.add(school)
-    const fish = cluster(school)
+    const fish = cluster(school, true)
     for (let i = 0; i < 9; i++) {
       const x = -i * 0.84,
         y = Math.sin(i * 8 + n) * 0.88,
@@ -96,11 +140,67 @@ function worlds(parent: T.Scene) {
     fish.finish()
     return school
   })
+  const smoke = new T.Group()
+  lava.add(smoke)
   const hill = cluster(lava)
-  hill.add(0x654065, -14, -4, -29, 9, 17, 9, new T.CylinderGeometry(0.21, 1, 1, 12))
-  hill.add(0xff5024, -14, 4, -29, 2.47, 1, 2.47)
-  for (let i = 0; i < 12; i++)
-    hill.add(0xffbd32, -14 + Math.sin(i * 7) * 2, 5 + Math.sin(i) * 2, -29, 0.18, 0.45, 0.18)
+  const crater = profile(
+    [
+      [-0.5, 1, 0x1c4a60],
+      [-0.26, 0.84, 0x3a8167],
+      [-0.12, 0.62, 0x624050],
+      [0.12, 0.41, 0x623849],
+      [0.36, 0.23, 0x9e4240],
+      [0.42, 0.22, 0xff5520],
+      [0.44, 0.18, 0xffd932],
+      [0.38, 0.14, 0xff6812],
+      [0.36, 0, 0xffee59],
+    ],
+    32,
+    0.135,
+  )
+  hill.add(0xffffff, -12, -3, -24, 11, 19, 10, crater)
+  const plume = cluster(smoke, true)
+  smoke.position.set(-12, 5.6, -25)
+  for (let i = 0; i < 11; i++) {
+    const q = i / 10
+    plume.add(
+      i < 3 ? 0xffb682 : 0x9f7792,
+      q * q * 7 + Math.sin(4 * i) * q,
+      q * 6,
+      0,
+      0.7 + q * 1.3,
+      0.8 + q,
+      0.75 + q,
+    )
+  }
+  plume.finish()
+  for (let i = 0; i < 4; i++) {
+    const a = ((2 + i * 3) * Math.PI) / 16
+    for (let k = 0; k < 5; k++) {
+      const j = 2 + i * 3 + (k > 3 ? 1 : 0)
+      const n = 32 * (6 - k) + j
+      const pos = crater.getAttribute('position')
+      const x = pos.getX(n) * 11,
+        y = pos.getY(n) * 19,
+        z = pos.getZ(n) * 10
+      const m = n - 32 + (k === 3 ? 1 : 0)
+      const dx = pos.getX(m) * 11 - x,
+        dy = pos.getY(m) * 19 - y,
+        dz = pos.getZ(m) * 10 - z
+      hill.add(
+        k < 2 ? 0xffbd25 : 0xff5120,
+        -12 + x + dx / 2 + 0.12 * Math.cos(a),
+        -3 + y + dy / 2,
+        -24 + z + dz / 2 + 0.12 * Math.sin(a),
+        0.125,
+        Math.hypot(dx, dy, dz) * 1.19,
+        0.125,
+        hill.cylinder,
+        -Math.atan2(Math.hypot(dx, dz), dy),
+        -Math.atan2(dz, dx),
+      )
+    }
+  }
   hill.finish()
   const dots = new Float32Array(900 * 3)
   for (let i = 0; i < dots.length; i++) dots[i] = (Math.random() - 0.5) * (i % 3 === 0 ? 72 : 42)
@@ -113,8 +213,13 @@ function worlds(parent: T.Scene) {
   parent.add(stars)
   return (level: number, t: number, travel: number) => {
     space.visible = level === 4
+    if (space.visible) {
+      animateOrbit ??= orbit(space)
+      animateOrbit(t)
+    }
     sea.visible = level === 2
     lava.visible = level === 1
+    if (lava.visible) smoke.rotation.z = 0.095 * Math.sin(t * 1.2)
     stars.visible = space.visible || sea.visible || level === 3
     stars.position.z = -12
     stars.rotation.z = t * 0.025
@@ -131,6 +236,7 @@ function worlds(parent: T.Scene) {
     }
     position.needsUpdate = true
     if (!sea.visible) return
+    sand.material.uniforms.travel!.value = travel
     shelves.forEach(
       (s, i) => (s.position.z = 24 - T.MathUtils.euclideanModulo(12 + i * 12 - travel, 60)),
     )

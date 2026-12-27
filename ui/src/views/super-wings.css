@@ -552,7 +552,9 @@ h1 span + span {
     radial-gradient(circle at 25% 27%, #fffacd 0 5vmin, #ffe79a 5.2vmin, transparent 26vmin),
     linear-gradient(#ef6473, #ffad62 35%, #ffeac2 62%);
 }
+.sky.sector-3:before,
 .express.stage-2:before {
+  opacity: 1;
   z-index: -2;
   transition: opacity 1s;
   background:
@@ -560,6 +562,7 @@ h1 span + span {
     radial-gradient(ellipse 62% 16% at 22% 31%, #4afac688, transparent),
     linear-gradient(175deg, #07144e, #343290 33%, #71caff 58%, #e3f6ff);
 }
+.sky.sector-3:after,
 .express.stage-2:after {
   content: '';
   position: absolute;
@@ -626,6 +629,22 @@ h1 span + span {
   .express .score {
     font-size: 2.4vmin;
   }
+}
+.sky.sector-2:before {
+  opacity: 1;
+  background:
+    linear-gradient(
+      113deg,
+      transparent 18%,
+      #a7ffff33 20%,
+      transparent 23%,
+      #beffff33 29%,
+      transparent 31%,
+      #d2fcff28 32%,
+      transparent 37%
+    ),
+    radial-gradient(ellipse at 34% -8%, #bcffffab, transparent 58%);
+  mask-image: linear-gradient(black, transparent 78%);
 }
 .sky.sector-2 {
   background: radial-gradient(ellipse at 38% -15%, #c4ffff, #12bada 31%, #075aa6 67%, #061753);

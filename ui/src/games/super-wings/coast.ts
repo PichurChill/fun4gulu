@@ -1,13 +1,17 @@
+import { boulder, canopy, frond, packScenery, type Placements } from './landscape'
 import * as T from 'three'
 
 // 相同形状的植被、岩石与建筑共用绘制批次，整座岛一起循环。
-export function cluster(parent: T.Object3D) {
-  const batches = new Map<T.BufferGeometry, { matrix: T.Matrix4; color: T.Color }[]>()
-  const sphere = new T.SphereGeometry(1, 18, 12)
+export function cluster(parent: T.Object3D, scenic = false) {
+  const batches: Placements = new Map()
+  const sphere = new T.SphereGeometry(1, scenic ? 12 : 18, scenic ? 8 : 12)
   const cone = new T.ConeGeometry(1, 1, 16)
   const cylinder = new T.CylinderGeometry(1, 1, 1, 16)
   const cube = new T.BoxGeometry()
-  const material = new T.MeshStandardMaterial({ roughness: 0.92 })
+  const material = scenic
+    ? new T.MeshLambertMaterial()
+    : new T.MeshStandardMaterial({ roughness: 0.92 })
+  const painted = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
   function add(
     color: number,
     x: number,
@@ -29,8 +33,21 @@ export function cluster(parent: T.Object3D) {
     batches.get(geo)!.push({ matrix: m.matrix, color: new T.Color(color) })
   }
   function finish() {
+    if (scenic) {
+      const compact: Placements = new Map()
+      for (const [g, list] of batches)
+        if (g.index && list.length * g.getAttribute('position').count <= 2400) compact.set(g, list)
+      if (compact.size > 1) {
+        parent.add(new T.Mesh(packScenery(compact), painted))
+        for (const g of compact.keys()) batches.delete(g)
+      }
+    }
     batches.forEach((entries, geometry) => {
-      const mesh = new T.InstancedMesh(geometry, material, entries.length)
+      const mesh = new T.InstancedMesh(
+        geometry,
+        geometry.hasAttribute('color') ? painted : material,
+        entries.length,
+      )
       entries.forEach(({ matrix, color }, j) => {
         mesh.setMatrixAt(j, matrix)
         mesh.setColorAt(j, color)
@@ -43,8 +60,6 @@ export function cluster(parent: T.Object3D) {
 
 function balloon(color: number) {
   const group = new T.Group()
-  const white = new T.MeshStandardMaterial({ color: 0xfff4d3 })
-  const enamel = new T.MeshStandardMaterial({ color })
   const shape = [
     [0.16, -0.93],
     [0.25, -0.72],
@@ -56,13 +71,10 @@ function balloon(color: number) {
     [0, 0.9],
   ]
   const curve = new T.SplineCurve(shape.map(([x, y]) => new T.Vector2(x!, y!)))
-  const section = new T.LatheGeometry(curve.getPoints(28), 6, 0, Math.PI / 6)
-  for (let i = 0; i < 12; i++) {
-    const panel = new T.Mesh(section, i % 2 ? white : enamel)
-    panel.rotation.y = (i * Math.PI) / 6
-    group.add(panel)
-  }
-  const { add, finish, cylinder } = cluster(group)
+  const section = new T.LatheGeometry(curve.getPoints(20), 4, 0, Math.PI / 6)
+  const { add, finish, cylinder } = cluster(group, true)
+  for (let i = 0; i < 12; i++)
+    add(i % 2 ? 0xfff4d3 : color, 0, 0, 0, 1, 1, 1, section, 0, (i * Math.PI) / 6)
   add(0xae5b2c, 0, -1.26, 0, 0.17, 0.22, 0.17, cylinder)
   add(0xffc442, 0, -1.17, 0, 0.19, 0.052, 0.19, cylinder)
   for (const s of [-1, 1]) add(0x643841, 0.12 * s, -1.04, 0, 0.016, 0.28, 0.016, cylinder)
@@ -99,19 +111,27 @@ export function coast(scene: T.Group) {
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const cloud = new T.Group()
   scene.add(cloud)
-  const sky = cluster(cloud)
+  const sky = cluster(cloud, true)
   for (let i = 0; i < 23; i++) {
     const x = rand() * 84 - 42,
       y = rand() * 10 + 0.8,
       z = -23 - rand() * 17
     const r = 0.55 + rand() * 0.8
     for (let j = -3; j <= 3; j++) {
-      const h = (2.1 - Math.abs(j) * 0.48) * r
-      sky.add(0xffffff, x + j * r * 1.12, y + h * 0.38, z + rand() * 0.6, 1.5 * r, h, 1.28 * r)
+      const h = (2.1 - Math.abs(j) * 0.48 + 0.42 * Math.sin(i * 7 + j * 4)) * r
+      sky.add(
+        0xffffff,
+        x + j * r * 1.12,
+        y + h * 0.38,
+        z + rand() * 0.6,
+        (1.6 + 0.25 * Math.cos(i + j)) * r,
+        h,
+        1.28 * r,
+      )
     }
   }
   sky.finish()
-  const peaks = cluster(scene)
+  const peaks = cluster(scene, true)
   for (let i = 0; i < 36; i++) {
     const x = rand() * 105 - 52
     const h = 4 + rand() * 6
@@ -156,6 +176,9 @@ export function coast(scene: T.Group) {
   sea.rotation.x = -Math.PI / 2
   sea.position.set(0, -4.3, -43)
   scene.add(sea)
+  const stone = boulder(),
+    leaf = frond(),
+    bush = canopy()
   const islands: T.Group[] = []
   for (let i = 0; i < 12; i++) {
     const island = new T.Group()
@@ -163,7 +186,7 @@ export function coast(scene: T.Group) {
     islands.push(island)
     const s = i % 2 ? 1 : -1
     island.position.set(s * (8.7 + rand() * 3), -4.3, 0)
-    const { add, finish, cylinder, cone, cube } = cluster(island)
+    const { add, finish, cylinder, cone, cube } = cluster(island, true)
     add(0xd3fffd, 0, -0.15, 0, 6.83, 0.37, 4.33)
     add(0xffd485, 0, -0.23, 0, 6.58, 1.21, 4.1)
     add(0x8acb3a, 0, 0.17, 0, 5.68, 1.12, 3.44)
@@ -172,7 +195,7 @@ export function coast(scene: T.Group) {
       const x = (rand() - 0.5) * 9,
         z = rand() * 2.8 - 1.4
       const r = 0.28 + rand() * 0.56
-      add([0x209960, 0x44c958, 0xa0d539][j % 3]!, x, 1.09, z, r, r * 1.3, r)
+      add([0x209960, 0x44c958, 0xa0d539][j % 3]!, x, 1.09, z, r, r * 1.3, r, bush, 0, j)
       if (j % 3 === 1) add(0xffb717, x, 1.17 + r, z + 0.16, 0.19, 0.18, 0.19)
     }
     for (let j = 0; j < 11; j++) {
@@ -185,6 +208,9 @@ export function coast(scene: T.Group) {
         0.48,
         rand() * 0.55 + 0.13,
         0.4,
+        stone,
+        0,
+        j,
       )
     }
     if (i % 4 === 0 || i % 4 === 3) {
@@ -219,10 +245,10 @@ export function coast(scene: T.Group) {
           2.93,
           1 - 0.67 * Math.sin(a),
           0.95,
-          0.16,
+          0.86,
           0.36,
-          undefined,
-          -0.29,
+          leaf,
+          0.05,
           a,
         )
       }
