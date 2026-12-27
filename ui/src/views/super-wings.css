@@ -627,3 +627,248 @@ h1 span + span {
     font-size: 2.4vmin;
   }
 }
+.sky.sector-2 {
+  background: radial-gradient(ellipse at 38% -15%, #c4ffff, #12bada 31%, #075aa6 67%, #061753);
+}
+.sky.sector-3 {
+  background: linear-gradient(148deg, #1c257a, #43dec9 33%, #abcafe 54%, #5d7cdc);
+}
+.sky.sector-4 {
+  background:
+    radial-gradient(ellipse at 23% 73%, #82419b, transparent 48%),
+    linear-gradient(155deg, #09082f, #172074 60%, #643399);
+}
+.brief {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  flex-direction: column;
+  gap: 1.7vmin;
+  background: linear-gradient(#023989b5, #001b59ed);
+  padding: 4vmin 0;
+  overflow: auto;
+  font-size: clamp(12px, 2.4vmin, 26px);
+}
+.brief h2 {
+  font-size: 1.9em;
+  color: #fff;
+  margin: 0;
+  text-shadow: 0 0.09em #00286f;
+}
+.destinations,
+.driver {
+  display: flex;
+  gap: 0.55em;
+  width: min(92vw, 40em);
+  justify-content: center;
+  align-items: center;
+}
+.destinations button,
+.driver button {
+  flex: 1;
+  border-radius: 0.8em;
+  background: #1152a6;
+  box-shadow: inset 0 0 0 0.11em #91d7ff;
+  padding: 0.6em 0;
+  white-space: nowrap;
+}
+.destinations button {
+  background: linear-gradient(#4ce2ff, #1761c9);
+  text-shadow: 0 2px 3px #064794;
+}
+.destinations button:nth-child(2) {
+  background: linear-gradient(#ffca52, #df493b);
+}
+.destinations button:nth-child(3) {
+  background: linear-gradient(#41eacf, #0450a6);
+}
+.destinations button:nth-child(4) {
+  background: linear-gradient(#6ee8ff, #644ad2);
+}
+.destinations button:nth-child(5) {
+  background: linear-gradient(#ac75ff, #351277);
+}
+.destinations svg {
+  display: block;
+  margin: auto;
+  width: 80%;
+  max-height: 12vh;
+}
+.destinations [aria-pressed='true'] {
+  outline: 0.21em solid #ffe645;
+  transform: translateY(-0.22em);
+  box-shadow: 0 0.36em #d98005;
+}
+.driver {
+  flex-wrap: wrap;
+  background: #002762bf;
+  padding: 0.7em;
+  border-radius: 1em;
+  box-sizing: border-box;
+}
+.driver b {
+  color: #ffeb76;
+  padding: 0 0.42em;
+}
+.driver small {
+  width: 100%;
+  line-height: 1.5;
+  color: #d0f5ff;
+}
+.driver [aria-pressed='true'] {
+  color: #052e69;
+  background: #7ef6ff;
+}
+.brief button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.brief .go {
+  margin: 0.25em auto;
+  font-size: 1.3em;
+}
+.hud.combat {
+  padding: 0.6em 1.3em;
+}
+.gauge {
+  position: absolute;
+  top: 3%;
+  left: 9%;
+  background: linear-gradient(#12459e, #052362ed);
+  padding: 0.35em 0.7em 0.6em;
+  font-size: clamp(12px, 2.1vmin, 22px);
+  border-radius: 1em;
+  border: 2px solid white;
+  min-width: 8em;
+  text-align: left;
+}
+.gauge.right {
+  left: auto;
+  right: 15%;
+}
+.gauge div {
+  color: #ff6082;
+  letter-spacing: 0.1em;
+}
+.gauge span {
+  color: #ffdc40;
+}
+.gauge i,
+.aim i {
+  display: block;
+  background: #25eeff;
+  height: 0.29em;
+  border-radius: 0.3em;
+}
+.gauge.charged i {
+  background: #ffdf27;
+  box-shadow: 0 0 0.5em gold;
+}
+.gauge small {
+  position: absolute;
+  top: 108%;
+  left: 0;
+  width: 100%;
+  text-align: center;
+  color: #fff431;
+  text-shadow:
+    0 1px 3px #032678,
+    0 1px 4px #032678;
+}
+.aim,
+.warning {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.aim {
+  width: 16vmin;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.aim.boss {
+  width: 30vmin;
+}
+.aim i {
+  background: #ff4a62;
+  position: absolute;
+  top: -0.48em;
+  box-shadow: 0 0 0 2px #26104c;
+}
+.aim.locked {
+  border: 0.32vmin dashed #fff589;
+  filter: drop-shadow(0 0 3px #b7570c);
+}
+.warning {
+  width: 25%;
+  height: 21%;
+  border-radius: 50%;
+  box-shadow: inset 0 0 2em red;
+  background: #ff153947;
+  border: 3px solid #ff2544;
+  text-shadow: 0 2px 0.2em #85000c;
+  display: grid;
+  place-items: center;
+}
+.warning i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 4px solid #fff;
+}
+.paired .warning {
+  width: 14.5%;
+}
+.battle-tip,
+.sky .repair {
+  position: absolute;
+  bottom: 3%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #05235edb;
+  border-radius: 2em;
+  padding: 0.6em 1em;
+  white-space: nowrap;
+  font-size: clamp(12px, 2.3vmin, 24px);
+}
+.sky .repair {
+  z-index: 3;
+  background: #ad253e;
+}
+@media (aspect-ratio<1) {
+  .subtitle {
+    font-size: 3.28vw;
+  }
+  .sky .subtitle button {
+    padding: 0.55em 0.66em;
+  }
+  .gauge {
+    top: 10%;
+    left: 3%;
+  }
+  .gauge.right {
+    right: 3%;
+  }
+  .brief {
+    gap: 3vmin;
+    font-size: 3.28vw;
+  }
+  .driver {
+    gap: 0.4em;
+  }
+  .driver b {
+    padding: 0;
+  }
+  .driver small {
+    font-size: 0.95em;
+  }
+  .destinations {
+    gap: 0.45em;
+  }
+  .destinations button {
+    font-size: 0.94em;
+  }
+}

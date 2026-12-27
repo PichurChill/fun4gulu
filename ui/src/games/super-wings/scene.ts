@@ -1,3 +1,6 @@
+import { batchHull } from './batch'
+import { arena } from './arena'
+import { location, type Battle } from './combat'
 import * as T from 'three'
 import { expressWorld, freight, thunder, mailbox } from './express'
 import { aircraft } from './aircraft'
@@ -192,6 +195,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   let cities: ReturnType<typeof expressWorld> | undefined
   renderer.autoClear = false
   const planes = [aircraft('jett'), aircraft('dizzy')]
+  for (const plane of planes) batchHull(plane.root)
   const gates = [gate(), gate()]
   const trails = [wake(scene, 0xffeb94), wake(scene, 0xffcaf7)]
   for (const g of gates) scene.add(g.group, g.guide, g.burst, g.track, g.arrow)
@@ -212,6 +216,7 @@ export function createScene(canvas: HTMLCanvasElement) {
   const sunlight = backdrop.children.find((m) => m instanceof T.DirectionalLight)!
   const day = new T.Color(0xbfefff),
     evening = new T.Color(0xffcdab)
+  let fight: ReturnType<typeof arena> | undefined
   function draw(
     t: number,
     dt: number,
@@ -223,6 +228,7 @@ export function createScene(canvas: HTMLCanvasElement) {
     active: boolean,
     finishing: boolean,
     express: boolean,
+    game?: Battle,
   ) {
     const width = viewHeight * camera.aspect,
       dual = solo === -1,
@@ -231,18 +237,29 @@ export function createScene(canvas: HTMLCanvasElement) {
     fog.color.lerpColors(day, evening, dusk)
     sunlight.color.lerpColors(daylight, sunset, dusk)
     const reef = menu ? 0 : T.MathUtils.smoothstep(index + progress, 5, 7) * (1 - dusk)
-    islands.visible = !express
+
+    if (game)
+      fight ??= arena(
+        scene,
+        backdrop,
+        planes.map((p) => p.root),
+      )
+    fight?.(game, width, players, travel)
+    const deep = game?.level === 2 || game?.level === 4
+    fog.density = game?.level === 4 ? 0.005 : deep ? 0.042 : 0.023
+    if (deep) fog.color.setHex(game?.level === 4 ? 0x1a1549 : 0x00549c)
+    islands.visible = !express && !deep
     if (express) {
       cities ??= expressWorld(backdrop)
       cities.world.visible = true
-      const stage = menu ? 0 : route(index)
+      const stage = game?.level === 3 ? 2 : menu ? 0 : route(index)
       const local = menu ? 0 : (index % 6) + progress
       cities.draw(travel, stage, local)
       fog.color.setHex([0xb9edff, 0xffc785, 0x698acb][stage]!)
       sunlight.color.setHex([0xfff0da, 0xffce89, 0xb9ccff][stage]!)
     } else {
       if (cities) cities.world.visible = false
-      scenery(t, travel, dusk, camera.aspect, reef)
+      if (islands.visible) scenery(t, travel, dusk, camera.aspect, reef)
     }
     const kind = objective(index, express)
     for (const [i, { root, rotor, tail }] of planes.entries()) {
@@ -251,7 +268,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       tail.rotation.x += dt * 15
       root.visible = menu || dual || solo === i
       const ring = gates[i]!
-      ring.group.visible = active && root.visible
+      ring.group.visible = !game && active && root.visible
       ring.guide.visible =
         !express && ring.group.visible && index + 1 < course.length && progress > 0.32
       if (!ring.group.visible) {
@@ -272,6 +289,16 @@ export function createScene(canvas: HTMLCanvasElement) {
           s * 0.12 + 0.048 * Math.sin(t + i),
           'XYZ',
         )
+      } else if (game && root.visible) {
+        const lane = dual ? i : 0,
+          p = players[lane]!,
+          f = game.crew[lane]!,
+          pos = location(p, lane, dual)
+        root.position.set((width * pos.x) / 2, (-viewHeight * pos.y) / 2, 0)
+        root.scale.setScalar(
+          Math.min(width * (dual ? 0.041 : 0.06), 0.44) * (f.boost > 0 ? 0.84 : 1),
+        )
+        root.rotation.set(-0.24 + p.y * 0.29, Math.PI - p.x * 0.27, p.x * 0.53, 'YXZ')
       } else if (root.visible) {
         const lane = dual ? i : 0
         const p = players[lane]!,

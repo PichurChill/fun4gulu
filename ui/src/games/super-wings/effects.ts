@@ -7,10 +7,12 @@ export class Effects {
     this.context ??= new AudioContext()
     void this.context.resume()
   }
-  play(event: 'launch' | 'miss' | 'hit' | 'bonus' | 'finish') {
+  play(event: 'shot' | 'impact' | 'launch' | 'miss' | 'hit' | 'bonus' | 'finish') {
     const ctx = this.context
     if (!this.enabled || !ctx) return
     const [from, to, duration] = {
+      shot: [900, 210, 0.09],
+      impact: [175, 38, 0.24],
       launch: [215, 860, 0.43],
       miss: [320, 160, 0.18],
       hit: [620, 1320, 0.23],
@@ -23,7 +25,7 @@ export class Effects {
     oscillator.frequency.setValueAtTime(from, now)
     oscillator.frequency.exponentialRampToValueAtTime(to, now + duration * 0.48)
     gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.085, now + 0.018)
+    gain.gain.linearRampToValueAtTime(event === 'shot' ? 0.03 : 0.085, now + 0.018)
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration)
     oscillator.connect(gain).connect(ctx.destination)
     oscillator.start()
