@@ -1,4 +1,4 @@
-import type { Point } from './flight'
+import { armPose, type Landmark, type Point } from './flight.ts'
 export type Driver = 'camera' | 'stick' | 'tilt'
 export type Command = Point & { fire: boolean; turbo: boolean; special: boolean }
 export const neutral = (): Command => ({ x: 0, y: 0, fire: false, turbo: false, special: false })
@@ -7,43 +7,30 @@ function response(v: number, dead: number) {
   const x = Math.max(0, (Math.abs(v) - dead) / (1 - dead))
   return Math.sign(v) * Math.min(1, x * (0.72 + 0.28 * x))
 }
-interface Landmark extends Point {
-  z?: number
-  visibility?: number
-}
-
-// 双臂负责俯仰，肩线负责收臂时的转向。以肩宽为尺度，避免远近影响动作。
+// 交叉时保持高度，用肩线瞄准。双手分开后恢复正常升降。
 export function gesture(points: Landmark[], aspect: number, last: Command): Command | null {
-  const l = points[11],
-    r = points[12],
-    a = points[15],
-    b = points[16]
-  if (!l || !r || !a || !b || [l, r, a, b].some((p) => (p.visibility ?? 1) < 0.5)) return null
-  const width = Math.abs(r.x - l.x)
-  if (width === 0) return null
-  const span = width * aspect,
-    midY = (l.y + r.y) / 2,
-    midX = (l.x + r.x) / 2
-  const left = (a.y - midY) / span,
-    right = (b.y - midY) / span
-  const reach = Math.abs(a.x - b.x) / width
+  const pose = armPose(points, aspect)
+  if (!pose) return null
+  const { l, r, a, b, width, span, left, right, reach, lift, roll } = pose
   const lean = clamp(((Math.sign(r.x - l.x) * (l.y - r.y)) / span) * 2.6)
-  if (Math.max(left, right) < -1.08) return { ...last, fire: false, special: true, turbo: false }
-  const folded =
-    reach < (last.fire ? 1.45 : 1.18) &&
-    Math.max(Math.abs(a.x - midX), Math.abs(b.x - midX)) < width * 0.92 &&
-    Math.max(left, right) < (last.fire ? 1.1 : 0.9) &&
-    Math.min(left, right) > -0.58
-  if (folded) return { ...neutral(), x: response(lean, 0.065), y: last.y, fire: true }
-  if (reach < 1.45 || Math.min(left, right) > 1.17) return null
+  const midX = (l.x + r.x) / 2
+  const crossed =
+    reach < (last.fire || last.special ? -0.04 : -0.14) &&
+    Math.max(Math.abs(a.x - midX), Math.abs(b.x - midX)) < width * 0.92
+  if (crossed && Math.max(left, right) < -1.08)
+    return { ...neutral(), x: last.x, y: last.y, special: true }
+  if (crossed && Math.min(left, right) > -0.58 && Math.max(left, right) < (last.fire ? 1.1 : 0.9))
+    return { ...neutral(), x: response(lean, 0.065), y: last.y, fire: true }
+  if (reach < 1.45 && (!lift || reach < 0)) return null
   const back =
+    reach >= 1.45 &&
     a.z !== undefined &&
     b.z !== undefined &&
     l.z !== undefined &&
     r.z !== undefined &&
     Math.min(a.z - l.z, b.z - r.z) > width * 0.46
   return {
-    x: response((0.72 * Math.sign(b.x - a.x) * (a.y - b.y)) / span + 0.28 * lean, 0.055),
+    x: response(0.72 * roll + 0.28 * lean, 0.055),
     y: response(left + right, 0.09),
     fire: false,
     turbo: back,

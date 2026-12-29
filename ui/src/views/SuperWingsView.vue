@@ -40,7 +40,7 @@ const level = ref(0),
 const { kinds, hints, cameras, available, disabled, reset, select, poll, close } = drivers()
 const choices = ['camera', 'stick', 'tilt'] as const
 let seen = 0
-let memory: Command[] = []
+let commands: Command[] = []
 function setup(id: number) {
   stop()
   solo.value = id
@@ -77,7 +77,7 @@ let raf = 0,
   last = 0,
   elapsed = 0,
   steady = 0,
-  missing = 0,
+  disconnected = 0,
   travel = 0
 let controls: (Command | null)[] = [],
   players: Point[] = []
@@ -130,7 +130,7 @@ async function start(id: number) {
   phase.value = 'loading'
   round.value = 0
   feedback.value = []
-  elapsed = steady = missing = travel = 0
+  elapsed = steady = disconnected = travel = 0
   players = Array.from({ length: id < 0 ? 2 : 1 }, () => ({ x: 0, y: 0 }))
   records.value = players.map(newRecord)
   cargo.value = players.map(manifest)
@@ -139,7 +139,7 @@ async function start(id: number) {
   game.value = battle.value
     ? mission(level.value, id < 0 ? [0, 1] : [id], (e) => effects.play(e))
     : undefined
-  memory = players.map(neutral)
+  commands = players.map(neutral)
   if (!cameras.value) {
     prepare()
     return
@@ -156,9 +156,10 @@ async function start(id: number) {
         cameras.value === 2 ? poses.find((p) => (p.mirroredCenterX < 0.5 ? 0 : 1) === i) : poses[0]
       const p =
         pose &&
-        (battle.value ? gesture(pose.landmarks, w / h, memory[i]!) : steer(pose.landmarks, w / h))
+        (battle.value && phase.value === 'play'
+          ? gesture(pose.landmarks, w / h, commands[i]!)
+          : steer(pose.landmarks, w / h, phase.value !== 'play'))
       controls[i] = p ? { ...neutral(), ...p } : null
-      if (controls[i]) memory[i] = controls[i]!
     })
   }
   try {
@@ -222,15 +223,22 @@ function tick(time: number) {
       effects.play('finish')
     }
   } else if (state === 'ready' || state === 'play') {
-    const next = controls.map(
-      (p, i) => !!p && (state === 'play' || kinds.value[i] !== 'camera' || (!p.fire && !p.special)),
-    )
+    const next = controls.map(Boolean)
     if (next.some((v, i) => v !== present.value[i])) present.value = next
     const ready = next.every(Boolean)
-    missing = ready ? 0 : missing + dt
+    const padMissing = controls.some((p, i) => !p && kinds.value[i] !== 'camera')
+    disconnected = padMissing ? disconnected + dt : 0
     controls.forEach((p, i) => {
-      if (!p) return
       const plane = players[i]!
+      if (!p) {
+        // 丢点只清空动作，飞机停在最后的位置，恢复识别后直接接管。
+        const previous = commands[i]!
+        previous.x = plane.x
+        previous.y = plane.y
+        previous.fire = previous.special = previous.turbo = false
+        return
+      }
+      commands[i] = p
       const amount = 1 - Math.exp(-dt * 12)
       plane.x += (p.x - plane.x) * amount
       plane.y += (p.y - plane.y) * amount
@@ -242,10 +250,11 @@ function tick(time: number) {
         phase.value = 'play'
         effects.play('launch')
       }
-    } else if (missing > 0.4) prepare()
-    else if (ready && game.value) {
+    } else if (padMissing) {
+      if (disconnected > 0.4) prepare()
+    } else if (game.value) {
       const g = game.value
-      g.step(dt, players, controls as Command[])
+      g.step(dt, players, commands)
       triggerRef(game)
       travel += dt * (g.crew.some((p) => p.boost > 0) ? 15 : 5)
       if (g.result) {
@@ -256,7 +265,7 @@ function tick(time: number) {
         travel = 0
         effects.play(g.result === 'won' ? 'finish' : 'miss')
       }
-    } else if (ready) {
+    } else {
       elapsed += dt
       travel += dt * (4.4 + route(round.value) * 1.25)
       if (elapsed >= duration(round.value)) passGate()
@@ -350,7 +359,7 @@ onBeforeUnmount(() => {
         <div class="moves">
           <span
             v-for="(move, i) in battle
-              ? ['展臂飞行', '收臂连射', '举手大招']
+              ? ['抬手上升', '压手下降', '交叉连射']
               : ['倾斜转向', '抬手上升', '压低下降']"
             :key="move"
           >
@@ -366,7 +375,7 @@ onBeforeUnmount(() => {
               <path
                 :d="
                   (battle
-                    ? ['M3 14H37', 'M15 14L10 21L18 18M25 14L30 21L22 18', 'M8 3L20 15L32 3']
+                    ? ['M6 3L20 15L34 3', 'M6 26L20 14L34 26', 'M10 14L28 25M30 14L12 25']
                     : ['M3 6L20 14L37 22', 'M4 3L20 15L36 3', 'M3 24L20 13L37 24'])[i]
                 "
               /></svg
@@ -417,8 +426,8 @@ onBeforeUnmount(() => {
           {{
             kind === 'camera'
               ? battle
-                ? '收至胸前连射，双手高举放大招，双臂后展加速'
-                : '倾斜转向，抬手上升'
+                ? '上举上升，下压下降，胸前交叉连射，头顶交叉大招，后展加速'
+                : '倾斜转向，抬手上升，压手下降'
               : '前推俯冲，后拉爬升' + (battle ? '，L/R 连射，ZL/ZR 加速，面键大招' : '')
           }}</small
         >
@@ -447,7 +456,7 @@ onBeforeUnmount(() => {
           <small>{{
             f.energy === 100
               ? kinds[i] === 'camera'
-                ? '双手举高！'
+                ? '头顶交叉！'
                 : '发动大招！'
               : f.boost > 0
                 ? '冲刺'
@@ -485,7 +494,7 @@ onBeforeUnmount(() => {
               game.danger.length
                 ? '飞出红圈或加速闪避'
                 : cameras
-                  ? '双手收至胸前连射 · 倾斜肩膀瞄准'
+                  ? '胸前交叉连射 · 倾斜肩膀瞄准'
                   : '按住 L 或 R 连射 · 左右瞄准'
             }}
           </div>

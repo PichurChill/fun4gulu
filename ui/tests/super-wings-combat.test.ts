@@ -6,7 +6,7 @@ import { batchHull } from '../src/games/super-wings/batch.ts'
 import { aircraft } from '../src/games/super-wings/aircraft.ts'
 import * as T from 'three'
 
-test('展臂、收胸转向、举手与垂手暂停互斥', () => {
+test('展臂、胸前交叉连射、升降和头顶交叉大招互斥', () => {
   const pts = Array.from({ length: 17 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 1 }))
   pts[11]!.x = 0.6
   pts[12]!.x = 0.4
@@ -24,15 +24,40 @@ test('展臂、收胸转向、举手与垂手暂停互斥', () => {
   a.y = b.y = 0.6
   pts[11]!.y = 0.45
   pts[12]!.y = 0.55
+  assert.ok(!gesture(pts, 1, flight)?.fire)
+  a.x = 0.42
+  b.x = 0.58
   const fire = gesture(pts, 1, flight)!
   assert.ok(fire.fire && fire.x > 0 && !fire.turbo)
   assert.equal(fire.y, flight.y)
   a.y = b.y = 0.18
   assert.ok(gesture(pts, 1, fire)?.special)
+  a.x = 0.6
+  b.x = 0.4
+  const up = gesture(pts, 1, fire)!
+  assert.ok(up.y === -1 && !up.fire && !up.special && !up.turbo)
   a.y = b.y = 0.84
-  assert.equal(gesture(pts, 1, fire), null)
+  const down = gesture(pts, 1, up)!
+  assert.ok(down.y === 1 && !down.fire && !down.special && !down.turbo)
   a.visibility = 0.1
   assert.equal(gesture(pts, 1, fire), null)
+})
+test('镜像和不同宽高比下，胸前交叉可连射，并手或放下时停火', () => {
+  for (const aspect of [9 / 16, 16 / 9])
+    for (const side of [-1, 1]) {
+      const p = Array.from({ length: 17 }, () => ({ x: 0.5, y: 0.5 }))
+      p[11]!.x += side * 0.1
+      p[12]!.x -= side * 0.1
+      p[15]!.x -= side * 0.06
+      p[16]!.x += side * 0.06
+      p[15]!.y = p[16]!.y = 0.5 + 0.08 * aspect
+      const fire = gesture(p, aspect, neutral())!
+      assert.equal(fire.fire, true)
+      p[15]!.x = p[16]!.x = 0.5
+      assert.ok(!gesture(p, aspect, fire)?.fire)
+      p[15]!.y = p[16]!.y = 0.5 + 0.22 * aspect
+      assert.equal(gesture(p, aspect, fire)?.y, 1)
+    }
 })
 test('横握摇杆实际轴、去抖和自选键位', () => {
   const cal = calibration(false)

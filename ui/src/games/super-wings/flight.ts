@@ -2,25 +2,38 @@ export interface Point {
   x: number
   y: number
 }
-interface Landmark extends Point {
+export interface Landmark extends Point {
+  z?: number
   visibility?: number
 }
 
-// 镜像预览中，较靠右的手腕压低时向右滚转。
-export function steer(points: Landmark[], aspect: number): Point | null {
+// 以双肩的左右顺序为基准，手腕交叉时 reach 为负，镜像后符号不变。
+export function armPose(points: Landmark[], aspect: number) {
   const l = points[11],
     r = points[12],
     a = points[15],
     b = points[16]
   if (!l || !r || !a || !b || [l, r, a, b].some((p) => (p.visibility ?? 1) < 0.5)) return null
   const width = Math.abs(l.x - r.x)
-  if (!width || Math.abs(a.x - b.x) < width * 1.55) return null
+  if (!width) return null
   const span = width * aspect
+  const midY = (l.y + r.y) / 2
+  const left = (a.y - midY) / span,
+    right = (b.y - midY) / span
+  const reach = (a.x - b.x) / (l.x - r.x)
+  // 收窄双臂时，用双腕都离开肩线判定升降，避免单手转向误判。
+  const lift = Math.max(left, right) < -0.2 || Math.min(left, right) > 0.2
+  const roll = Math.sign(r.x - l.x) * (left - right)
+  return { l, r, a, b, width, span, left, right, reach, lift, roll }
+}
+
+export function steer(points: Landmark[], aspect: number, preparing = false): Point | null {
+  const pose = armPose(points, aspect)
+  if (!pose) return null
+  const { reach, lift, roll, left, right } = pose
+  if (reach < 1.55 && (preparing || !lift || reach < 0)) return null
   const clamp = (v: number) => Math.max(-1, Math.min(1, v))
-  return {
-    x: clamp((Math.sign(b.x - a.x) * (a.y - b.y)) / span),
-    y: clamp((a.y + b.y - l.y - r.y) / span),
-  }
+  return { x: clamp(roll), y: clamp(left + right) }
 }
 
 export const stages = ['晴空海湾', '珊瑚群岛', '落日航道']

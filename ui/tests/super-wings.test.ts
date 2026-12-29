@@ -34,6 +34,15 @@ test('按镜像画面倾斜和升降，水平展臂保持中心', () => {
   assert.equal(steer(pose(0.35, 0.35), 1)!.y, -1)
   assert.equal(steer(pose(0.65, 0.65), 1)!.y, 1)
 })
+test('双手同向升降不要求维持展臂宽度，准备阶段仍要展臂', () => {
+  for (const y of [0.2, 0.8]) {
+    const p = pose(y, y)
+    p[15]!.x = 0.6
+    p[16]!.x = 0.4
+    assert.equal(steer(p, 1)?.y, Math.sign(y - 0.5))
+    assert.equal(steer(p, 1, true), null)
+  }
+})
 test('收臂、丢点或手腕不可见时取消就位', () => {
   const p = pose(0.5, 0.5)
   p[15]!.visibility = 0.1
