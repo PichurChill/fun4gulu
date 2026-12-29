@@ -264,7 +264,7 @@ export function createScene(canvas: HTMLCanvasElement) {
       cities.world.visible = true
       const stage = game?.level === 3 ? 2 : menu ? 0 : route(index)
       const local = game ? 6 : menu ? 0 : (index % 6) + progress
-      cities.draw(travel, stage, local)
+      cities.draw(travel, stage, local, camera.aspect)
       fog.color.setHex([0xb9edff, 0xffc785, 0x698acb][stage]!)
       sunlight.color.setHex([0xfff0da, 0xffce89, 0xb9ccff][stage]!)
     } else {

@@ -55,7 +55,7 @@ export function cluster(parent: T.Object3D, scenic = false) {
       parent.add(mesh)
     })
   }
-  return { add, finish, cone, cylinder, cube }
+  return { add, finish, cone, cylinder, cube, pack: () => packScenery(batches) }
 }
 
 function balloon(color: number) {
@@ -179,6 +179,8 @@ export function coast(scene: T.Group) {
   const stone = boulder(),
     leaf = frond(),
     bush = canopy()
+  const railing = new T.TorusGeometry(0.64, 0.025, 5, 24).rotateX(Math.PI / 2)
+  const towerBand = new T.CylinderGeometry(1 - 0.054, 1 + 0.054, 1, 24)
   const islands: T.Group[] = []
   for (let i = 0; i < 12; i++) {
     const island = new T.Group()
@@ -217,10 +219,32 @@ export function coast(scene: T.Group) {
       const x = -s * 2.3
       for (let j = 0; j < 5; j++) {
         const r = 0.64 - j * 0.054
-        add(j % 2 ? 0xef3c32 : 0xfffbdf, x, 1.44 + j * 0.55, 0, r, 0.56, r, cylinder)
-        add(0x11426b, x, 1.44 + j * 0.55, r, 0.15, 0.25, 0.067, cube)
+        add(j % 2 ? 0xef3c32 : 0xfffbdf, x, 1.44 + j * 0.55, 0, r, 0.56, r, towerBand)
+        for (const a of [0, (-s * Math.PI) / 2]) {
+          const dx = Math.sin(a),
+            dz = Math.cos(a)
+          add(0xfed467, x + dx * r, 1.44 + j * 0.55, dz * r, 0.225, 0.326, 0.079, cube, 0, a)
+          add(
+            0x15456b,
+            x + dx * (r + 0.04),
+            1.44 + j * 0.55,
+            dz * (r + 0.04),
+            0.147,
+            0.248,
+            0.05,
+            cube,
+            0,
+            a,
+          )
+        }
       }
       add(0x174c76, x, 3.98, 0, 0.68, 0.14, 0.68, cylinder)
+      add(0xfdf1c2, x, 4.3, 0, 1, 1, 1, railing)
+      for (let n = 0; n < 10; n++) {
+        const a = (n * Math.PI) / 5
+        add(0x18446d, x + 0.64 * Math.cos(a), 4.16, 0.64 * Math.sin(a), 0.036, 0.3, 0.036, cube)
+      }
+      add(0x163d5b, x, 4.58, 0, 0.58, 0.08, 0.58, cylinder)
       add(0xffed72, x, 4.34, 0, 0.39, 0.62, 0.39, cylinder)
       for (const dx of [-0.34, 0.34]) add(0x224264, x + dx, 4.33, 0.18, 0.04, 0.62, 0.04, cylinder)
       add(0xe93627, x, 4.86, 0, 0.68, 0.59, 0.68, cone)
@@ -231,8 +255,13 @@ export function coast(scene: T.Group) {
           h = 1.8 + rand()
         add(0xffefca, x, h, -0.14, 1.15, 1.4, 1, cube)
         add(j % 2 ? 0x198dd6 : 0xf4522e, x, h + 0.97, -0.14, 1.03, 0.81, 1.03, cone)
-        for (const dx of [-0.25, 0.25])
-          add(0x276092, x + dx, h + 0.22, 0.38, 0.23, 0.32, 0.052, cube)
+        add(0xf7cf8f, x, h + 0.63, -0.14, 1.26, 0.11, 1.12, cube)
+        add(0x813c32, x, h - 0.41, 0.38, 0.28, 0.58, 0.08, cube)
+        for (const dx of [-0.28, 0.28]) {
+          add(0x276092, x + dx, h + 0.22, 0.38, 0.28, 0.36, 0.052, cube)
+          add(0x87e3ff, x + dx, h + 0.25, 0.412, 0.19, 0.21, 0.025, cube)
+          add(0xffae44, x + dx, h + 0.016, 0.43, 0.35, 0.065, 0.14, cube)
+        }
       }
     }
     for (const x of [-3.7, 3.7]) {

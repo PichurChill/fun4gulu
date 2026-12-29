@@ -1,4 +1,9 @@
 .sky {
+  --edge-left: max(2%, env(safe-area-inset-left));
+  --edge-right: max(2%, env(safe-area-inset-right));
+  --edge-top: max(2.4%, env(safe-area-inset-top));
+  --edge-bottom: max(2%, env(safe-area-inset-bottom));
+  --control: clamp(40px, 6vmin, 60px);
   position: fixed;
   inset: 0;
   z-index: 9999;
@@ -37,10 +42,14 @@ h1,
   position: absolute;
 }
 .back {
-  top: 3%;
-  left: 2%;
-  width: 1.18em;
-  height: 1.18em;
+  top: var(--edge-top);
+  left: var(--edge-left);
+  display: grid;
+  place-content: center;
+  box-sizing: border-box;
+  padding: 0;
+  width: var(--control);
+  height: var(--control);
   border: 3px solid white !important;
   border-radius: 50%;
   background: #1472cb;
@@ -53,8 +62,7 @@ h1,
 .launch,
 .hud,
 .hint,
-.results,
-.preview {
+.results {
   left: 50%;
   transform: translateX(-50%);
 }
@@ -208,15 +216,6 @@ h1 span + span {
   font-size: 65%;
   margin-top: 0.55em;
 }
-.preview {
-  bottom: 2%;
-  width: 16vmin;
-  border: 3px solid white;
-}
-.preview.large {
-  width: min(54vmin, 84vw);
-  bottom: 8%;
-}
 .results {
   top: 50%;
   transform: translate(-50%, -50%);
@@ -259,9 +258,9 @@ h1 span + span {
 .sky .sound,
 .sky .pause {
   position: absolute;
-  top: 3%;
-  right: 2%;
-  width: clamp(38px, 6vmin, 60px);
+  top: var(--edge-top);
+  right: var(--edge-right);
+  width: var(--control);
   aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
@@ -276,7 +275,7 @@ h1 span + span {
   width: 72%;
 }
 .sky .pause {
-  right: calc(3% + clamp(38px, 6vmin, 60px));
+  right: calc(var(--edge-right) + var(--control) + 6px);
 }
 .sky h1:before,
 .sky h1:after {
@@ -358,14 +357,25 @@ h1 span + span {
   color: #ffe35b;
 }
 .preview {
+  right: var(--edge-right);
+  bottom: var(--edge-bottom);
+  width: clamp(54px, 14vmin, 104px);
+  aspect-ratio: 4 / 3;
   overflow: hidden;
-  box-shadow: 0 5px 18px #04294942;
-  line-height: 0;
-  border-radius: 1em;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-radius: 10px;
+  background: #05235e;
+  border: 1.5px solid #e0faff;
+  box-shadow: 0 2px 6px #03295666;
+}
+.preview.aligning {
+  width: clamp(76px, 23vmin, 168px);
 }
 .preview video {
   width: 100%;
-  max-height: 44vh;
+  height: 100%;
+  object-fit: contain;
   transform: scaleX(-1);
   display: block;
 }
@@ -374,26 +384,30 @@ h1 span + span {
   bottom: 0;
   left: 0;
   width: 50%;
-  font-size: 0.9em;
-  line-height: 1.8;
-  background: #d90a2cbb;
+  font-size: clamp(10px, 1.5vmin, 14px);
+  line-height: 1.3;
+  background: #a10d27ce;
 }
 .preview span + span {
   left: 50%;
-  background: #d31780bf;
+  background: #ac1168ce;
 }
-.paired .large:after {
+.preview .detected {
+  background: #006b57dd;
+}
+.preview.split:after {
   content: '';
   position: absolute;
   left: 50%;
-  border-left: 2px dashed white;
+  border-left: 1px dashed white;
   inset-block: 0;
 }
 .hud {
   display: flex;
   align-items: center;
   gap: 0.8em;
-  font-size: 2.2vmin;
+  top: var(--edge-top);
+  font-size: clamp(11px, 2.2vmin, 24px);
   border: 2px solid #ffffffbd;
   border-radius: 1.2em;
   padding: 0.4em 1em 1.1em;
@@ -477,7 +491,7 @@ h1 span + span {
 }
 @media (max-aspect-ratio: 1/1) {
   .launch {
-    bottom: 8%;
+    bottom: max(8%, var(--edge-bottom));
   }
   .hint {
     font-size: 4vw;
@@ -486,7 +500,7 @@ h1 span + span {
     font-size: 3vw;
   }
   .sky h1 {
-    top: 11%;
+    top: max(11%, var(--edge-top));
     font-size: 14vw;
   }
   .subtitle {
@@ -498,7 +512,7 @@ h1 span + span {
     padding: 0.45em 0.8em;
   }
   .hud {
-    font-size: 3vw;
+    font-size: max(11px, 3vw);
   }
   .score {
     top: 12%;
@@ -533,18 +547,13 @@ h1 span + span {
     bottom: 3%;
   }
   .sky .pilot {
-    font-size: 2.45vmin;
+    font-size: max(11px, 2.45vmin);
   }
   .moves {
-    font-size: 2.55vmin;
+    font-size: max(11px, 2.55vmin);
   }
   .score {
-    font-size: 2.7vmin;
-  }
-  .sky .sound,
-  .sky .pause,
-  .back {
-    scale: 0.8;
+    font-size: max(11px, 2.7vmin);
   }
 }
 .express.stage-1 {
@@ -624,10 +633,10 @@ h1 span + span {
 }
 @media (max-height: 520px) and (orientation: landscape) {
   .subtitle {
-    font-size: 2.7vmin;
+    font-size: max(11px, 2.7vmin);
   }
   .express .score {
-    font-size: 2.4vmin;
+    font-size: max(11px, 2.4vmin);
   }
 }
 .sky.sector-2:before {
@@ -666,7 +675,7 @@ h1 span + span {
   flex-direction: column;
   gap: 1.7vmin;
   background: linear-gradient(#023989b5, #001b59ed);
-  padding: 4vmin 0;
+  padding: max(3vmin, env(safe-area-inset-top)) 0 max(3vmin, env(safe-area-inset-bottom));
   overflow: auto;
   font-size: clamp(12px, 2.4vmin, 26px);
 }
@@ -753,8 +762,8 @@ h1 span + span {
 }
 .gauge {
   position: absolute;
-  top: 3%;
-  left: 9%;
+  top: var(--edge-top);
+  left: calc(var(--edge-left) + var(--control) + 10px);
   background: linear-gradient(#12459e, #052362ed);
   padding: 0.35em 0.7em 0.6em;
   font-size: clamp(12px, 2.1vmin, 22px);
@@ -765,7 +774,7 @@ h1 span + span {
 }
 .gauge.right {
   left: auto;
-  right: 15%;
+  right: calc(var(--edge-right) + 2 * var(--control) + 16px);
 }
 .gauge div {
   color: #ff6082;
@@ -844,7 +853,7 @@ h1 span + span {
 .battle-tip,
 .sky .repair {
   position: absolute;
-  bottom: 3%;
+  bottom: var(--edge-bottom);
   left: 50%;
   transform: translateX(-50%);
   background: #05235edb;
@@ -864,19 +873,14 @@ h1 span + span {
   .sky .subtitle button {
     padding: 0.55em 0.66em;
   }
-  .gauge {
-    top: 10%;
-    left: 3%;
-  }
-  .gauge.right {
-    right: 3%;
-  }
+
   .brief {
     gap: 3vmin;
-    font-size: 3.28vw;
+    font-size: clamp(12px, 3.28vw, 24px);
   }
   .driver {
     gap: 0.4em;
+    padding-inline: 0.45em;
   }
   .driver b {
     padding: 0;
@@ -888,6 +892,101 @@ h1 span + span {
     gap: 0.45em;
   }
   .destinations button {
-    font-size: 0.94em;
+    font-size: min(3.35vw, 1em);
+  }
+}
+
+/* 窄屏将两位飞行员的信息放到操作栏下方，给暂停和音效留出完整触控区域。 */
+@media (orientation: portrait), (max-width: 559px) {
+  .hud {
+    left: calc(50% - 22px);
+    padding-inline: 0.7em;
+  }
+  .gauge,
+  .score,
+  .express .score {
+    top: calc(var(--edge-top) + var(--control) + 9px);
+    left: var(--edge-left);
+    transform: none;
+  }
+  .gauge.right,
+  .score.right,
+  .express .score.right {
+    left: auto;
+    right: var(--edge-right);
+  }
+  .hint {
+    top: max(24%, calc(var(--edge-top) + 106px));
+  }
+  .express .tip {
+    top: max(21%, calc(var(--edge-top) + 94px));
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .sky {
+    --control: 38px;
+  }
+  .gauge {
+    min-width: 7em;
+    padding: 0.25em 0.45em 0.38em;
+    border-radius: 0.75em;
+  }
+  .gauge div {
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .hud {
+    padding-inline: 0.65em;
+  }
+  .score,
+  .express .score {
+    left: calc(var(--edge-left) + var(--control) + 10px);
+    transform: none;
+    padding-inline: 0.6em;
+  }
+  .score.right,
+  .express .score.right {
+    left: auto;
+    right: calc(var(--edge-right) + 2 * var(--control) + 16px);
+  }
+  .hint {
+    font-size: max(14px, 3.5vmin);
+  }
+  .hint small,
+  .tip,
+  .express .tip {
+    font-size: 11px;
+  }
+  .express .tip {
+    top: max(14%, 45px);
+  }
+  .launch {
+    bottom: var(--edge-bottom);
+  }
+  .moves {
+    margin-top: 2vmin;
+  }
+  .brief {
+    gap: 1.4vmin;
+  }
+  .brief h2 {
+    font-size: 1.55em;
+  }
+  .driver {
+    padding: 0.5em;
+    gap: 0.35em;
+  }
+  .driver small {
+    font-size: 11px;
+  }
+  .results {
+    padding: 1em;
+  }
+  .results h2,
+  .totals {
+    margin-bottom: 0.6em;
+  }
+  .return {
+    margin-top: 1em;
   }
 }

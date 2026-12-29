@@ -589,11 +589,13 @@ onBeforeUnmount(() => {
     <div
       v-show="cameras && (phase === 'ready' || (phase === 'play' && !game))"
       class="preview"
-      :class="{ large: phase === 'ready' }"
+      :class="{ aligning: phase === 'ready', split: cameras === 2 }"
     >
       <video ref="video" muted playsinline />
       <template v-if="cameras === 2 && phase === 'ready'"
-        ><span>乐迪</span><span>小爱</span></template
+        ><span v-for="(pilot, i) in pilots" :key="pilot" :class="{ detected: present[i] }">{{
+          pilot
+        }}</span></template
       >
     </div>
   </main>

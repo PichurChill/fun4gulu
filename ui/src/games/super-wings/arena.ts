@@ -7,11 +7,17 @@ import { viewHeight, type Point } from './flight'
 
 function drone(boss: boolean) {
   const body = new T.Group()
-  const { add, finish, cone, cube } = cluster(body)
+  const { add, pack, cone, cube } = cluster(body)
+  const rim = new T.TorusGeometry(1, 0.16, 6, 20)
+  const nozzle = new T.CylinderGeometry(0.78, 1, 1, 16).rotateX(Math.PI / 2)
+  const shell = new T.SphereGeometry(1, 24, 14)
+  const detail = new T.SphereGeometry(1, 10, 6)
   const ink = 0x211343,
-    armor = boss ? 0x7030dc : 0x432189
-  add(armor, 0, 0, 0, 0.87, 0.79, 0.69)
-  add(ink, 0, 0.04, 0.37, 0.82, 0.54, 0.49)
+    armor = boss ? 0x932ddd : 0x5335bd
+  add(armor, 0, 0, 0, 0.87, 0.79, 0.69, shell)
+  add(0xbaa7ff, 0, 0.05, 0.42, 0.85, 0.595, 0.39, shell)
+  add(ink, 0, 0.04, 0.37, 0.82, 0.54, 0.49, shell)
+  add(0x9182d7, -0.23, 0.397, 0.716, 0.28, 0.047, 0.042, detail, 0.19)
   add(0xff6a19, 0, -0.61, 0.14, 0.53, 0.18, 0.47)
   for (const s of [-1, 1]) {
     add(0xff2154, s * 0.3, 0.07, 0.849, 0.21, 0.118, 0.062, undefined, s * 0.38)
@@ -19,16 +25,40 @@ function drone(boss: boolean) {
     add(ink, s * 0.94, 0.05, 0, 0.27, 0.31, 0.34)
     add(armor, s * 1.21, 0.08, 0, 0.28, 0.5, 0.39)
     add(0xffaf12, s * 1.21, 0.1, 0, 0.3, 0.12, 0.41)
+    // 进气口、导流叶片和发光轮毂共用机身的绘制批次。
+    const x = s * 1.21
+    add(0x8d70f2, x, 0.1, 0.32, 0.34, 0.34, 0.35, nozzle)
+    add(ink, x, 0.1, 0.498, 0.265, 0.265, 0.025, nozzle)
+    add(0xffc348, x, 0.1, 0.51, 0.268, 0.268, 0.28, rim)
+    for (let j = 0; j < 6; j++) {
+      const a = (j * Math.PI) / 3
+      add(
+        0x977ed4,
+        x + 0.145 * Math.cos(a),
+        0.1 + 0.145 * Math.sin(a),
+        0.52,
+        0.17,
+        0.045,
+        0.03,
+        cube,
+        a + s * 0.42,
+      )
+    }
+    add(0x62faff, x, 0.1, 0.54, 0.099, 0.099, 0.058, detail)
+    add(0xffca44, s * 0.51, 0.56, 0.24, 0.205, 0.095, 0.18, detail, -s * 0.57)
     add(0xff5240, s * 0.59, 0.74, 0, 0.18, 0.54, 0.17, cone, -s * 0.42)
     if (boss) {
+      add(0xffb326, s * 0.32, 0.78, 0.17, 0.19, 0.62, 0.23, cone, -s * 0.32)
+      add(0x302165, s * 0.9, -0.69, 0.24, 0.385, 0.385, 0.32, nozzle)
+      add(0xf66825, s * 0.9, -0.69, 0.43, 0.236, 0.236, 0.24, rim)
+      add(0xffef93, s * 0.9, -0.69, 0.46, 0.146, 0.146, 0.088, detail)
       add(ink, s * 0.8, -0.89, 0, 0.5, 1.08, 0.55, cube, s * 0.3)
       add(armor, s * 1.1, -1.37, 0.13, 0.52, 0.46, 0.51)
       for (let j = 0; j < 3; j++)
         add(0xff9d00, s * (0.74 + j * 0.29), -1.76, 0.19, 0.15, 0.47, 0.15, cone, Math.PI)
     }
   }
-  finish()
-  return body
+  return pack()
 }
 
 function worlds(parent: T.Scene) {
@@ -257,7 +287,20 @@ export function arena(scene: T.Scene, backdrop: T.Scene, planes: T.Group[]) {
   const group = new T.Group()
   scene.add(group)
   const world = worlds(backdrop)
-  const bots = Array.from({ length: 5 }, (_, i) => drone(i === 4))
+  const scout = drone(false)
+  const bots = Array.from(
+    { length: 5 },
+    (_, i) =>
+      new T.Mesh(
+        i === 4 ? drone(true) : scout,
+        new T.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.34,
+          metalness: 0.2,
+          emissive: 0xff581c,
+        }),
+      ),
+  )
   group.add(...bots)
   const arms = planes.map((root, i) => {
     const frame = new T.Group()
@@ -300,6 +343,13 @@ export function arena(scene: T.Scene, backdrop: T.Scene, planes: T.Group[]) {
       b.scale.setScalar(
         unit * 1.4 * game.arrival * (e.boss ? 0.093 : 0.054) * (e.flash > 0 ? 1.13 : 1),
       )
+      b.material.emissiveIntensity =
+        e.flash > 0
+          ? e.flash * 10
+          : e.boss && e.hp <= e.max / 2
+            ? 0.18 + 0.12 * Math.sin(game.time * 9)
+            : 0
+      b.rotation.x = 0.09 * Math.sin(game.time * 2.6 + i)
       b.rotation.z = Math.sin(game.time * 3 + i) * 0.14
       b.rotation.y = -e.x * 0.45
     })

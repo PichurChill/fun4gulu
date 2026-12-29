@@ -95,6 +95,18 @@ function skyline(stage: number, mountain: T.BufferGeometry) {
       h = 6 + 5 * Math.sin(i * 93.3)
     if (stage === 0) {
       add(i % 2 ? 0x5690cd : 0x4282b7, x, h / 2 - 4.3, -44, 3.2, h, 4, cube)
+      add(0xc5f6ff, x, h - 4.3, -44, 3.28, 0.25, 4.14, cube)
+      for (let floor = 1; floor < h; floor += 1.12)
+        add(
+          (floor + i) % 3 < 1 ? 0xffebbb : 0x99dcff,
+          x,
+          floor - 4.3,
+          -41.97,
+          2.81,
+          0.36,
+          0.08,
+          cube,
+        )
       add(0x356ba8, x, h - 4, -44, 0.19, 2.7, 0.19, cube)
     } else {
       const snowy = stage === 2
@@ -105,7 +117,17 @@ function skyline(stage: number, mountain: T.BufferGeometry) {
     add(0xe24c2e, 0, -2.23, -26, 23, 0.42, 1.35, cube)
     add(0xfff0cf, 0, -2.01, -26, 23, 0.18, 1.5, cube)
     for (const s of [-1, 1]) {
-      add(0xed472d, s * 5.9, 0.06, -26, 0.77, 8.8, 1.16, cube)
+      const x = s * 5.9
+      add(0xed472d, x, 0.06, -26, 0.77, 8.8, 1.16, cube)
+      add(0x9a3031, x, 0.72, -25.4, 0.44, 6.42, 0.1, cube)
+      for (const y of [-3.86, -2.35, 0.08, 2.14, 4.24]) {
+        add(0xff7045, x, y, -26, 1.03, 0.27, 1.48, cube)
+        add(0xffe1a6, x, y + 0.13, -26, 1.06, 0.085, 1.52, cube)
+      }
+      add(0x416184, x, -4.04, -26, 1.58, 0.71, 2.1, cube)
+      for (const side of [-1, 1])
+        add(0xff8656, x + side * 0.3, 0.84, -25.36, 0.12, 6.75, 0.14, cube)
+      add(0xee4624, s * 8.63, 1.12, -26, 0.24, 8.14, 0.24, cube, s * 0.73)
       add(0xffdb5b, s * 5.9, 4.61, -26, 0.54, 0.54, 0.54)
       add(0xff6946, s * 5.9, 4.6, -26, 0.84, 0.068, 0.188, cube)
     }
@@ -113,6 +135,11 @@ function skyline(stage: number, mountain: T.BufferGeometry) {
       const y = 1 + 3.18 * (j / 12) ** 2
       add(0xfff0cf, j * 0.49, (y - 1.95) / 2, -26, 0.074, y + 1.95, 0.08, cube)
     }
+    for (let j = -11; j <= 11; j++) {
+      add(0xb13328, j * 0.96, -2.63, -25.46, 1.14, 0.13, 0.18, cube, (j % 2 ? 1 : -1) * 0.58)
+      add(0xffdb68, j * 0.96, -1.88, -25.35, 0.082, 0.092, 0.082)
+    }
+    add(0xe25131, 0, -2.92, -25.46, 22.2, 0.14, 0.19, cube)
     const arc = new T.QuadraticBezierCurve3(
       new T.Vector3(-5.9, 4.18, -26),
       new T.Vector3(0, -2.18, -26),
@@ -306,18 +333,32 @@ export function expressWorld(parent: T.Scene) {
   const river = new T.Mesh(
     new T.PlaneGeometry(160, 112),
     new T.ShaderMaterial({
-      uniforms: { travel: { value: 0 }, tint: { value: new T.Color() } },
+      uniforms: {
+        harbor: { value: false },
+        bankScale: { value: 1 },
+        travel: { value: 0 },
+        tint: { value: new T.Color() },
+      },
       vertexShader: `varying vec3 p;void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-      fragmentShader: `varying vec3 p;uniform vec3 tint;uniform float travel;
+      fragmentShader: `varying vec3 p;uniform vec3 tint;uniform float travel,bankScale;uniform bool harbor;
  void main(){float z=p.z-travel;
  float glint=sin(12.*z+sin(p.x*3.))+sin(p.x*3.1+z*4.)+cos(z*4.);
 
- float bank=smoothstep(3.6,6.8,abs(p.x)+.14*glint);
+ float bank=smoothstep(3.6,6.8,abs(p.x)/bankScale+.14*glint);
  float path=1.-smoothstep(.3,3.8,abs(p.x+.8+glint*.41));
  vec3 col=mix(tint*.66,tint*1.17,1.-bank);
  col+=vec3(.06,.13,.18)*path*(.61+.23*glint);
  col+=vec3(.28,.31,.34)*smoothstep(1.72,2.96,glint);
  col+=vec3(.22,.19,.1)*bank*smoothstep(.84,1.,sin(4.*z+.34*glint));
+ // 用水面反射方向与桥的立面求交，不引入额外的场景渲染。
+ if(harbor && p.z > -26.){
+   vec3 ray=reflect(p-cameraPosition,vec3(0.,1.,0.));
+   vec2 bridge=p.xy+ray.xy*((-26.-p.z)/ray.z)+vec2(.24,.38)*glint;
+   float pier=(1.-smoothstep(.28,.63,abs(abs(bridge.x)-5.9)))*step(bridge.y,4.45);
+   float deck=(1.-smoothstep(.24,.61,abs(bridge.y+2.4)))*step(abs(bridge.x),11.5);
+   float cable=(1.-smoothstep(.08,.39,abs(bridge.y-1.-3.18*pow(abs(bridge.x)/5.9,2.))))*step(abs(bridge.x),5.9);
+   col=mix(col,vec3(.76,.19,.105),max(max(pier,deck),cable)*(.27+.053*glint));
+ }
  gl_FragColor=vec4(mix(col,vec3(.61,.77,.87),smoothstep(5.,72.,-p.z)),1.);
  #include <colorspace_fragment>
  }`,
@@ -338,7 +379,10 @@ export function expressWorld(parent: T.Scene) {
   world.add(snow)
   return {
     world,
-    draw(travel: number, stage: number, progress: number) {
+    draw(travel: number, stage: number, progress: number, aspect: number) {
+      const bankScale = Math.min(1, Math.max(0.43, aspect))
+      river.material.uniforms.bankScale!.value = bankScale
+      river.material.uniforms.harbor!.value = stage === 0
       skies.forEach((g, i) => {
         g.visible = stage === i
       })
@@ -361,7 +405,11 @@ export function expressWorld(parent: T.Scene) {
         variants.forEach((g, b) => {
           g.visible = b === kind
           if (g.visible)
-            g.position.set((i % 2 ? 1 : -1) * (10.3 + 0.95 * Math.sin(i * 1.7)), -4.31, z)
+            g.position.set(
+              (i % 2 ? 1 : -1) * (5 + bankScale * (5.3 + 0.95 * Math.sin(i * 1.7))),
+              -4.31,
+              z,
+            )
         })
       })
     },
