@@ -7,6 +7,8 @@ function belts() {
   canvas.height = 256
   const ctx = canvas.getContext('2d')!
   const palette = [0x7d3261, 0xaa4566, 0xeb745b, 0xfa9960, 0xffd690, 0xffb06c, 0xf6915d, 0xe26052]
+  const tones = palette.map((hex) => new T.Color(hex))
+  const tone = new T.Color()
   const pixels = ctx.createImageData(canvas.width, canvas.height)
   for (let x = 0; x < 512; x++) {
     const a = (x * Math.PI) / 256
@@ -22,7 +24,10 @@ function belts() {
         0.13 * Math.cos(v * 0.49) +
         0.08 * Math.sin(v * 1.37) +
         0.06 * Math.cos(v * 0.087)
-      const rgb = palette[Math.floor(f * 8)]!,
+      const band = T.MathUtils.clamp(f * 7, 0, 6.999)
+      const rgb = tone
+          .lerpColors(tones[Math.floor(band)]!, tones[Math.ceil(band)]!, band % 1)
+          .getHex(),
         offset = (y * 512 + x) * 4
       pixels.data[offset] = rgb >> 16
       pixels.data[offset + 1] = (rgb >> 8) & 255
@@ -50,7 +55,8 @@ function belts() {
 }
 export function orbit(space: T.Group) {
   const system = new T.Group()
-  system.position.set(15, 6, -32)
+  system.position.set(17.4, 9.4, -32)
+
   system.rotation.z = 0.32
   space.add(system)
   const planet = new T.Mesh(
@@ -64,7 +70,7 @@ export function orbit(space: T.Group) {
   for (let i = 0; i < ring.attributes.position!.count; i++) {
     const j = Math.floor(i / 97)
     c.setHex(j < 5 ? 0xf8ae6f : j < 21 ? 0xffdfae : j < 24 ? 0x653971 : 0xf09773)
-    c.multiplyScalar(0.72 + 0.25 * Math.sin(j * 2.4))
+    c.multiplyScalar(0.67 + 0.15 * Math.sin(j * 0.56))
     colors.push(c.r, c.g, c.b)
   }
   ring.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
@@ -109,7 +115,12 @@ export function orbit(space: T.Group) {
     craters.setColorAt(i, c.setHex(0x6650b2))
   }
   moon.add(craters)
-  return (t: number) => {
+  return (t: number, aspect: number) => {
+    const fit = Math.min(1, aspect * 0.71)
+    system.position.x = 17.4 * fit
+    system.scale.setScalar(0.5 + 0.32 * fit)
+    moon.position.x = -12 * fit
+    moon.scale.setScalar(0.44 + 0.56 * fit)
     planet.rotation.y = t * 0.043
     rocks.rotation.z = t * 0.058
     moon.rotation.y = t * 0.067

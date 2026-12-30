@@ -1,3 +1,4 @@
+import { skyDome, weatherMap } from './atmosphere'
 import { skyway } from './skyway'
 import { batchHull } from './batch'
 import { arena } from './arena'
@@ -51,6 +52,17 @@ function gate() {
   )
   const icons = { star: group.children[2]!, storm: thunder(), parcel: freight(), drop: mailbox() }
   group.add(icons.storm, icons.parcel, icons.drop)
+  const markers = new T.InstancedMesh(new T.OctahedronGeometry(0.087), shine, 12)
+  const mark = new T.Object3D()
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6
+    mark.rotation.z = a
+    mark.position.set(Math.cos(a), Math.sin(a), 0.086)
+    mark.scale.set(1.65, 0.74, 0.8)
+    mark.updateMatrix()
+    markers.setMatrixAt(i, mark.matrix)
+  }
+  group.add(markers)
   const track = new T.Mesh(
     new T.TorusGeometry(1.15, 0.026, 8, 88),
     new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }),
@@ -89,6 +101,7 @@ function gate() {
     if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true
   }
   function animate(t: number, dt: number, radius: number, error: number, kind: Objective) {
+    markers.rotation.z = t * 0.38
     const danger = kind === 'storm'
     const aligned = error <= inside
     const safe = danger ? !aligned : aligned
@@ -133,13 +146,17 @@ function wake(scene: T.Scene, color: number) {
     color,
     side: T.DoubleSide,
     transparent: true,
-    opacity: 0.53,
+    opacity: 0.57,
+    vertexColors: true,
     depthWrite: false,
   })
   const strips = [-1, 1].map((side) => {
     const geo = new T.BufferGeometry()
     const position = new T.BufferAttribute(new Float32Array(n * 6), 3)
     geo.setAttribute('position', position)
+    const fade = new T.BufferAttribute(new Float32Array(n * 8), 4)
+    for (let j = 0; j < n * 2; j++) fade.setXYZW(j, 1, 1, 1, 1 - Math.floor(j / 2) / (n - 1))
+    geo.setAttribute('color', fade)
     const indices = []
     for (let j = 0; j < n - 1; j++) {
       const k = j * 2
@@ -166,9 +183,9 @@ function wake(scene: T.Scene, color: number) {
         points[j]!.lerp(points[j - 1]!, fresh ? 1 : 1 - Math.exp(-dt * 38))
       points.forEach((pt, j) => {
         const f = j / (n - 1),
-          w = 0.043 * (1 - f)
+          w = 0.049 * (1 - f)
         for (let k = 0; k < 2; k++)
-          position.setXYZ(2 * j + k, pt.x + (k ? 1 : -1) * w, pt.y - f * 1.9, pt.z + f * 4.6)
+          position.setXYZ(2 * j + k, pt.x + (k ? 1 : -1) * w, pt.y - f * 1.58, pt.z + f * 3.95)
       })
       position.needsUpdate = true
     }
@@ -192,7 +209,9 @@ export function createScene(canvas: HTMLCanvasElement) {
   backdrop.add(...scene.children.map((light) => light.clone()))
   const islands = new T.Group()
   backdrop.add(islands)
-  const scenery = coast(islands)
+  const weather = weatherMap()
+  const sky = skyDome(backdrop, weather)
+  const scenery = coast(islands, weather)
   let highway: ReturnType<typeof skyway> | undefined
   let cities: ReturnType<typeof expressWorld> | undefined
   renderer.autoClear = false
@@ -240,11 +259,14 @@ export function createScene(canvas: HTMLCanvasElement) {
     sunlight.color.lerpColors(daylight, sunset, dusk)
     const reef = menu ? 0 : T.MathUtils.smoothstep(index + progress, 5, 7) * (1 - dusk)
 
+    const zone = game?.level ?? (express && !menu && route(index) === 2 ? 3 : 0)
+    sky(t, zone, zone === 1 ? 0.77 : express && !game && !menu && route(index) === 1 ? 1 : dusk)
     if (game)
       fight ??= arena(
         scene,
         backdrop,
         planes.map((p) => p.root),
+        weather,
       )
     fight?.(game, width, players, travel)
     const deep = game?.level === 2 || game?.level === 4
@@ -258,18 +280,23 @@ export function createScene(canvas: HTMLCanvasElement) {
       highway ??= skyway(backdrop)
       highway.draw(travel, camera.aspect, players, width)
       fog.color.setHex(0xb5daff)
-      fog.density = 0.033
+      fog.density = 0.025
     } else if (express) {
-      cities ??= expressWorld(backdrop)
+      cities ??= expressWorld(backdrop, weather)
       cities.world.visible = true
       const stage = game?.level === 3 ? 2 : menu ? 0 : route(index)
       const local = game ? 6 : menu ? 0 : (index % 6) + progress
-      cities.draw(travel, stage, local, camera.aspect)
+      cities.draw(travel, stage, local, camera.aspect, t)
       fog.color.setHex([0xb9edff, 0xffc785, 0x698acb][stage]!)
       sunlight.color.setHex([0xfff0da, 0xffce89, 0xb9ccff][stage]!)
     } else {
       if (cities) cities.world.visible = false
-      if (islands.visible) scenery(t, travel, dusk, camera.aspect, reef)
+      if (zone === 1) {
+        fog.color.setHex(0xf3a179)
+        fog.density = 0.016
+        sunlight.color.setHex(0xffbf85)
+      }
+      if (islands.visible) scenery(t, travel, dusk, camera.aspect, reef, zone === 1)
     }
     const kind = objective(index, express)
     for (const [i, { root, rotor, tail }] of planes.entries()) {
@@ -368,6 +395,7 @@ export function createScene(canvas: HTMLCanvasElement) {
           m.material.dispose()
         }
       })
+    weather.dispose()
     renderer.dispose()
   }
   return { draw, dispose, flash, aspect: () => camera.aspect }

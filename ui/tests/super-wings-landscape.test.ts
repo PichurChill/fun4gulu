@@ -1,8 +1,10 @@
+import { weatherMap } from '../src/games/super-wings/atmosphere.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import {
   alpine,
+  mesa,
   boulder,
   canopy,
   evergreen,
@@ -64,4 +66,34 @@ test('四种楼面共用单一绘制批次，纹理坐标不跨列且随楼层�
     assert.equal(Math.floor(uv.getX(i) * 4), style)
     assert.ok(uv.getY(i) === 0 || uv.getY(i) === (4 + style) / 4)
   }
+})
+
+test('地貌截面在环形接缝处闭合，顶点和法线均为有限值', () => {
+  for (const geo of [mesa(), alpine(), canopy(), evergreen(), frond()]) {
+    for (const attr of ['position', 'normal', 'color']) {
+      const buffer = geo.getAttribute(attr)
+      assert.equal(buffer.count, geo.getAttribute('position').count)
+      assert.ok(buffer.array.every(Number.isFinite))
+    }
+    const indices = geo.getIndex()!
+    assert.equal(indices.count % 3, 0)
+    assert.ok(indices.array.every((i) => i < geo.getAttribute('position').count))
+  }
+  const index = mesa().getIndex()!
+  assert.deepEqual([...index.array.slice(16 * 6, 17 * 6)], [16, 33, 0, 0, 33, 17])
+})
+test('各场景共用可平铺的四通道水纹，切换关卡时图案保持一致', () => {
+  const a = weatherMap(),
+    b = weatherMap()
+  assert.equal(a.wrapS, T.RepeatWrapping)
+  assert.equal(a.wrapT, T.RepeatWrapping)
+  assert.ok(a.generateMipmaps)
+  assert.deepEqual(a.image.data, b.image.data)
+  for (let c = 0; c < 4; c++) {
+    const levels = new Set<number>()
+    for (let j = c; j < a.image.data.length; j += 4) levels.add(a.image.data[j]!)
+    assert.ok(levels.size > 128)
+  }
+  a.dispose()
+  b.dispose()
 })

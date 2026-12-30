@@ -61,7 +61,7 @@ function drone(boss: boolean) {
   return pack()
 }
 
-function worlds(parent: T.Scene) {
+function worlds(parent: T.Scene, weather: T.Texture) {
   const space = new T.Group(),
     sea = new T.Group(),
     lava = new T.Group()
@@ -96,17 +96,20 @@ function worlds(parent: T.Scene) {
   const sand = new T.Mesh(
     new T.PlaneGeometry(105, 90),
     new T.ShaderMaterial({
-      uniforms: { travel: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      uniforms: { travel: { value: 0 }, weather: { value: weather }, clock: { value: 0 } },
       vertexShader: `varying vec3 p;
     void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-      fragmentShader: `varying vec3 p;uniform float travel;
+      fragmentShader: `varying vec3 p;uniform float travel,clock;uniform sampler2D weather;
     void main(){
       vec2 uv=vec2(p.x,p.z-travel);
-      float d=sin(uv.x*2.+sin(uv.y*2.1))+.6*cos(uv.y*2.7+sin(uv.x*3.));
-      float light=smoothstep(1.04,1.58,d)+.32*smoothstep(1.04,1.58,-d);
-      float edge=smoothstep(1.,5.,abs(p.x));
-      vec3 sand=mix(vec3(.03,.41,.46),vec3(.009,.11,.24),edge)+light*vec3(.04,.16,.18);
-      gl_FragColor=vec4(mix(sand,vec3(.0,.093,.33),smoothstep(0.,34.,-p.z)),1.);
+      vec4 n=texture2D(weather,uv*.049+clock*.008);
+      vec4 b=texture2D(weather,uv*.071-clock*.013);
+      float light=pow(1.-abs(n.g-b.g),14.)+.55*pow(1.-abs(n.b-b.r),18.);
+      float edge=smoothstep(.73,5.,abs(p.x)+n.r);
+      vec3 sand=mix(vec3(.056,.45,.47),vec3(.006,.08,.19),edge)+light*vec3(.07,.22,.21);
+      gl_FragColor=vec4(mix(sand,vec3(.003,.067,.23),smoothstep(0.,36.,-p.z)),1.-smoothstep(30.,63.,-p.z));
       #include <colorspace_fragment>
     }`,
     }),
@@ -114,6 +117,36 @@ function worlds(parent: T.Scene) {
   sand.rotation.x = -Math.PI / 2
   sand.position.set(0, -6.4, -35)
   sea.add(sand)
+  // 用相同的水纹投射到珊瑚与礁石上，光斑随游动连续越过接缝。
+  const reefLight = new T.ShaderMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    uniforms: sand.material.uniforms,
+    vertexShader: `varying vec3 tint,pos;
+    void main(){
+      mat4 world=modelMatrix;
+      #ifdef USE_INSTANCING
+      world*=instanceMatrix;
+      #endif
+      vec3 n=normalize(mat3(world)*normal);
+      pos=(world*vec4(position,1.)).xyz;
+      tint=color*(.48+.62*max(0.,dot(n,normalize(vec3(-.42,1.,.41)))));
+      #ifdef USE_INSTANCING_COLOR
+      tint*=instanceColor;
+      #endif
+      gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
+    }`,
+    fragmentShader: `varying vec3 tint,pos;uniform float travel,clock;uniform sampler2D weather;
+    void main(){
+      vec2 uv=pos.xz+vec2(.32*pos.y,-travel);
+      vec4 a=texture2D(weather,uv*.049+clock*.008),b=texture2D(weather,uv*.071-clock*.013);
+      float beam=pow(1.-abs(a.g-b.g),14.);
+      vec3 c=tint*(.78+.4*a.r)+vec3(.1,.38,.38)*beam*(.3+tint.g);
+      gl_FragColor=vec4(mix(c,vec3(.003,.067,.23),smoothstep(1.,38.,-pos.z)),1.);
+      #include <colorspace_fragment>
+    }`,
+  })
+  const sprig = new T.CylinderGeometry(0.072, 0.12, 1, 7)
   const shelves = Array.from({ length: 5 }, (_, n) => {
     const shelf = new T.Group()
     sea.add(shelf)
@@ -122,22 +155,54 @@ function worlds(parent: T.Scene) {
       const k = n * 12 + i
       const x = (i % 2 ? 1 : -1) * (5.8 + Math.sin(k * 2.13) * 2.5)
       const z = -i + Math.sin(k * 4.7)
-      const y = -5.7 + Math.sin(k * 0.87) * 1.2
+      const y = -5.92 + Math.sin(k * 0.87) * 1.39
       reef.add(k % 2 ? 0x186897 : 0x1d89ab, x, y, z, 2.6, 1.8, 2.4, stone, 0, k)
-      for (let j = -1; j <= 1; j++) {
-        const h = 0.66 + 0.28 * Math.sin(j * 7 + k)
-        reef.add(
-          k % 3 === 0 ? 0xff765f : k % 3 === 1 ? 0xffbd38 : 0x37efca,
-          x + j * 0.38,
-          y + 1.8,
-          z,
-          0.28,
-          h,
-          0.28,
-          coral,
-          -j * 0.42,
-        )
-      }
+      if (k % 3 === 0) {
+        for (let j = -2; j <= 2; j++) {
+          const a = j * 0.43,
+            h = 1.25 + 0.39 * Math.cos(j * 5 + k)
+          const px = x - 0.5 * h * Math.sin(a),
+            py = y + 1.51 + 0.5 * h * Math.cos(a)
+          reef.add(0xff556f, px, py, z, 0.96, h, 0.96, sprig, a)
+          for (const side of [-1, 1]) {
+            const angle = a + side * 0.69
+            reef.add(
+              0xff9761,
+              px - 0.28 * Math.sin(angle),
+              py + 0.28 * Math.cos(angle),
+              z,
+              0.66,
+              0.6,
+              0.66,
+              sprig,
+              angle,
+            )
+            reef.add(
+              0xffed91,
+              px - 0.56 * Math.sin(angle),
+              py + 0.56 * Math.cos(angle),
+              z,
+              0.082,
+              0.092,
+              0.082,
+            )
+          }
+        }
+      } else
+        for (let j = -1; j <= 1; j++) {
+          const h = 0.66 + 0.28 * Math.sin(j * 7 + k)
+          reef.add(
+            k % 3 === 1 ? 0xffbd38 : 0x37efca,
+            x + j * 0.38,
+            y + 1.8,
+            z,
+            0.28,
+            h,
+            0.28,
+            coral,
+            -j * 0.42,
+          )
+        }
       for (let j = 0; j < 3; j++)
         reef.add(
           0x1dbd96,
@@ -152,6 +217,7 @@ function worlds(parent: T.Scene) {
         )
     }
     reef.finish()
+    for (const mesh of shelf.children) if (mesh instanceof T.Mesh) mesh.material = reefLight
     return shelf
   })
   const schools = Array.from({ length: 3 }, (_, n) => {
@@ -163,9 +229,11 @@ function worlds(parent: T.Scene) {
         y = Math.sin(i * 8 + n) * 0.88,
         z = Math.cos(i) * 1.3
       fish.add(n === 1 ? 0x54f5e7 : 0xffb226, x, y, z, 0.43, 0.205, 0.16)
+      fish.add(0xff8e40, x - 0.09, y + 0.15, z, 0.111, 0.19, 0.064, fish.cone, 0.46)
+      fish.add(0xfff7bc, x + 0.246, y + 0.043, z + 0.113, 0.075, 0.076, 0.04)
       fish.add(0xff6043, x - 0.42, y, z, 0.22, 0.36, 0.12, fish.cone, -Math.PI / 2)
       fish.add(0xfff9bb, x - 0.08, y, z, 0.07, 0.215, 0.17)
-      fish.add(0x132749, x + 0.25, y + 0.04, z + 0.125, 0.042, 0.042, 0.042)
+      fish.add(0x132749, x + 0.25, y + 0.04, z + 0.146, 0.042, 0.042, 0.042)
     }
     fish.finish()
     return school
@@ -173,6 +241,7 @@ function worlds(parent: T.Scene) {
   const smoke = new T.Group()
   lava.add(smoke)
   const hill = cluster(lava)
+  const flows = cluster(lava)
   const crater = profile(
     [
       [-0.5, 1, 0x1c4a60],
@@ -191,47 +260,67 @@ function worlds(parent: T.Scene) {
   hill.add(0xffffff, -12, -3, -24, 11, 19, 10, crater)
   const plume = cluster(smoke, true)
   smoke.position.set(-12, 5.6, -25)
-  for (let i = 0; i < 11; i++) {
-    const q = i / 10
+  const puff = profile(
+    [
+      [-1, 0, 0x603d58],
+      [-0.64, 0.82, 0x75516b],
+      [0.06, 1, 0x956a75],
+      [0.7, 0.84, 0xdca486],
+      [1, 0, 0xffd098],
+    ],
+    12,
+    0.175,
+  )
+  for (let i = 0; i < 32; i++) {
+    const q = i / 31,
+      r = 0.43 + q * 1.67
     plume.add(
-      i < 3 ? 0xffb682 : 0x9f7792,
-      q * q * 7 + Math.sin(4 * i) * q,
-      q * 6,
+      i < 6 ? 0xffb072 : 0xcabeeb,
+      q * q * 6.7 + Math.sin(i * 2.4) * r * 0.84,
+      q * 7.6,
+      Math.cos(i * 2.4) * r,
+      r,
+      r * 0.94,
+      r,
+      puff,
       0,
-      0.7 + q * 1.3,
-      0.8 + q,
-      0.75 + q,
+      i,
     )
   }
   plume.finish()
-  for (let i = 0; i < 4; i++) {
-    const a = ((2 + i * 3) * Math.PI) / 16
-    for (let k = 0; k < 5; k++) {
-      const j = 2 + i * 3 + (k > 3 ? 1 : 0)
-      const n = 32 * (6 - k) + j
-      const pos = crater.getAttribute('position')
-      const x = pos.getX(n) * 11,
-        y = pos.getY(n) * 19,
-        z = pos.getZ(n) * 10
-      const m = n - 32 + (k === 3 ? 1 : 0)
-      const dx = pos.getX(m) * 11 - x,
-        dy = pos.getY(m) * 19 - y,
-        dz = pos.getZ(m) * 10 - z
-      hill.add(
-        k < 2 ? 0xffbd25 : 0xff5120,
-        -12 + x + dx / 2 + 0.12 * Math.cos(a),
-        -3 + y + dy / 2,
-        -24 + z + dz / 2 + 0.12 * Math.sin(a),
-        0.125,
-        Math.hypot(dx, dy, dz) * 1.19,
-        0.125,
-        hill.cylinder,
-        -Math.atan2(Math.hypot(dx, dz), dy),
-        -Math.atan2(dz, dx),
-      )
+  const pos = crater.getAttribute('position')
+  function stream(column: number, row: number, fork: number) {
+    const points: T.Vector3[] = []
+    for (let j = row; j >= 1; j--) {
+      const n = j * 32 + column + (j < row ? fork : 0)
+      const p = new T.Vector3()
+        .fromBufferAttribute(pos, n)
+        .multiply(new T.Vector3(11.15, 19, 10.15))
+      p.add(new T.Vector3(-12, -3, -24))
+      points.push(p)
     }
+    const curve = new T.CatmullRomCurve3(points)
+    const river = new T.TubeGeometry(curve, 28, fork ? 0.073 : 0.151, 7)
+    const xyz = river.getAttribute('position')
+    for (let i = 0; i < xyz.count; i++) {
+      const t = Math.floor(i / 8) / 28
+      const c = curve.getPointAt(t)
+      const v = new T.Vector3()
+        .fromBufferAttribute(xyz, i)
+        .sub(c)
+        .multiplyScalar(0.88 + 0.3 * Math.sin(t * 20 + column) + 0.14 * Math.cos(51 * t))
+        .add(c)
+      xyz.setXYZ(i, v.x, v.y, v.z)
+    }
+    river.computeVertexNormals()
+    flows.add(fork ? 0xff5a11 : 0xff9420, 0, 0, 0, 1, 1, 1, river)
+  }
+  for (const column of [2, 5, 9, 12]) {
+    stream(column, 6, 0)
+    stream(column, 4, column % 2 ? 1 : -1)
   }
   hill.finish()
+  lava.add(new T.Mesh(flows.pack(), new T.MeshBasicMaterial({ vertexColors: true })))
   const dots = new Float32Array(900 * 3)
   for (let i = 0; i < dots.length; i++) dots[i] = (Math.random() - 0.5) * (i % 3 === 0 ? 72 : 42)
   const geo = new T.BufferGeometry()
@@ -241,15 +330,21 @@ function worlds(parent: T.Scene) {
     new T.PointsMaterial({ color: 0xbffaff, size: 0.085, transparent: true, opacity: 0.9 }),
   )
   parent.add(stars)
-  return (level: number, t: number, travel: number) => {
+  return (level: number, t: number, travel: number, aspect: number) => {
     space.visible = level === 4
     if (space.visible) {
       animateOrbit ??= orbit(space)
-      animateOrbit(t)
+      animateOrbit(t, aspect)
     }
     sea.visible = level === 2
     lava.visible = level === 1
-    if (lava.visible) smoke.rotation.z = 0.095 * Math.sin(t * 1.2)
+    if (lava.visible) {
+      smoke.rotation.z = 0.095 * Math.sin(t * 1.2)
+      // 让山脚留在航道外侧，窄屏时保留火山口并把山体向远处移动。
+      const fit = Math.min(1, aspect * 0.75)
+      lava.scale.set(fit, 0.63 + 0.37 * fit, 0.66 + 0.34 * fit)
+      lava.position.set(0, -4.3 * (1 - lava.scale.y), -24 * (1 - lava.scale.z))
+    }
     stars.visible = space.visible || sea.visible || level === 3
     stars.position.z = -12
     stars.rotation.z = t * 0.025
@@ -266,6 +361,7 @@ function worlds(parent: T.Scene) {
     }
     position.needsUpdate = true
     if (!sea.visible) return
+    sand.material.uniforms.clock!.value = t
     sand.material.uniforms.travel!.value = travel
     shelves.forEach(
       (s, i) => (s.position.z = 24 - T.MathUtils.euclideanModulo(12 + i * 12 - travel, 60)),
@@ -283,10 +379,10 @@ function worlds(parent: T.Scene) {
   }
 }
 
-export function arena(scene: T.Scene, backdrop: T.Scene, planes: T.Group[]) {
+export function arena(scene: T.Scene, backdrop: T.Scene, planes: T.Group[], weather: T.Texture) {
   const group = new T.Group()
   scene.add(group)
-  const world = worlds(backdrop)
+  const world = worlds(backdrop, weather)
   const scout = drone(false)
   const bots = Array.from(
     { length: 5 },
@@ -322,7 +418,7 @@ export function arena(scene: T.Scene, backdrop: T.Scene, planes: T.Group[]) {
     color = new T.Color()
   return (game: Battle | undefined, width: number, players: Point[], travel: number) => {
     group.visible = !!game
-    world(game?.level ?? -1, game?.time ?? 0, travel)
+    world(game?.level ?? -1, game?.time ?? 0, travel, width / viewHeight)
     arms.forEach((a) => (a.visible = false))
     if (!game) return
     fx.count = 0

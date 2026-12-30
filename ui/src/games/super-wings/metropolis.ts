@@ -107,8 +107,17 @@ function alloy() {
      vec3 c=surface*(.46+.46*max(0.,dot(N,normalize(vec3(-.45,.75,.42))))+.19*sky);
      c+=reflected*(.08+.27*rim)+shine*.44;
      c=mix(c,surface*(.27+.68*sky)+reflected*(.11+rim*.27)+.1*shine,glass);
+     // 楼层横梁、交错开灯的窗格和压边反射共用塔楼材质。
+     if(glass>.5 && abs(local.x)>7. && light<.5 && abs(N.y)<.25){
+       vec2 panel=vec2(abs(N.z)>.7?local.x:local.z,local.y)*vec2(2.45,1.27);
+       vec2 f=fract(panel);
+       float frame=smoothstep(.04,.075,f.y)*smoothstep(.02,.06,f.x);
+       float lit=step(.83,fract(sin(dot(floor(panel),vec2(15.1,71.8)))*589.3));
+       c=mix(c*.39,c+vec3(.59,.35,.095)*lit*.6,frame);
+       c+=vec3(.18,.28,.34)*smoothstep(.95,1.,f.y);
+     }
      float occlusion=smoothstep(-3.8,1.5,local.y);
-     c*=.68+.32*occlusion;
+     c*=.55+.45*occlusion;
      c=mix(c,vec3(.35,1.,1.),light);
      gl_FragColor=vec4(c,1.);
      #include <colorspace_fragment>
@@ -165,6 +174,22 @@ export function urbanKit() {
     const bridge = style === 2
     if (!bridge) {
       place(outer, porcelain, 0, -0.84, 0)
+      for (const side of [-1, 1]) {
+        for (let i = 1; i < 6; i++) {
+          const a = side * (0.11 + 0.061 * i)
+          place(
+            cube,
+            i % 2 ? brass : steel,
+            5.53 * Math.sin(a),
+            5.53 * Math.cos(a) - 0.84,
+            0.711,
+            0.17,
+            0.113,
+            0.05,
+            -a,
+          )
+        }
+      }
       place(inner, steel, 0, -0.84, 0)
       place(neon, ice, 0, -0.84, 0.707)
       place(neon, ice, 0, -0.84, 0, 0.91, 0.91, 18)

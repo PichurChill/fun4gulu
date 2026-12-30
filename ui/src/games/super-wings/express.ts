@@ -1,4 +1,5 @@
-import { alpine, canopy, evergreen } from './landscape'
+import { ripples } from './atmosphere'
+import { alpine, canopy, evergreen, mesa } from './landscape'
 import { facadeAtlas, towers } from './facade'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
@@ -70,6 +71,10 @@ function cottage(snow: boolean) {
       add(0x813924, 0.314 * s, 0.355, 0.45, 0.2, 0.024, 0.015, cube)
       add(0xffcf51, 0.314 * s, 0.62, 0.45, 0.056, 0.056, 0.056)
     }
+    for (let j = -3; j <= 3; j++) {
+      add(j % 2 ? 0xff9142 : 0xfffbb6, j * 0.116, 0.64, 0.474, 0.031, 0.034, 0.031)
+      add(0xa66037, j * 0.116, 0.575, 0.41, 0.096, 0.034, 0.04, cube)
+    }
     add(0xffe1a6, 0, 0.685, 0, 0.53, 0.53, 0.785, cube, Math.PI / 4)
     add(0x903f31, 0, 0.665, 0.42, 0.11, 0.11, 0.027)
     add(0xffe64a, 0, 0.665, 0.45, 0.081, 0.081, 0.021)
@@ -87,9 +92,9 @@ export function mailbox() {
   return group
 }
 
-function skyline(stage: number, mountain: T.BufferGeometry) {
+function skyline(stage: number, mountain: T.BufferGeometry, rock: T.BufferGeometry) {
   const group = new T.Group()
-  const { add, finish, cube, cone } = cluster(group, true)
+  const { add, finish, cube } = cluster(group, true)
   for (let i = 0; i < 22; i++) {
     const x = (i - 10.5) * 3.4,
       h = 6 + 5 * Math.sin(i * 93.3)
@@ -110,7 +115,33 @@ function skyline(stage: number, mountain: T.BufferGeometry) {
       add(0x356ba8, x, h - 4, -44, 0.19, 2.7, 0.19, cube)
     } else {
       const snowy = stage === 2
-      add(snowy ? 0xffffff : 0xa03c34, x, -4.3, -46, 6, 2 * h + 9, 5, snowy ? mountain : cone, 0, i)
+      if (Math.abs(x - 2) < 9) {
+        add(
+          snowy ? 0xd3edff : 0xffc4a1,
+          x,
+          -4,
+          -75,
+          6,
+          6 + h * 0.7,
+          4,
+          snowy ? mountain : rock,
+          0,
+          i,
+        )
+        continue
+      }
+      add(
+        snowy ? 0xffffff : 0xfbbca6,
+        x,
+        -4.3,
+        -46,
+        7,
+        1.6 * h + 9,
+        6,
+        snowy ? mountain : rock,
+        0,
+        i,
+      )
     }
   }
   if (stage === 0) {
@@ -161,23 +192,6 @@ function skyline(stage: number, mountain: T.BufferGeometry) {
       group.add(band)
     })
   }
-  if (stage !== 2)
-    for (let i = 0; i < 11; i++) {
-      const x = 24 * Math.cos(i * 2.3),
-        y = 8 + Math.sin(i * 48) * 3
-      for (let j = -2; j <= 2; j++) {
-        const h = 2.36 - 0.73 * Math.abs(j)
-        add(
-          stage ? 0xffe8cf : 0xffffff,
-          x + j * 1.83,
-          y + h * 0.41,
-          -22 - (i % 4) * 4,
-          2.8,
-          h,
-          2.26,
-        )
-      }
-    }
   finish()
   return group
 }
@@ -193,9 +207,9 @@ function district(index: number, biome: number, kit: ReturnType<typeof sceneryKi
     add(0x5099b5, 0, -0.5, 0, 10, 1, 13, cube)
     add(0xffece0, 0, 0, 0, 10, 0.21, 13, cube)
     for (let j = 0; j < 4; j++) {
-      const x = j % 2 ? 2.04 : -1.8,
+      const x = (j % 2 ? 2.04 : -1.8) + s * (index % 3 === 1 ? 0.58 : 0),
         z = j < 2 ? -2.72 : 2.69
-      const floors = 3 + ((index * 5 + j * 3) % 7),
+      const floors = 2 + ((index * 5 + j * 3) % 9),
         h = floors * 0.82
       walls.add(x, z, h, (index + j) % 4, floors)
       add(0xfff6ed, x, h, z, 3.2, 0.25, 3.52, cube)
@@ -231,36 +245,28 @@ function district(index: number, biome: number, kit: ReturnType<typeof sceneryKi
     for (let n = 0; n < 13; n++) add(0xfffaf0, -4.9 * s, 0.37, n - 6, 0.18, 0.22, 0.13, cube)
     for (let i = 0; i < 5; i++) {
       const tz = i * 2.43 - 4.76
+      if (index % 3 === 1 && i > 0 && i < 4) {
+        add(0x264461, -4.04 * s, 0.18, tz, 1.05, 0.16, 1.88, cube)
+        add(0xffebc0, -4.04 * s, 0.3, tz, 1.18, 0.14, 1.97, cube)
+        for (let k = 0; k < 3; k++)
+          add(0x33a769, -4.04 * s, 0.47, tz + 0.52 * (k - 1), 0.46, 0.35, 0.41, kit.tree, 0, k)
+        continue
+      }
       add(0x83a8a2, -4.17 * s, 0.13, tz, 0.71, 0.035, 0.72, cylinder)
-      add(0x905339, -4.17 * s, 0.65, i * 2.43 - 4.76, 0.083, 1.24, 0.083, cylinder)
+      add(0x905339, -4.17 * s, 0.65, tz, 0.083, 1.24, 0.083, cylinder)
       add(i % 2 ? 0x63d67e : 0x36c594, -4.17 * s, 1.58, tz, 0.67, 0.87, 0.66, kit.tree, 0, i)
       add(0xa6e464, -4.1 * s, 1.92, tz + 0.24, 0.47, 0.56, 0.49, kit.tree, 0.2, i)
     }
   } else if (biome === 1) {
-    const cliff = new T.CylinderGeometry(0.86, 1, 1, 7)
-    const ridge = new T.DodecahedronGeometry(1)
+    const ridge = kit.ridge
     add(0xf8b050, 0, -0.41, 0, 6.22, 0.9, 7.34)
     for (let j = 0; j < 4; j++) {
       const x = j % 2 ? 2.06 : -1.92,
         z = j < 2 ? -2.54 : 2.43
       const h = 2 + ((index * 7 + j * 3) % 8),
         twist = (index * 47 + j) * 0.67
-      for (let k = 0; k < 5; k++) {
-        const r = 2.84 - k * 0.29 + 0.16 * Math.sin(twist + k * 3)
-        add(
-          [0xb14c31, 0xe67337, 0xffad4a, 0xcd542c, 0xf49046][k]!,
-          x + 0.12 * k * Math.sin(twist),
-          (h * (k + 0.5)) / 5,
-          z,
-          r,
-          h / 5 + 0.22,
-          r,
-          cliff,
-          0,
-          twist,
-        )
-      }
-      add(0xffbf64, x + 0.48 * Math.sin(twist), h, z, 1.41, 0.31, 1.34, ridge)
+      add(0xffffff, x, h * 0.5, z, 3.36, h, 3.38, kit.mesa, 0, twist)
+      add(0xffd7bf, x - s * 1.32, h * 0.29, z + 1.2, 1.78, h * 0.58, 1.91, kit.mesa, 0, twist + 0.9)
       for (let a = 0; a < 4; a++)
         add(
           0xe17939,
@@ -274,16 +280,22 @@ function district(index: number, biome: number, kit: ReturnType<typeof sceneryKi
         )
     }
     for (let j = 0; j < 3; j++) {
-      const x = -s * 4.79,
-        z = j * 3.21 - 2.87
-      add(0x279968, x, 1.16, z, 0.154, 1.53, 0.154, cylinder)
+      if ((index + j) % 3 !== 1) continue
+      const x = -s * 5.62,
+        z = (j - 1) * 2.6
+      add(0xe07844, x + s * 0.22, 0.06, z, 1.28, 0.57, 1.02, ridge)
+      add(0xffad55, x, 0.51, z, 0.4, 0.17, 0.42, ridge)
+      add(0x279968, x, 1.16, z, 0.154, 1.65, 0.154, cylinder)
+      add(0x51b962, x, 1.92, z, 0.155, 0.19, 0.155)
+      add(0xff4563, x, 2.1, z, 0.103, 0.094, 0.103)
       for (const a of [-1, 1]) {
-        add(0x258756, x + a * 0.224, 1.22 + a * 0.19, z, 0.51, 0.104, 0.104, cube)
+        add(0x258756, x + a * 0.22, 1.22 + a * 0.19, z, 0.34, 0.124, 0.118)
+        add(0x48bb65, x + a * 0.435, 1.735 + a * 0.19, z, 0.103, 0.135, 0.103)
         add(0x279968, x + a * 0.435, 1.46 + a * 0.19, z, 0.102, 0.55, 0.102, cylinder)
       }
     }
   } else {
-    add(0xc7e6ff, 0, -0.29, 0, 6.38, 1, 7.67)
+    add(0xd5ecff, 0, -0.29, 0, 6.38, 1, 7.67)
     add(0xffffff, 2 * s, 0.6, 0, 4, 8 + (index % 3) * 3, 4, kit.mountain, 0, index)
     const home = cottage(true)
     home.rotation.y = -s * 0.52
@@ -296,17 +308,30 @@ function district(index: number, biome: number, kit: ReturnType<typeof sceneryKi
     add(0x9a5949, -s * 4.86, 1.1, -3.28, 0.13, 0.14, 3.4, cube)
     add(0xffffff, -s * 4.86, 1.2, -3.28, 0.16, 0.08, 3.4, cube)
 
-    home.scale.setScalar(2.3)
-    home.position.set(-s * 3.25, 0.43, 1.05)
+    home.scale.setScalar(2.48)
+    home.position.set(-s * 3.75, 0.31, 0.88)
+    add(0xd3eeff, -s * 3.75, 0.08, 0.88, 2.15, 0.32, 2.22)
     block.add(home)
     for (let j = 0; j < 9; j++) {
       const x = -s * (j % 2 ? 4.62 : 2.32),
         z = ((j * 7) % 11) - 5
-      if (z > -0.52 && z < 2.6) continue
-      const h = 1.02 + (j % 3) * 0.41
+      if ((z > -1.1 && z < 3.7) || (j + index) % 4 === 0) continue
+      const h = 0.83 + ((j + index * 3) % 5) * 0.21
+      add(0x90b2d2, x, 0.16, z, 0.85 * h, 0.12, 0.75 * h)
       for (let k = 0; k < 3; k++) {
-        const r = (0.78 - k * 0.15) * h
-        add(0xffffff, x, 1.03 + k * 0.72 * h, z, r, 1.68 * h, r, kit.pine, 0, j)
+        const r = (0.81 - k * 0.18) * h
+        add(
+          0xffffff,
+          x,
+          1.03 + k * 0.59 * h,
+          z,
+          r,
+          (1.17 + 0.15 * k) * h,
+          r,
+          kit.pine,
+          0,
+          j + k * 0.45,
+        )
       }
     }
   }
@@ -315,13 +340,20 @@ function district(index: number, biome: number, kit: ReturnType<typeof sceneryKi
 }
 
 function sceneryKit() {
-  return { mountain: alpine(), tree: canopy(), pine: evergreen(), atlas: facadeAtlas() }
+  return {
+    ridge: new T.DodecahedronGeometry(1),
+    mesa: mesa(),
+    mountain: alpine(),
+    tree: canopy(),
+    pine: evergreen(),
+    atlas: facadeAtlas(),
+  }
 }
-export function expressWorld(parent: T.Scene) {
+export function expressWorld(parent: T.Scene, weather: T.Texture) {
   const world = new T.Group()
   parent.add(world)
   const kit = sceneryKit()
-  const skies = [0, 1, 2].map((i) => skyline(i, kit.mountain))
+  const skies = [0, 1, 2].map((i) => skyline(i, kit.mountain, kit.mesa))
   world.add(...skies)
   const blocks = Array.from({ length: 8 }, (_, i) =>
     [0, 1, 2].map((b) => {
@@ -333,23 +365,39 @@ export function expressWorld(parent: T.Scene) {
   const river = new T.Mesh(
     new T.PlaneGeometry(160, 112),
     new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
       uniforms: {
+        weather: { value: weather },
+        clock: { value: 0 },
+        snowfield: { value: false },
         harbor: { value: false },
         bankScale: { value: 1 },
         travel: { value: 0 },
         tint: { value: new T.Color() },
       },
       vertexShader: `varying vec3 p;void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-      fragmentShader: `varying vec3 p;uniform vec3 tint;uniform float travel,bankScale;uniform bool harbor;
+      fragmentShader: `
+ ${ripples}
+ varying vec3 p;uniform vec3 tint;uniform float travel,bankScale;uniform bool harbor,snowfield;
  void main(){float z=p.z-travel;
- float glint=sin(12.*z+sin(p.x*3.))+sin(p.x*3.1+z*4.)+cos(z*4.);
+ vec3 ripple=waves(vec2(p.x,z));
+ float glint=ripple.y*2.4+ripple.x;
 
  float bank=smoothstep(3.6,6.8,abs(p.x)/bankScale+.14*glint);
  float path=1.-smoothstep(.3,3.8,abs(p.x+.8+glint*.41));
  vec3 col=mix(tint*.66,tint*1.17,1.-bank);
  col+=vec3(.06,.13,.18)*path*(.61+.23*glint);
- col+=vec3(.28,.31,.34)*smoothstep(1.72,2.96,glint);
- col+=vec3(.22,.19,.1)*bank*smoothstep(.84,1.,sin(4.*z+.34*glint));
+ col+=vec3(.26,.41,.44)*ripple.z;
+ col=mix(col,vec3(.014,.12,.21),.36*bank);
+ float reflection=smoothstep(1.,5.2,abs(p.x)/bankScale+.45*glint);
+ if(snowfield){
+   col=mix(col,vec3(.018,.054,.205),.7*reflection);
+   col+=vec3(.005,.21,.19)*exp(-abs(p.x+1.2+glint)*1.55);
+ }else if(!harbor){
+   col=mix(col,vec3(.47,.132,.044),.51*reflection);
+   col+=vec3(.42,.24,.07)*exp(-abs(p.x+2.3+glint)*.92);
+ }else col*=1.-.22*reflection;
  // 用水面反射方向与桥的立面求交，不引入额外的场景渲染。
  if(harbor && p.z > -26.){
    vec3 ray=reflect(p-cameraPosition,vec3(0.,1.,0.));
@@ -359,7 +407,7 @@ export function expressWorld(parent: T.Scene) {
    float cable=(1.-smoothstep(.08,.39,abs(bridge.y-1.-3.18*pow(abs(bridge.x)/5.9,2.))))*step(abs(bridge.x),5.9);
    col=mix(col,vec3(.76,.19,.105),max(max(pier,deck),cable)*(.27+.053*glint));
  }
- gl_FragColor=vec4(mix(col,vec3(.61,.77,.87),smoothstep(5.,72.,-p.z)),1.);
+ gl_FragColor=vec4(mix(col,vec3(.61,.77,.87),smoothstep(5.,72.,-p.z)),1.-smoothstep(56.,89.,-p.z));
  #include <colorspace_fragment>
  }`,
     }),
@@ -379,9 +427,11 @@ export function expressWorld(parent: T.Scene) {
   world.add(snow)
   return {
     world,
-    draw(travel: number, stage: number, progress: number, aspect: number) {
+    draw(travel: number, stage: number, progress: number, aspect: number, time: number) {
+      river.material.uniforms.clock!.value = time
       const bankScale = Math.min(1, Math.max(0.43, aspect))
       river.material.uniforms.bankScale!.value = bankScale
+      river.material.uniforms.snowfield!.value = stage === 2
       river.material.uniforms.harbor!.value = stage === 0
       skies.forEach((g, i) => {
         g.visible = stage === i

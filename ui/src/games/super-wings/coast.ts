@@ -1,4 +1,5 @@
-import { boulder, canopy, frond, packScenery, type Placements } from './landscape'
+import { ripples } from './atmosphere'
+import { alpine, profile, boulder, canopy, frond, packScenery, type Placements } from './landscape'
 import * as T from 'three'
 
 // 相同形状的植被、岩石与建筑共用绘制批次，整座岛一起循环。
@@ -106,69 +107,85 @@ function sailboat(side: number) {
   return boat
 }
 
-export function coast(scene: T.Group) {
+export function coast(scene: T.Group, weather: T.Texture) {
   let seed = 937
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const cloud = new T.Group()
-  scene.add(cloud)
-  const sky = cluster(cloud, true)
-  for (let i = 0; i < 23; i++) {
-    const x = rand() * 84 - 42,
-      y = rand() * 10 + 0.8,
-      z = -23 - rand() * 17
-    const r = 0.55 + rand() * 0.8
-    for (let j = -3; j <= 3; j++) {
-      const h = (2.1 - Math.abs(j) * 0.48 + 0.42 * Math.sin(i * 7 + j * 4)) * r
-      sky.add(
-        0xffffff,
-        x + j * r * 1.12,
-        y + h * 0.38,
-        z + rand() * 0.6,
-        (1.6 + 0.25 * Math.cos(i + j)) * r,
-        h,
-        1.28 * r,
-      )
-    }
-  }
-  sky.finish()
   const peaks = cluster(scene, true)
+  const mountain = alpine()
   for (let i = 0; i < 36; i++) {
     const x = rand() * 105 - 52
     const h = 4 + rand() * 6
-    peaks.add(i % 2 ? 0x339eb0 : 0x478ec5, x, -6, -44 - rand() * 24, 3 + rand() * 4, h, 6)
+    if (Math.abs(x - 2) < 9) continue
+    peaks.add(
+      i % 2 ? 0x57bea0 : 0x60afd5,
+      x,
+      -6,
+      -44 - rand() * 24,
+      5 + rand() * 7,
+      h * 2.45,
+      6,
+      mountain,
+      0,
+      i,
+    )
   }
   peaks.finish()
+  const shore = Array.from({ length: 12 }, () => new T.Vector2())
   const sea = new T.Mesh(
     new T.PlaneGeometry(190, 115),
     new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
       uniforms: {
         clock: { value: 0 },
+        weather: { value: weather },
+        shore: { value: shore },
         distanceRun: { value: 0 },
         sunset: { value: 0 },
         reef: { value: 0 },
+        volcanic: { value: false },
       },
       vertexShader: `
  varying vec3 v;
  void main(){v=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(v,1.);}`,
       fragmentShader: `
  varying vec3 v;
- uniform float clock,distanceRun,sunset,reef;
+ ${ripples}
+ uniform float distanceRun,sunset,reef;
+ uniform bool volcanic;
+ uniform vec2 shore[12];
  void main(){
- vec2 p=vec2(v.x,v.z-distanceRun);
- float f=sin(p.x*2.4+clock)+sin(p.y*12.+sin(p.x*1.7+clock)*1.6+clock)+sin(p.y*7.-clock*.8);
- float farMix=smoothstep(5.,52.,-v.z);
- vec3 water=mix(vec3(.006,.56,.73),vec3(.012,.28,.62),farMix);
- water+=.035*f;
- float shoal=sin(.73*p.x+sin(.4*p.y))+sin(.62*p.y+sin(.5*p.x))+.055*f;
- water=mix(water,vec3(.065,.89,.61),reef*smoothstep(.07,1.4,shoal));
- water=mix(water,vec3(1.,.43,.34),reef*.72*smoothstep(1.42,1.92,shoal));
- float crest=smoothstep(2.22,2.72,f);
- water=mix(water,vec3(.55,1.,1.),crest*.78);
- water=mix(water,vec3(.39,.87,1.),farMix*.84);
- float path=exp(-abs(v.x+5.)*.4);
- water=mix(water,vec3(.52,.24,.5),sunset*.56);
- water+=sunset*path*vec3(.93,.45,.17)*(.9+.28*f);
- gl_FragColor=vec4(water,1.);
+   vec2 p=vec2(v.x,v.z-distanceRun);
+   vec3 wave=waves(p);
+   float d=250.;
+   for(int i=0;i<12;i++){
+     vec2 q=(v.xz-shore[i])*vec2(1.,1.59);
+     d=min(d,dot(q,q));
+   }
+   d=sqrt(d)-6.4+wave.x*.32;
+   float farMix=smoothstep(4.,68.,-v.z);
+   float shallows=1.-smoothstep(-.2,3.8,d);
+   vec3 water=mix(vec3(.002,.225,.49),vec3(.008,.825,.73),shallows);
+   float bed=texture2D(weather,p*.065).g;
+   water+=vec3(.005,.16,.12)*bed;
+   water=mix(water,vec3(.02,.8,.65),reef*smoothstep(.31,.82,bed));
+   water=mix(water,vec3(.89,.38,.27),reef*.65*smoothstep(.8,.98,bed));
+   water+=vec3(.08,.24,.25)*wave.y;
+   float path=exp(-abs(v.x+4.+wave.x*4.)*.43);
+   water=mix(water,vec3(.33,.18,.43),sunset*.62);
+   water+=path*mix(vec3(.08,.17,.21),vec3(.99,.45,.1),sunset)*(.63+wave.y);
+   water+=wave.z*vec3(.66,.89,.98)*(.38+path);
+   float foam=1.-smoothstep(.025,.25,abs(d-.05-.094*sin(clock*2.+p.x)));
+   foam+=.45*(1.-smoothstep(.02,.15,abs(d-.54+wave.y*.4)));
+   water=mix(water,vec3(.83,1.,.96),min(foam,1.));
+   water=mix(water,mix(vec3(.47,.84,1.),vec3(.95,.55,.31),sunset),farMix);
+   if(volcanic){
+      water=mix(water,vec3(.05,.06,.17),.65);
+      water+=vec3(.88,.25,.035)*(path*.52+shallows*.39)*(.72+wave.y);
+      water+=.37*wave.z;
+      water=mix(water,vec3(.84,.43,.26),farMix);
+   }
+   gl_FragColor=vec4(water,1.-smoothstep(44.,92.,-v.z));
  #include <colorspace_fragment>
  }`,
     }),
@@ -181,6 +198,37 @@ export function coast(scene: T.Group) {
     bush = canopy()
   const railing = new T.TorusGeometry(0.64, 0.025, 5, 24).rotateX(Math.PI / 2)
   const towerBand = new T.CylinderGeometry(1 - 0.054, 1 + 0.054, 1, 24)
+  const beach = profile(
+    [
+      [-0.28, 6.67, 0x41c1af],
+      [0.04, 6.39, 0xe8aa5d],
+      [0.13, 6.22, 0xffdc85],
+      [0.38, 5.82, 0xffe5a4],
+      [0.44, 5.69, 0xc88f4b],
+      [0.48, 5.68, 0x40742a],
+      [0.61, 5.57, 0x60b02f],
+      [0.72, 5.41, 0xb3de47],
+      [0.9, 4.78, 0x85c939],
+      [1.09, 3.82, 0x55b53e],
+      [1.24, 2.32, 0x9dd343],
+      [1.31, 0, 0x69bc31],
+    ],
+    56,
+    0,
+  )
+  const grass = beach.getAttribute('color'),
+    soil = beach.getAttribute('position')
+  for (let i = 0; i < soil.count; i++) {
+    const x = soil.getX(i),
+      z = soil.getZ(i),
+      y = soil.getY(i)
+    const palm = Math.hypot(Math.abs(x) - 3.72, z - 1.59)
+    const shade = 1 - 0.63 * Math.exp((-palm * palm) / 1.3) - 0.26 * Math.exp((-z * z) / 2)
+    grass.setXYZ(i, grass.getX(i) * shade, grass.getY(i) * shade, grass.getZ(i) * shade)
+    const ripple = 1 + 0.024 * Math.sin(x * 1.7 + z) * Math.cos(z * 0.83)
+    soil.setXYZ(i, x * ripple, y + Math.max(0, y - 0.13) * 0.072 * Math.sin(x * 2 + z), z * ripple)
+  }
+  beach.computeVertexNormals()
   const islands: T.Group[] = []
   for (let i = 0; i < 12; i++) {
     const island = new T.Group()
@@ -189,24 +237,33 @@ export function coast(scene: T.Group) {
     const s = i % 2 ? 1 : -1
     island.position.set(s * (8.7 + rand() * 3), -4.3, 0)
     const { add, finish, cylinder, cone, cube } = cluster(island, true)
-    add(0xd3fffd, 0, -0.15, 0, 6.83, 0.37, 4.33)
-    add(0xffd485, 0, -0.23, 0, 6.58, 1.21, 4.1)
-    add(0x8acb3a, 0, 0.17, 0, 5.68, 1.12, 3.44)
-    add(0x60b331, s * 1.7, 0.3, -0.35, 3.88, 1.63, 2.95)
+    add(0xffffff, 0, 0, 0, 1, 1, 0.63, beach)
     for (let j = 0; j < 18; j++) {
       const x = (rand() - 0.5) * 9,
         z = rand() * 2.8 - 1.4
       const r = 0.28 + rand() * 0.56
       add([0x209960, 0x44c958, 0xa0d539][j % 3]!, x, 1.09, z, r, r * 1.3, r, bush, 0, j)
-      if (j % 3 === 1) add(0xffb717, x, 1.17 + r, z + 0.16, 0.19, 0.18, 0.19)
+      if (j % 3 === 1)
+        for (let k = 0; k < 4; k++) {
+          const a = k * 2.4
+          add(
+            k % 2 ? 0xff7843 : 0xffc52e,
+            x + 0.31 * r * Math.cos(a),
+            1.09 + r * (0.83 + 0.19 * Math.sin(a)),
+            z + 0.44 * r,
+            0.084,
+            0.082,
+            0.084,
+          )
+        }
     }
     for (let j = 0; j < 11; j++) {
-      const angle = j * 0.43
+      const angle = j * 2.4
       add(
         0xb49580,
-        5.81 * Math.sin(angle),
-        0.29,
-        3.48 * Math.cos(angle),
+        6.01 * Math.sin(angle),
+        0.19,
+        3.79 * Math.cos(angle),
         0.48,
         rand() * 0.55 + 0.13,
         0.4,
@@ -252,9 +309,17 @@ export function coast(scene: T.Group) {
     } else {
       for (let j = 0; j < 4; j++) {
         const x = (j - 1.5) * 1.45,
-          h = 1.8 + rand()
+          h = 1.77 + 0.21 * rand()
         add(0xffefca, x, h, -0.14, 1.15, 1.4, 1, cube)
-        add(j % 2 ? 0x198dd6 : 0xf4522e, x, h + 0.97, -0.14, 1.03, 0.81, 1.03, cone)
+        const roof = j % 2 ? 0x1183b7 : 0xe54a2e
+        for (const side of [-1, 1]) {
+          add(roof, x + side * 0.35, h + 0.89, -0.14, 0.91, 0.14, 1.28, cube, -side * 0.616)
+          add(0xfef5c3, x + side * 0.35, h + 0.85, 0.52, 0.91, 0.087, 0.09, cube, -side * 0.616)
+        }
+        add(0xffc974, x, h + 0.655, 0.34, 0.72, 0.72, 0.09, cube, Math.PI / 4)
+        add(0x195274, x, h + 0.85, 0.405, 0.102, 0.102, 0.032)
+        add(0xb25736, x + 0.39, h + 1.02, -0.28, 0.18, 0.59, 0.19, cube)
+        add(0x663339, x + 0.39, h + 1.31, -0.28, 0.24, 0.07, 0.23, cube)
         add(0xf7cf8f, x, h + 0.63, -0.14, 1.26, 0.11, 1.12, cube)
         add(0x813c32, x, h - 0.41, 0.38, 0.28, 0.58, 0.08, cube)
         for (const dx of [-0.28, 0.28]) {
@@ -266,45 +331,107 @@ export function coast(scene: T.Group) {
     }
     for (const x of [-3.7, 3.7]) {
       add(0x995226, x, 1.9, 1, 0.13, 2.14, 0.13, cylinder, 0.15 * s)
-      for (let j = 0; j < 8; j++) {
-        const a = (j * Math.PI) / 4
+      for (let j = 0; j < 6; j++)
+        add(
+          0xd38b4e,
+          x - (j - 3) * 0.045 * s,
+          1.9 + (j - 3) * 0.3,
+          1,
+          0.139,
+          0.061,
+          0.139,
+          cylinder,
+          0.15 * s,
+        )
+      for (let j = 0; j < 12; j++) {
+        const a = j * 2.4 + i
         add(
           j % 2 ? 0x19a553 : 0x75c92e,
-          x - 0.15 * s + 0.67 * Math.cos(a),
-          2.93,
-          1 - 0.67 * Math.sin(a),
-          0.95,
-          0.86,
-          0.36,
+          x - 0.15 * s + 0.79 * Math.cos(a),
+          2.94 + (j % 3) * 0.16,
+          1 - 0.79 * Math.sin(a),
+          0.87,
+          0.72,
+          0.32,
           leaf,
-          0.05,
+          -0.14 + (j % 3) * 0.18,
           a,
         )
       }
     }
     finish()
   }
+  // 玄武岩柱单独成组，复用海岛坐标和岸线，无需再绘制一层海面。
+  const basalt = profile(
+    [
+      [-0.5, 0.98, 0x18213c],
+      [-0.32, 1, 0x282340],
+      [0.23, 0.91, 0x47304a],
+      [0.39, 0.93, 0x602e39],
+      [0.48, 0.81, 0xa55341],
+      [0.5, 0, 0x63354a],
+    ],
+    7,
+    0.08,
+  )
+  const basaltMaterial = new T.MeshLambertMaterial({ vertexColors: true })
+  const makeRocks = () =>
+    islands.map((_, i) => {
+      const block = new T.Group()
+      const { add, pack } = cluster(block, true)
+      add(0x604152, 0, -0.45, 0, 6.57, 1.28, 4.14, stone)
+      for (let j = 0; j < 31; j++) {
+        const a = j * 2.4,
+          r = Math.sqrt(j / 31)
+        const x = 5.69 * r * Math.cos(a),
+          z = 3.32 * r * Math.sin(a)
+        const h = 0.64 + (1 - r) * (0.5 + 0.5 * Math.cos(j * 9 + i)) * (4 + (i % 4))
+        const w = 0.79 + 0.28 * Math.sin(j * 3 + i)
+        add(0xffffff, x, h * 0.5 - 0.18, z, w, h, w, basalt, 0, j)
+        if (j % 4 === 0) add(0xff6820, x, 0.1, z, w * 1.17, 0.18, w * 1.17, stone)
+      }
+      const rocks = new T.Mesh(pack(), basaltMaterial)
+      scene.add(rocks)
+      return rocks
+    })
+  let volcanicShore: ReturnType<typeof makeRocks> | undefined
   const boats = [sailboat(1), sailboat(-1), sailboat(1)]
   scene.add(...boats)
   const balloons = [balloon(0xff5323), balloon(0xffad09), balloon(0xed3788)]
   scene.add(...balloons)
-  return (time: number, travel: number, sunset: number, aspect: number, reef: number) => {
-    cloud.position.x = 3 * Math.sin(time * 0.056)
+  return (
+    time: number,
+    travel: number,
+    sunset: number,
+    aspect: number,
+    reef: number,
+    volcanic: boolean,
+  ) => {
+    if (volcanic) volcanicShore ??= makeRocks()
+    sea.material.uniforms.volcanic!.value = volcanic
     sea.material.uniforms.clock!.value = time
     sea.material.uniforms.distanceRun!.value = travel
     sea.material.uniforms.sunset!.value = sunset
     sea.material.uniforms.reef!.value = reef
     boats.forEach((boat, i) => {
       const z = travel - 112 - i * 22
-      boat.visible = z < 7 && z > -54
+      boat.visible = !volcanic && z < 7 && z > -54
       boat.position.set((i % 2 ? 1 : -1) * (2.55 + 0.57 * Math.sin(i + time * 0.43)), -4.28, z)
       boat.rotation.z = 0.12 * Math.sin(time * 1.64 + i)
       boat.rotation.y = 0.39 * Math.sin(i + time * 0.48)
     })
     islands.forEach((g, i) => {
       g.position.z = 12 - T.MathUtils.euclideanModulo(18 + i * 6 - travel, 72)
+      g.visible = !volcanic
+      const rocks = volcanicShore?.[i]
+      if (rocks) {
+        rocks.visible = volcanic
+        if (volcanic) rocks.position.copy(g.position)
+      }
+      shore[i]!.set(g.position.x, g.position.z)
     })
     balloons.forEach((g, i) => {
+      g.visible = !volcanic
       const z = [-11, -16, -24][i]!,
         h = (10 - z) * 0.728
       g.position.set(

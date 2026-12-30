@@ -63,7 +63,10 @@ function runway() {
       col+=.15*pow(1.-abs(x-1.7)*.41,5.);
     }
     float shade=abs(mod(z+6.,12.)-6.);
-    col*=.71+.29*smoothstep(.18,.93,shade);
+    col*=.66+.34*smoothstep(.18,.93,shade);
+    float awning=abs(mod(z+1.3+v.x*.47,12.)-6.);
+    col*=1.-.26*smoothstep(1.13,4.51,x)*(1.-smoothstep(1.,3.44,awning));
+    col+=vec3(.015,.095,.11)*exp(-5.*abs(x-4.31));
     col=mix(col,vec3(.56,.78,1.),smoothstep(4.,64.,-v.y));
     if(v.y>-3.5)col*=1.-max(shadow(shadowPos[0]),shadow(shadowPos[1]));
     gl_FragColor=vec4(col,1.);
@@ -143,20 +146,21 @@ export function skyway(scene: T.Scene) {
       for (let n = -5; n < 6; n += 2) add(0x68f8ff, 4.81 * s, -2.95, n, 0.08, 0.11, 0.74, cube)
       for (const z of [-3.45, 3.45]) {
         const tx = 6.17 * s
+        const crownY = -0.48 + 0.18 * Math.sin(z * 2 + style + s)
         add(0x427846, tx, -2.48, z, 0.91, 0.031, 0.83, cylinder)
         add(0x654735, tx, 0, z, 1, 1, 1, trunk, 0, style + s)
-        add(0x6cc851, tx, -0.48, z, 0.94, 0.57, 0.89, tree, 0.1, style)
+        add(0x6cc851, tx, crownY, z, 0.94, 0.57, 0.89, tree, 0.1, style)
         for (let j = 0; j < 54; j++) {
           const a = j * 2.4,
             u = 1 - (2 * (j + 0.5)) / 54,
             r = Math.sqrt(1 - u * u)
           leaves.add(
             tx + Math.sin(a) * r * 1.01,
-            -0.48 + u * 0.61,
+            crownY + u * 0.61,
             z + Math.cos(a) * r,
             0.73 + 0.12 * Math.cos(j * 13),
             a,
-            0.72 + 0.35 * u,
+            0.56 + 0.4 * u + 0.1 * Math.cos(a),
           )
         }
         for (let j = 0; j < 5; j++)

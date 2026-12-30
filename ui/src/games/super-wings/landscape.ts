@@ -42,58 +42,123 @@ export const boulder = () =>
     11,
     0.14,
   )
-export const alpine = () =>
-  profile(
+// 山脊向一侧偏移，雪线随岩壁起伏。相邻峰通过不同朝向组合。
+export function alpine() {
+  const geo = profile(
     [
-      [-0.5, 1, 0x344989],
-      [-0.16, 0.74, 0x4666ad],
-      [0.08, 0.51, 0x728cc4],
-      [0.13, 0.47, 0xa1c8ff],
-      [0.15, 0.46, 0xe6ffff],
-      [0.35, 0.19, 0xffffff],
+      [-0.5, 1, 0x20345c],
+      [-0.22, 0.83, 0x305486],
+      [-0.02, 0.69, 0x4675a6],
+      [0.12, 0.57, 0x568ac1],
+      [0.17, 0.51, 0x95bdec],
+      [0.19, 0.5, 0xeaffff],
+      [0.29, 0.36, 0xb3d9fc],
+      [0.39, 0.21, 0xf1ffff],
+      [0.47, 0.11, 0xfffafa],
       [0.5, 0, 0xffffff],
     ],
-    16,
-    0.22,
-    0.12,
+    22,
+    0.17,
   )
+  const p = geo.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    const a = ((i % 22) * Math.PI) / 11,
+      y = p.getY(i)
+    const ridge = Math.sin(5 * a) * 0.036 + Math.sin(9 * a + 0.4) * 0.055
+    p.setXYZ(
+      i,
+      p.getX(i) + 0.47 * y,
+      y + ridge * (1 - 4 * y * y),
+      p.getZ(i) + 0.14 * Math.sin(5 * y),
+    )
+  }
+  geo.computeVertexNormals()
+  return geo
+}
 export const evergreen = () =>
   profile(
     [
-      [-0.5, 0, 0x0b3754],
-      [-0.47, 1, 0x0d5263],
-      [-0.34, 0.89, 0x25848a],
-      [-0.32, 0.92, 0xa2c9f3],
-      [-0.24, 0.87, 0xe0f6ff],
+      [-0.45, 0, 0x072449],
+      [-0.41, 0.88, 0x094557],
+      [-0.31, 1, 0x166270],
+      [-0.26, 0.94, 0x8ac9f2],
+      [-0.22, 0.96, 0xeafaff],
+      [-0.14, 0.86, 0xffffff],
+      [0.05, 0.59, 0xb7daff],
+      [0.32, 0.23, 0xd5edff],
+      [0.49, 0.08, 0xffffff],
       [0.5, 0, 0xffffff],
     ],
-    16,
-    0.043,
-    0.085,
+    20,
+    0.102,
+    0.105,
   )
-export const canopy = () =>
+export const mesa = () =>
   profile(
     [
-      [-0.9, 0, 0x254676],
-      [-0.7, 0.71, 0x427d86],
-      [-0.2, 1, 0x7bba90],
-      [0.43, 0.89, 0xc9ef88],
-      [0.84, 0.48, 0xfffc9b],
-      [0.98, 0, 0xfffcc2],
+      [-0.5, 1, 0x723144],
+      [-0.4, 0.91, 0xc95b37],
+      [-0.32, 0.87, 0xff9550],
+      [-0.3, 0.78, 0xb04a34],
+      [-0.23, 0.76, 0xe37742],
+      [-0.13, 0.76, 0xe97e44],
+      [-0.11, 0.8, 0xffbb63],
+      [-0.085, 0.78, 0xff9746],
+      [-0.06, 0.66, 0x8b3636],
+      [0.08, 0.64, 0xd25235],
+      [0.19, 0.62, 0xf28b4d],
+      [0.21, 0.59, 0xffbf72],
+      [0.24, 0.55, 0x9c3c33],
+      [0.39, 0.53, 0xd95936],
+      [0.42, 0.56, 0xff9d46],
+      [0.47, 0.55, 0xf68643],
+      [0.49, 0.44, 0xffc66e],
+      [0.5, 0, 0xffaf5a],
     ],
-    12,
-    0.095,
+    17,
+    0.115,
   )
+export function canopy() {
+  const base = profile(
+    [
+      [-0.85, 0, 0x194064],
+      [-0.56, 0.79, 0x347665],
+      [-0.1, 0.97, 0x6db475],
+      [0.44, 0.86, 0xb8ea7f],
+      [0.78, 0.53, 0xf8fb94],
+      [0.94, 0, 0xfffcc2],
+    ],
+    10,
+    0.1,
+  )
+  const lobes: Placements = new Map()
+  const list = []
+  for (let j = 0; j < 8; j++) {
+    const a = j * 2.4,
+      r = j === 7 ? 0 : 0.52,
+      scale = 0.49 + 0.12 * Math.cos(j * 7)
+    const y = j === 7 ? 0.48 : 0.21 * Math.sin(j * 4) - 0.14
+    list.push({
+      matrix: new T.Matrix4()
+        .makeRotationY(a)
+        .scale(new T.Vector3(scale, scale * 1.15, scale))
+        .setPosition(r * Math.cos(a), y, r * Math.sin(a)),
+      color: new T.Color().setScalar(0.76 + 0.44 * y),
+    })
+  }
+  lobes.set(base, list)
+  return packScenery(lobes)
+}
 export function frond() {
   const p: number[] = [],
     c: number[] = [],
     faces: number[] = []
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10,
-      w = Math.sin(Math.PI * t) ** 0.66 * (i % 2 ? 0.65 : 1)
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24,
+      w = Math.sin(Math.PI * t) ** 0.66 * (i % 3 === 1 ? 0.29 : 1)
     for (let k = -1; k <= 1; k++) {
-      p.push(2 * t - 1, 0.55 * Math.sin(t * Math.PI) - t * 0.56 - 0.22 * Math.abs(k) * w, k * w)
-      c.push(0.25 + t * 0.69, 0.6 + 0.39 * t, 0.38 + t * 0.21)
+      p.push(2 * t - 1, 0.48 * Math.sin(t * Math.PI) - t * 0.69 - 0.29 * Math.abs(k) * w, k * w)
+      c.push(0.15 + t * 0.84, 0.39 + 0.56 * t + (k === 0 ? 0.12 : 0), 0.44 + t * 0.28)
     }
     if (i)
       for (let k = 0; k < 2; k++) {
